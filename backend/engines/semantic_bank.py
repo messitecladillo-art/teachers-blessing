@@ -23,15 +23,176 @@ _TERM_RE = re.compile(r"[\u4e00-\u9fa5]{2,4}|[A-Za-z0-9_+-]{2,24}")
 
 EDUFORGE_NEURAL_PRESETS: tuple[dict[str, Any], ...] = (
     {
+        "preset_id": "omniedu-pro-4b-vllm",
+        "display_name": "OmniEdu-Pro-4B (单卡轻量 · 启发辅导 64.63)",
+        "base_model": "lhpku20010120/Omni-Edu-Pro-4B",
+        "fp8_model": "lhpku20010120/Omni-Edu-4B-FP8",
+        "served_model_name": "omniedu-4b",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "disable_thinking": True,
+        "recommended_temperature": 0.1,
+        "serve_cmd": "vllm serve lhpku20010120/Omni-Edu-Pro-4B --served-model-name omniedu-4b --dtype bfloat16 --max-model-len 32768 --default-chat-template-kwargs '{\"enable_thinking\": false}'",
+        "capabilities": ["pedagogical_scaffolding", "curriculum_grounding", "multimodal_diagnosis"],
+    },
+    {
+        "preset_id": "omniedu-pro-9b-vllm",
+        "display_name": "OmniEdu-Pro-9B (均衡主力 · 高考全科 93.66%)",
+        "base_model": "lhpku20010120/Omni-Edu-Pro-9B",
+        "fp8_model": "lhpku20010120/Omni-Edu-9B-FP8",
+        "served_model_name": "omniedu-9b",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "disable_thinking": True,
+        "recommended_temperature": 0.1,
+        "serve_cmd": "vllm serve lhpku20010120/Omni-Edu-Pro-9B --served-model-name omniedu-9b --dtype bfloat16 --max-model-len 32768 --default-chat-template-kwargs '{\"enable_thinking\": false}'",
+        "capabilities": ["pedagogical_scaffolding", "curriculum_grounding", "multimodal_diagnosis"],
+    },
+    {
+        "preset_id": "omniedu-pro-27b-vllm",
+        "display_name": "OmniEdu-Pro-27B (旗舰教育底座 · 辅导榜首 72.05)",
+        "base_model": "lhpku20010120/Omni-Edu-Pro-27B",
+        "fp8_model": "lhpku20010120/Omni-Edu-27B-FP8",
+        "served_model_name": "omniedu-27b",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "disable_thinking": True,
+        "recommended_temperature": 0.1,
+        "serve_cmd": "vllm serve lhpku20010120/Omni-Edu-Pro-27B --served-model-name omniedu-27b --dtype bfloat16 --tensor-parallel-size 2 --max-model-len 32768 --default-chat-template-kwargs '{\"enable_thinking\": false}'",
+        "capabilities": ["pedagogical_scaffolding", "curriculum_grounding", "multimodal_diagnosis"],
+    },
+    {
+        "preset_id": "omniedu-pro-gguf-ollama",
+        "display_name": "OmniEdu-Pro-4B GGUF (Ollama 本地免显卡部署)",
+        "base_model": "hf.co/lhpku20010120/Omni-Edu-Pro-4B-GGUF",
+        "served_model_name": "hf.co/lhpku20010120/Omni-Edu-Pro-4B-GGUF",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:11434/v1",
+        "disable_thinking": True,
+        "recommended_temperature": 0.1,
+        "serve_cmd": "ollama run hf.co/lhpku20010120/Omni-Edu-Pro-4B-GGUF",
+        "capabilities": ["local_cpu_gguf", "pedagogical_scaffolding", "curriculum_grounding"],
+    },
+    {
         "preset_id": "eduforge-mathtutor-14b-grpo",
         "display_name": "EduForge-MathTutor-14B (SymPy-RLVR 解题与苏格拉底辅导)",
         "base_model": "Qwen/Qwen2.5-14B-Instruct",
         "served_model_name": "eduforge-mathtutor-14b",
         "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "disable_thinking": False,
         "recommended_temperature": 0.15,
+        "serve_cmd": "vllm serve Qwen/Qwen2.5-14B-Instruct --served-model-name eduforge-mathtutor-14b",
         "capabilities": ["sympy_verified_solving", "socratic_non_spoiler_tutoring", "misconception_diagnosis"],
     },
 )
+
+OMNIEDU_SHORT_ALIASES: dict[str, str] = {
+    "4b": "omniedu-4b",
+    "9b": "omniedu-9b",
+    "27b": "omniedu-27b",
+    "omniedu-4b": "omniedu-4b",
+    "omniedu-9b": "omniedu-9b",
+    "omniedu-27b": "omniedu-27b",
+    "omni-edu-4b": "omniedu-4b",
+    "omni-edu-9b": "omniedu-9b",
+    "omni-edu-27b": "omniedu-27b",
+}
+
+# Distribution-matched Stage-6 pedagogical task instructions adapted from haolpku/Omni-Edu sdk/src/omniedu/tasks.json
+OMNIEDU_PEDAGOGICAL_TASKS: dict[str, dict[str, str]] = {
+    "standard": {
+        "id": "standard",
+        "label": "标准全解核验",
+        "badge": "全步推导+验算",
+        "category": "solving",
+        "en_instruction": (
+            "Solve the problem independently and accurately using all provided text and visual evidence. "
+            "Give a clear, self-contained derivation and finish with one unambiguous final answer in the requested format."
+        ),
+        "zh_directive": "完整呈现条件检查、三级提示与严密推导步骤，并输出可由 SymPy 核验的算式与最终结论。",
+    },
+    "mathtutor_scaffolding": {
+        "id": "mathtutor_scaffolding",
+        "label": "最小脚手架 (Scaffolding)",
+        "badge": "两句微提示",
+        "category": "tutoring",
+        "en_instruction": (
+            "You are an experienced math teacher responding to a student in a useful and caring way. "
+            "Give the smallest helpful next scaffold and keep the response to at most two sentences."
+        ),
+        "zh_directive": (
+            "【OmniEdu 最小脚手架协议 (mathtutor_scaffolding)】：在直接互动回复/首轮点拨中，只给出推进下一步所需的「最小有效提示」，"
+            "严格控制在最多两句话以内，绝不直接替学生把整道题算完。"
+        ),
+    },
+    "active_probe": {
+        "id": "active_probe",
+        "label": "反剧透追问 (Active Probe)",
+        "badge": "严禁剧透答案",
+        "category": "tutoring",
+        "en_instruction": (
+            "Facilitate active learning with one actionable question that asks the learner to calculate, compare, "
+            "retrieve, test, explain, or inspect something relevant. Do not reveal the final answer."
+        ),
+        "zh_directive": (
+            "【OmniEdu 主动探究追问协议 (active_probe)】：提出且仅提出一个具体可操作的探究性问题（让学生亲手计算、比对、检验特例或检查某处边界），"
+            "严禁在点拨与互动回复中直接透露最终答案！"
+        ),
+    },
+    "diagnose_and_correct": {
+        "id": "diagnose_and_correct",
+        "label": "保对抓首错 (ErrorRadar)",
+        "badge": "首错点定位",
+        "category": "diagnosis",
+        "en_instruction": (
+            "Diagnose the learner's actual error from the supplied work or dialogue. Preserve correct work, "
+            "identify the first material issue, explain why it matters, and provide the most useful next correction or resolution."
+        ),
+        "zh_directive": (
+            "【OmniEdu 保对抓首错诊断协议 (diagnose_and_correct)】：仔细核查学生的手写草稿或已写思路，先明确肯定并保留其正确的推导部分，"
+            "精准定位「第一个实质性出错步骤（First Material Error）」，解释错因根源并给出针对性的下一步修正建议。"
+        ),
+    },
+    "mathfish_multirelation": {
+        "id": "mathfish_multirelation",
+        "label": "课标图谱锚定 (MathFish)",
+        "badge": "前置/邻近/后继",
+        "category": "curriculum",
+        "en_instruction": (
+            "Analyze the curriculum relationship requested by the MathFish task. Distinguish direct alignment "
+            "from prerequisites, neighboring skills, and later applications, and return only the requested relation format."
+        ),
+        "zh_directive": (
+            "【OmniEdu 课标多维锚定协议 (mathfish_multirelation)】：严格区分该题考查的「直接课标核心概念（Direct Alignment）」、"
+            "「必备前置基础（Prerequisites）」、「易混淆邻近技能（Neighboring Skills）」与「后续高阶应用（Later Applications）」。"
+        ),
+    },
+}
+
+
+def normalize_omniedu_model_name(name: str) -> str:
+    clean = str(name or "").strip()
+    if not clean:
+        return clean
+    low = clean.lower()
+    if low in OMNIEDU_SHORT_ALIASES:
+        return OMNIEDU_SHORT_ALIASES[low]
+    return clean
+
+
+def is_omniedu_model(name: str) -> bool:
+    low = str(name or "").strip().lower()
+    if not low:
+        return False
+    if low in OMNIEDU_SHORT_ALIASES:
+        return True
+    return ("omniedu" in low) or ("omni-edu" in low)
+
+
+def get_omniedu_task_spec(task_id: str | None) -> dict[str, str]:
+    key = str(task_id or "standard").strip().lower()
+    return OMNIEDU_PEDAGOGICAL_TASKS.get(key, OMNIEDU_PEDAGOGICAL_TASKS["standard"])
 
 
 def resolve_eduforge_bank_paths(base_dir: str | Path | None = None) -> tuple[Path | None, Path | None]:

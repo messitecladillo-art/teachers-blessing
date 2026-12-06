@@ -38,6 +38,7 @@ def main() -> None:
             sys_status["llm"]["has_api_key"] = False
             sys_status["llm"]["key_source"] = "demo"
 
+        billing = client.get("/api/system/billing").json()
         telemetry = client.get("/api/system/telemetry").json()
         courses_res = client.get("/api/courses").json()
         mkt_curated = client.get("/api/courses/marketplace?tab=curated").json()
@@ -95,6 +96,7 @@ def main() -> None:
 
     snapshot = {
         "system_status": sys_status,
+        "billing": billing,
         "telemetry": telemetry,
         "courses": courses_res.get("courses") or [],
         "weekly_tracker": courses_res.get("weekly_tracker") or {},

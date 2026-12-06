@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { isStaticDemoMode } from '../services/api';
 import { HkRoute, HomeTab, LLMStatusSummary } from '../types';
 import { UI_LABELS } from '../utils/i18n';
 import { HkScholarAvatar } from './HkAssets';
@@ -145,29 +144,29 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
         <button
           type="button"
           className="hk-pill-control hk-hide-mobile"
-          title={
-            isStaticDemoMode()
-              ? '当前为静态在线演示模式（可点击绑定自有后端）'
-              : llmStatus?.model
-              ? `当前模型：${llmStatus.model}`
-              : '查看模型连接'
-          }
+          data-testid="topbar-credits-btn"
+          title="查看订阅套餐与算力积分明细（内置 OmniEdu + DeepSeek 双核引擎）"
           onClick={() => onOpenSettings('model')}
+          style={{ gap: 6 }}
         >
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '999px',
-              background: isStaticDemoMode()
-                ? '#2563eb'
-                : llmStatus?.has_api_key
-                ? '#16a34a'
-                : '#d97706',
-              display: 'inline-block',
-            }}
-          />
-          <span>{isStaticDemoMode() ? '在线演示' : t.statusReady}</span>
+          <span aria-hidden="true" style={{ fontSize: 13 }}>💎</span>
+          <span className="mono-num" style={{ fontWeight: 700, color: '#1e3a8a' }}>
+            {llmStatus?.billing?.balance ?? 360} 积分
+          </span>
+          {llmStatus?.billing?.plan_id && llmStatus.billing.plan_id !== 'free' && (
+            <span
+              style={{
+                background: '#eef2ff',
+                color: '#3730a3',
+                padding: '1px 6px',
+                borderRadius: 999,
+                fontSize: 10.5,
+                fontWeight: 700,
+              }}
+            >
+              {llmStatus.billing.plan_name.replace('知学', '')}
+            </span>
+          )}
         </button>
 
         <button
@@ -200,8 +199,21 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
               <div className="hk-popover-menu right" style={{ minWidth: 210 }}>
                 <div style={{ padding: '8px 10px', borderBottom: '1px solid #eef0f3', marginBottom: 4 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: '#181a1f' }}>知学研习者</div>
-                  <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>本地独立学习与教研账号</div>
+                  <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>
+                    {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {llmStatus?.billing?.balance ?? 360} 积分
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  className="hk-popover-row"
+                  style={{ color: '#1e3a8a', fontWeight: 600 }}
+                  onClick={() => {
+                    setAvatarMenuOpen(false);
+                    onOpenSettings('model');
+                  }}
+                >
+                  <span>💎 订阅套餐与积分</span>
+                </button>
                 <button
                   type="button"
                   className="hk-popover-row"

@@ -6,10 +6,23 @@ import asyncio
 import json
 import re
 from typing import Any, AsyncGenerator
+from urllib.parse import urlparse
 
 import httpx
 
 from core.config import RuntimeLLMConfig, runtime_llm_config
+
+
+def _make_http_client(base_url: str, timeout_sec: float, *, fast_connect: bool = False) -> httpx.AsyncClient:
+    host = (urlparse(base_url or "").hostname or "").lower()
+    is_local = (
+        host in ("127.0.0.1", "localhost", "0.0.0.0", "::1", "host.docker.internal")
+        or host.startswith("192.168.")
+        or host.startswith("10.")
+    )
+    timeout = httpx.Timeout(timeout_sec, connect=1.0) if (is_local or fast_connect) else httpx.Timeout(timeout_sec)
+    # Bypass system HTTP proxies (e.g. Clash 127.0.0.1:7897) for localhost/LAN model servers
+    return httpx.AsyncClient(timeout=timeout, trust_env=not is_local)
 
 
 class LLMGatewayError(RuntimeError):
@@ -109,6 +122,75 @@ def _has_complete_json(text_acc: list[str]) -> bool:
         return False
 
 
+def _parse_data_uri_or_b64(img_str: str) -> tuple[str, str, str]:
+    """Return (full_data_uri, media_type, raw_base64) for an image data URI or base64 payload."""
+    clean = (img_str or "").strip()
+    m = re.match(r"^data:(image/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$", clean)
+    if m:
+        mtype = m.group(1).lower()
+        b64 = re.sub(r"\s+", "", m.group(2))
+        return f"data:{mtype};base64,{b64}", mtype, b64
+    b64 = re.sub(r"\s+", "", clean)
+    return f"data:image/png;base64,{b64}", "image/png", b64
+
+
+def _build_anthropic_user_content(user_prompt: str, images: list[str] | None) -> Any:
+    valid_imgs = [img for img in (images or []) if isinstance(img, str) and img.strip()]
+    if not valid_imgs:
+        return user_prompt
+    blocks: list[dict[str, Any]] = []
+    for img in valid_imgs[:4]:
+        _, mtype, b64 = _parse_data_uri_or_b64(img)
+        blocks.append(
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": mtype, "data": b64},
+            }
+        )
+    blocks.append({"type": "text", "text": user_prompt})
+    return blocks
+
+
+def _build_openai_user_content(user_prompt: str, images: list[str] | None) -> Any:
+    valid_imgs = [img for img in (images or []) if isinstance(img, str) and img.strip()]
+    if not valid_imgs:
+        return user_prompt
+    parts: list[dict[str, Any]] = []
+    for img in valid_imgs[:4]:
+        data_uri, _, _ = _parse_data_uri_or_b64(img)
+        parts.append({"type": "image_url", "image_url": {"url": data_uri}})
+    parts.append({"type": "text", "text": user_prompt})
+    return parts
+
+
+def _build_openai_payload(
+    *,
+    cfg: RuntimeLLMConfig,
+    system_prompt: str,
+    user_prompt: str,
+    eff_max_tokens: int,
+    eff_temp: float,
+    stream: bool,
+    images: list[str] | None = None,
+    include_template_kwargs: bool = True,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": cfg.model,
+        "max_tokens": eff_max_tokens,
+        "temperature": eff_temp,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": _build_openai_user_content(user_prompt, images)},
+        ],
+    }
+    if stream:
+        payload["stream"] = True
+    if include_template_kwargs and cfg.should_disable_thinking():
+        # Match haolpku/Omni-Edu qwen3_5_nothink inference contract
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    return payload
+
+
 async def _stream_llm_once(
     *,
     system_prompt: str,
@@ -117,14 +199,17 @@ async def _stream_llm_once(
     eff_max_tokens: int,
     eff_temp: float,
     timeout_sec: float,
+    images: list[str] | None = None,
+    fast_connect: bool = False,
 ) -> AsyncGenerator[dict[str, str], None]:
     thinking_acc: list[str] = []
     text_acc: list[str] = []
+    eff_key = cfg.effective_api_key()
 
     if cfg.protocol == "anthropic":
         url = _anthropic_endpoint(cfg.base_url)
         headers = {
-            "x-api-key": cfg.api_key,
+            "x-api-key": eff_key,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
@@ -134,13 +219,38 @@ async def _stream_llm_once(
             "temperature": eff_temp,
             "stream": True,
             "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": [{"role": "user", "content": _build_anthropic_user_content(user_prompt, images)}],
         }
 
-        async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        async with _make_http_client(cfg.base_url, timeout_sec, fast_connect=fast_connect) as client:
             async with client.stream("POST", url, headers=headers, json=payload) as resp:
                 if resp.status_code >= 400:
                     err_body = (await resp.aread()).decode("utf-8", errors="replace")
+                    if images and resp.status_code in (400, 415, 422):
+                        # Graceful fallback if text-only Anthropic proxy rejects image blocks
+                        payload["messages"] = [{"role": "user", "content": user_prompt + "\n\n[注：当前上游接口不支持图像块直传，请结合题干文字审题]"}]
+                        async with client.stream("POST", url, headers=headers, json=payload) as retry_resp:
+                            if retry_resp.status_code >= 400:
+                                r_err = (await retry_resp.aread()).decode("utf-8", errors="replace")
+                                raise LLMGatewayError(f"上游 Anthropic 接口错误 ({retry_resp.status_code}): {r_err[:360]}")
+                            async for line in retry_resp.aiter_lines():
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data_str = line[5:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    evt = json.loads(data_str)
+                                except json.JSONDecodeError:
+                                    continue
+                                if evt.get("type") == "content_block_delta":
+                                    delta = evt.get("delta") or {}
+                                    if delta.get("text"):
+                                        d = str(delta["text"])
+                                        text_acc.append(d)
+                                        yield {"type": "text", "delta": d}
+                            yield {"type": "done", "thinking": "".join(thinking_acc), "text": "".join(text_acc)}
+                            return
                     raise LLMGatewayError(f"上游 Anthropic 接口错误 ({resp.status_code}): {err_body[:360]}")
 
                 try:
@@ -190,23 +300,58 @@ async def _stream_llm_once(
     else:
         url = _openai_endpoint(cfg.base_url)
         headers = {
-            "Authorization": f"Bearer {cfg.api_key}",
+            "Authorization": f"Bearer {eff_key}",
             "content-type": "application/json",
         }
-        payload = {
-            "model": cfg.model,
-            "max_tokens": eff_max_tokens,
-            "temperature": eff_temp,
-            "stream": True,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
-        async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        payload = _build_openai_payload(
+            cfg=cfg,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            eff_max_tokens=eff_max_tokens,
+            eff_temp=eff_temp,
+            stream=True,
+            images=images,
+            include_template_kwargs=True,
+        )
+        async with _make_http_client(cfg.base_url, timeout_sec, fast_connect=fast_connect) as client:
             async with client.stream("POST", url, headers=headers, json=payload) as resp:
                 if resp.status_code >= 400:
                     err_body = (await resp.aread()).decode("utf-8", errors="replace")
+                    if "chat_template_kwargs" in payload and resp.status_code in (400, 422):
+                        retry_payload = _build_openai_payload(
+                            cfg=cfg,
+                            system_prompt=system_prompt,
+                            user_prompt=user_prompt,
+                            eff_max_tokens=eff_max_tokens,
+                            eff_temp=eff_temp,
+                            stream=True,
+                            images=images,
+                            include_template_kwargs=False,
+                        )
+                        async with client.stream("POST", url, headers=headers, json=retry_payload) as r_resp:
+                            if r_resp.status_code >= 400:
+                                r_err = (await r_resp.aread()).decode("utf-8", errors="replace")
+                                raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({r_resp.status_code}): {r_err[:360]}")
+                            async for line in r_resp.aiter_lines():
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data_str = line[5:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    evt = json.loads(data_str)
+                                except json.JSONDecodeError:
+                                    continue
+                                choices = evt.get("choices") or []
+                                if not choices:
+                                    continue
+                                delta = choices[0].get("delta") or {}
+                                if delta.get("content"):
+                                    c = str(delta["content"])
+                                    text_acc.append(c)
+                                    yield {"type": "text", "delta": c}
+                            yield {"type": "done", "thinking": "".join(thinking_acc), "text": "".join(text_acc)}
+                            return
                     raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({resp.status_code}): {err_body[:360]}")
 
                 try:
@@ -251,11 +396,14 @@ async def stream_llm(
     max_tokens: int | None = None,
     temperature: float | None = None,
     timeout_sec: float = 180.0,
+    role_hint: str = "general",
+    images: list[str] | None = None,
 ) -> AsyncGenerator[dict[str, str], None]:
-    """Stream LLM output with automatic fallback to fast model if deep thinking stream drops."""
-    cfg = config or runtime_llm_config
-    if not cfg.api_key:
-        raise LLMGatewayError("未配置大模型 API Key，请先在右上角「模型设置」中填入或设置环境变量。")
+    """Stream LLM output with optional Dual-Model OmniEdu tutor routing & graceful fallback."""
+    base_cfg = config or runtime_llm_config
+    cfg = base_cfg.resolve_for_role(role_hint) if config is None else base_cfg
+    if not cfg.effective_api_key():
+        raise LLMGatewayError("云端推理网关尚未就绪，请联系管理员检查服务端环境变量密钥配置。")
 
     eff_max_tokens = max_tokens or cfg.max_tokens
     eff_temp = cfg.temperature if temperature is None else temperature
@@ -268,9 +416,37 @@ async def stream_llm(
             eff_max_tokens=eff_max_tokens,
             eff_temp=eff_temp,
             timeout_sec=timeout_sec,
+            images=images,
+            fast_connect=(cfg is not base_cfg),
         ):
             yield evt
-    except (httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.ReadError, httpx.StreamError, httpx.ConnectError) as exc:
+    except (LLMGatewayError, httpx.HTTPError) as exc:
+        # If Dual-Model tutor endpoint (e.g. local OmniEdu vLLM) is unreachable or returns an upstream error, fall back to primary base_cfg!
+        if cfg is not base_cfg and base_cfg.effective_api_key():
+            yield {"type": "thinking", "delta": f"\n[双引擎调度] 正在由托管主力模型 ({base_cfg.model}) 协同响应…\n"}
+            async for evt in _stream_llm_once(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                cfg=base_cfg,
+                eff_max_tokens=max_tokens or base_cfg.max_tokens,
+                eff_temp=base_cfg.temperature if temperature is None else temperature,
+                timeout_sec=timeout_sec,
+                images=images,
+            ):
+                yield evt
+            return
+        if not isinstance(
+            exc,
+            (
+                httpx.RemoteProtocolError,
+                httpx.ReadTimeout,
+                httpx.ReadError,
+                httpx.StreamError,
+                httpx.ConnectError,
+                httpx.ConnectTimeout,
+            ),
+        ):
+            raise
         fallback_model = "deepseek-chat" if (cfg.protocol == "anthropic" and "deepseek" in cfg.model) else cfg.model
         fallback_cfg = RuntimeLLMConfig(
             protocol=cfg.protocol,
@@ -279,6 +455,7 @@ async def stream_llm(
             model=fallback_model,
             temperature=eff_temp,
             max_tokens=min(eff_max_tokens, 8192),
+            disable_thinking=cfg.disable_thinking,
         )
         yield {"type": "thinking", "delta": f"\n[网络防断流恢复] 流式连接中断（{exc}），已自动切换稳健通道补全结果…\n"}
         last_err: Exception | None = None
@@ -292,6 +469,7 @@ async def stream_llm(
                     max_tokens=fallback_cfg.max_tokens,
                     temperature=eff_temp,
                     timeout_sec=timeout_sec,
+                    images=images,
                 )
                 last_err = None
                 break
@@ -314,11 +492,15 @@ async def call_llm(
     max_tokens: int | None = None,
     temperature: float | None = None,
     timeout_sec: float = 180.0,
+    role_hint: str = "general",
+    images: list[str] | None = None,
 ) -> tuple[str, str]:
     """Call LLM non-streamingly and return (text, thinking)."""
-    cfg = config or runtime_llm_config
-    if not cfg.api_key:
-        raise LLMGatewayError("未配置大模型 API Key，请先在右上角「模型设置」中填入或设置环境变量。")
+    base_cfg = config or runtime_llm_config
+    cfg = base_cfg.resolve_for_role(role_hint) if config is None else base_cfg
+    eff_key = cfg.effective_api_key()
+    if not eff_key:
+        raise LLMGatewayError("云端推理网关尚未就绪，请联系管理员检查服务端环境变量密钥配置。")
 
     eff_max_tokens = max_tokens or cfg.max_tokens
     eff_temp = cfg.temperature if temperature is None else temperature
@@ -326,7 +508,7 @@ async def call_llm(
     if cfg.protocol == "anthropic":
         url = _anthropic_endpoint(cfg.base_url)
         headers = {
-            "x-api-key": cfg.api_key,
+            "x-api-key": eff_key,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
@@ -335,10 +517,13 @@ async def call_llm(
             "max_tokens": eff_max_tokens,
             "temperature": eff_temp,
             "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": [{"role": "user", "content": _build_anthropic_user_content(user_prompt, images)}],
         }
-        async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        async with _make_http_client(cfg.base_url, timeout_sec, fast_connect=(cfg is not base_cfg)) as client:
             resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code >= 400 and images and resp.status_code in (400, 415, 422):
+                payload["messages"] = [{"role": "user", "content": user_prompt}]
+                resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code >= 400:
                 raise LLMGatewayError(f"上游 Anthropic 接口错误 ({resp.status_code}): {resp.text[:360]}")
             data = resp.json()
@@ -355,23 +540,52 @@ async def call_llm(
 
     url = _openai_endpoint(cfg.base_url)
     headers = {
-        "Authorization": f"Bearer {cfg.api_key}",
+        "Authorization": f"Bearer {eff_key}",
         "content-type": "application/json",
     }
-    payload = {
-        "model": cfg.model,
-        "max_tokens": eff_max_tokens,
-        "temperature": eff_temp,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
-    async with httpx.AsyncClient(timeout=timeout_sec) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({resp.status_code}): {resp.text[:360]}")
-        data = resp.json()
+    payload = _build_openai_payload(
+        cfg=cfg,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        eff_max_tokens=eff_max_tokens,
+        eff_temp=eff_temp,
+        stream=False,
+        images=images,
+        include_template_kwargs=True,
+    )
+    try:
+        async with _make_http_client(cfg.base_url, timeout_sec, fast_connect=(cfg is not base_cfg)) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code in (400, 422) and "chat_template_kwargs" in payload:
+                retry_payload = _build_openai_payload(
+                    cfg=cfg,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    eff_max_tokens=eff_max_tokens,
+                    eff_temp=eff_temp,
+                    stream=False,
+                    images=images,
+                    include_template_kwargs=False,
+                )
+                resp = await client.post(url, headers=headers, json=retry_payload)
+            if resp.status_code >= 400:
+                raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({resp.status_code}): {resp.text[:360]}")
+            data = resp.json()
+    except (LLMGatewayError, httpx.HTTPError) as conn_exc:
+        if cfg is not base_cfg and base_cfg.effective_api_key():
+            return await call_llm(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                config=base_cfg,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                timeout_sec=timeout_sec,
+                images=images,
+            )
+        if isinstance(conn_exc, LLMGatewayError):
+            raise
+        raise LLMGatewayError(f"无法连接教育模型服务端点 ({cfg.base_url}): {conn_exc}") from conn_exc
+
     msg = (data.get("choices") or [{}])[0].get("message", {})
     return str(msg.get("content") or ""), str(msg.get("reasoning_content") or "")
 
@@ -383,6 +597,8 @@ async def call_llm_json(
     config: RuntimeLLMConfig | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
+    role_hint: str = "general",
+    images: list[str] | None = None,
 ) -> tuple[Any, str]:
     """Call LLM and parse JSON with one automatic repair retry on format errors."""
     text, thinking = await call_llm(
@@ -391,6 +607,8 @@ async def call_llm_json(
         config=config,
         max_tokens=max_tokens,
         temperature=temperature,
+        role_hint=role_hint,
+        images=images,
     )
     try:
         return extract_json_payload(text), thinking
@@ -401,5 +619,6 @@ async def call_llm_json(
             config=config,
             max_tokens=max_tokens or 12000,
             temperature=0.0,
+            role_hint=role_hint,
         )
         return extract_json_payload(repair_text), thinking

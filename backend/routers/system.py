@@ -5,33 +5,75 @@ from __future__ import annotations
 import shutil
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from core.bootstrap import ensure_showcase_data
+from core.bootstrap import SHOWCASE_VERSION, ensure_showcase_data
 from core.config import EXPORTS_DIR, PPT_PROJECTS_DIR, UPLOADS_DIR, runtime_llm_config
 from core.database import get_telemetry_summary, purge_all_tables
+from engines.credits_engine import (
+    claim_daily_checkin,
+    get_billing_summary,
+    subscribe_or_topup,
+)
+from engines.semantic_bank import (
+    EDUFORGE_NEURAL_PRESETS,
+    OMNIEDU_PEDAGOGICAL_TASKS,
+    normalize_omniedu_model_name,
+)
 
 router = APIRouter(prefix="/api/system", tags=["system"])
+
+
+class SubscribeReq(BaseModel):
+    item_id: str
 
 
 class LLMConfigPatch(BaseModel):
     protocol: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+    clear_api_key: bool = False
     model: str | None = None
     max_tokens: int | None = None
+    disable_thinking: bool | None = None
+    tutor_routing_enabled: bool | None = None
+    tutor_base_url: str | None = None
+    tutor_model: str | None = None
+    tutor_api_key: str | None = None
 
 
 @router.get("/status")
 async def system_status() -> dict[str, Any]:
+    billing = get_billing_summary(include_ledger=False)
+    llm_info = {**runtime_llm_config.public_summary(), "billing": billing}
     return {
         "ok": True,
         "app_name": "教学与学习工作台",
-        "version": "1.0.0",
-        "llm": runtime_llm_config.public_summary(),
+        "version": SHOWCASE_VERSION,
+        "llm": llm_info,
+        "billing": billing,
+        "pedagogical_tasks": list(OMNIEDU_PEDAGOGICAL_TASKS.values()),
         "telemetry": get_telemetry_summary(),
     }
+
+
+@router.get("/billing")
+async def get_billing_endpoint() -> dict[str, Any]:
+    return {"ok": True, "billing": get_billing_summary(include_ledger=True)}
+
+
+@router.post("/billing/checkin")
+async def billing_daily_checkin_endpoint() -> dict[str, Any]:
+    return claim_daily_checkin()
+
+
+@router.post("/billing/subscribe")
+async def billing_subscribe_endpoint(req: SubscribeReq) -> dict[str, Any]:
+    try:
+        return subscribe_or_topup(req.item_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/config")
@@ -40,12 +82,24 @@ async def update_llm_config(patch: LLMConfigPatch) -> dict[str, Any]:
         runtime_llm_config.protocol = patch.protocol
     if patch.base_url is not None and patch.base_url.strip():
         runtime_llm_config.base_url = patch.base_url.strip()
-    if patch.api_key is not None and patch.api_key.strip():
+    if patch.clear_api_key:
+        runtime_llm_config.api_key = ""
+    elif patch.api_key is not None and patch.api_key.strip():
         runtime_llm_config.api_key = patch.api_key.strip()
     if patch.model is not None and patch.model.strip():
-        runtime_llm_config.model = patch.model.strip()
-    if patch.max_tokens is not None and 1000 <= patch.max_tokens <= 32000:
+        runtime_llm_config.model = normalize_omniedu_model_name(patch.model.strip())
+    if patch.max_tokens is not None and 1000 <= patch.max_tokens <= 32768:
         runtime_llm_config.max_tokens = patch.max_tokens
+    if patch.disable_thinking is not None:
+        runtime_llm_config.disable_thinking = bool(patch.disable_thinking)
+    if patch.tutor_routing_enabled is not None:
+        runtime_llm_config.tutor_routing_enabled = bool(patch.tutor_routing_enabled)
+    if patch.tutor_base_url is not None and patch.tutor_base_url.strip():
+        runtime_llm_config.tutor_base_url = patch.tutor_base_url.strip()
+    if patch.tutor_model is not None and patch.tutor_model.strip():
+        runtime_llm_config.tutor_model = normalize_omniedu_model_name(patch.tutor_model.strip())
+    if patch.tutor_api_key is not None and patch.tutor_api_key.strip():
+        runtime_llm_config.tutor_api_key = patch.tutor_api_key.strip()
     return {"ok": True, "llm": runtime_llm_config.public_summary()}
 
 

@@ -491,4 +491,10 @@ def purge_all_tables() -> dict[str, int]:
         for t in tables:
             cur = conn.execute(f"DELETE FROM {t}")
             deleted[t] = cur.rowcount
+        for opt_t in ("user_wallet", "credit_ledger"):
+            try:
+                cur = conn.execute(f"DELETE FROM {opt_t}")
+                deleted[opt_t] = cur.rowcount
+            except Exception:
+                pass
     return deleted

@@ -17,14 +17,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className="modal-panel"
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v6.0"
+        aria-label="版本更新 · v6.5"
         style={{ maxWidth: 660 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v6.0</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v6.0 发布说明</h2>
+            <span className="badge badge-info">版本更新 · v6.5</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v6.5 发布说明</h2>
           </div>
           <button type="button" className="hk-collapse-btn" onClick={onClose} aria-label="关闭">
             ✕
@@ -33,21 +33,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: '#374151' }}>
           <div className="card-compact">
-            <strong>1. ReAct 动态反思重规划与 DAG 并行多工具编排引擎</strong>
+            <strong>1. OmniEdu × DeepSeek 托管双核引擎与订阅积分中心</strong>
             <div style={{ color: '#6b7280', marginTop: 4 }}>
-              升级多轮推理与动态观测回路（🧠 智能体推理与动态观测），支持无依赖步骤 DAG 并发加速（⚡ 并行）、工具反馈驱动动态重规划，并提供流式实时中止（⏹ 停止）与失败单步重试（↻ 重试此步）。
+              全系内置北大 OmniEdu-Pro 教育导学内核与云端 DeepSeek 深度编排内核，零配置即开即用；上线会员订阅、每日签到领积分与算力账本明细。
             </div>
           </div>
           <div className="card-compact">
-            <strong>2. 互动白板课堂内嵌智能体工具总线</strong>
+            <strong>2. OmniEdu 四大教学微指令协议与多模态手写草稿诊断</strong>
             <div style={{ color: '#6b7280', marginTop: 4 }}>
-              打通分栏白板讲演台与全局智能体工具链，课堂对话内即可一键联动生成教案、演示课件、靶向巩固卷、重点速查表与复习日历，产物卡片支持原位预览与跨工作台直达。
+              答疑台与白板课堂同步支持「两句最小脚手架」「反剧透单问探究」「保对抓首错（ErrorRadar）」「MathFish 课标锚定」，并支持 Ctrl+V 直接粘贴截图或上传手写草稿定位首个错因。
             </div>
           </div>
           <div className="card-compact">
-            <strong>3. 考后与成绩分析一键全闭环智能体</strong>
+            <strong>3. ReAct 动态重规划、白板内嵌工具总线与考后一键三联闭环</strong>
             <div style={{ color: '#6b7280', marginTop: 4 }}>
-              在在线交卷判分与成绩脱敏分析工作台接入一键全闭环编排，自动围绕薄弱知识点并发产出靶向巩固卷 + 错题讲评 PPT + 7 日复习日程。
+              支持 DAG 并行加速（⚡ 并行）、实时中止与单步重试，课堂与考后一键并发产出靶向巩固卷 + 错题讲评 PPT + 7 日复习日程。
             </div>
           </div>
 

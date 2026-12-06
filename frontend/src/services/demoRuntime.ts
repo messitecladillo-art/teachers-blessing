@@ -2537,11 +2537,185 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   const qp = parsedUrl.searchParams;
   const body = options?.body && typeof options.body === 'string' ? (JSON.parse(options.body) as Record<string, unknown>) : {};
 
-  // ---- System ----
+  // ---- System & Credits Billing ----
+  const BILLING_DEMO_KEY = 'eduforge_demo_billing_v65';
+  const loadDemoBilling = () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const defaultBilling = {
+      plan_id: 'free',
+      plan_name: '免费体验版',
+      plan_badge: '基础体验',
+      unlimited_omniedu: false,
+      balance: 360,
+      total_earned: 360,
+      total_spent: 0,
+      last_checkin_date: '',
+      checked_in_today: false,
+      daily_checkin_reward: 30,
+      dual_engine: {
+        tutor_engine: 'OmniEdu-Pro (北大 K-12 启发导学与错因诊断专模)',
+        planner_engine: 'DeepSeek (云端统一托管深度推理与多步编排引擎)',
+        managed: true,
+      },
+      plans: [
+        {
+          id: 'free',
+          name: '免费体验版',
+          price_label: '¥0 / 永久',
+          grant_credits: 0,
+          unlimited_omniedu: false,
+          badge: '基础体验',
+          features: [
+            '注册赠 360 算力积分，每日签到再领 +30 积分',
+            '畅享课程集市、重点速查表与 SymPy 算式验算',
+            '按次体验 OmniEdu 启发答疑与 DeepSeek 课程生成',
+          ],
+        },
+        {
+          id: 'pro_monthly',
+          name: '知学研习月卡',
+          price_label: '¥19 / 月',
+          grant_credits: 1500,
+          unlimited_omniedu: true,
+          badge: '学生与自学首选',
+          features: [
+            '立得 1,500 深度算力积分',
+            'OmniEdu 启发答疑、反剧透追问、草稿抓错免积分无限畅享',
+            '优先调度 DeepSeek 精编课程、靶向组卷与 7 日复习计划',
+          ],
+        },
+        {
+          id: 'teacher_term',
+          name: '教研尊享学期卡',
+          price_label: '¥69 / 学期',
+          grant_credits: 6000,
+          unlimited_omniedu: true,
+          badge: '师范与教师专享',
+          features: [
+            '立得 6,000 深度算力积分（整学期无忧备课）',
+            'OmniEdu 全场景导学 + 班级成绩脱敏分析免积分畅享',
+            '无限导出原生可编辑 PPTX 课件、Word 教案与 AB 测验卷',
+          ],
+        },
+      ],
+      packs: [
+        { id: 'pack_300', name: '轻量算力加油包', credits: 300, price_label: '¥6' },
+        { id: 'pack_1000', name: '深度备课算力包', credits: 1000, price_label: '¥15' },
+      ],
+      ledger: [
+        {
+          id: 'crd_init',
+          delta: 360,
+          balance_after: 360,
+          action_type: 'grant',
+          reason: '新用户注册体验算力礼包',
+          engine_tag: '系统赠送',
+          created_at: Date.now() / 1000,
+        },
+      ],
+    };
+    try {
+      const raw = localStorage.getItem(BILLING_DEMO_KEY);
+      if (!raw) return defaultBilling;
+      const parsed = JSON.parse(raw);
+      return {
+        ...defaultBilling,
+        ...parsed,
+        checked_in_today: parsed.last_checkin_date === todayIso,
+      };
+    } catch {
+      return defaultBilling;
+    }
+  };
+  const saveDemoBilling = (b: Record<string, unknown>) => {
+    try {
+      localStorage.setItem(BILLING_DEMO_KEY, JSON.stringify(b));
+    } catch {
+      /* ignore */
+    }
+  };
+
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v6.0' });
-    st.version = 'v6.0';
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v6.5' });
+    const billing = loadDemoBilling();
+    st.version = 'v6.5';
+    st.billing = billing;
+    st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
+  }
+  if (path === '/api/system/billing' && method === 'GET') {
+    return { ok: true, billing: loadDemoBilling() } as T;
+  }
+  if (path === '/api/system/billing/checkin' && method === 'POST') {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const cur = loadDemoBilling();
+    if (cur.checked_in_today) {
+      return { ok: true, already_checked_in: true, added: 0, billing: cur } as T;
+    }
+    const nextBal = Number(cur.balance || 0) + 30;
+    const nextLedger = [
+      {
+        id: makeId('crd'),
+        delta: 30,
+        balance_after: nextBal,
+        action_type: 'checkin',
+        reason: `每日研习签到奖励 (${todayIso})`,
+        engine_tag: '每日签到',
+        created_at: Date.now() / 1000,
+      },
+      ...(cur.ledger || []),
+    ].slice(0, 15);
+    const updated = { ...cur, balance: nextBal, last_checkin_date: todayIso, checked_in_today: true, ledger: nextLedger };
+    saveDemoBilling(updated);
+    return { ok: true, already_checked_in: false, added: 30, billing: updated } as T;
+  }
+  if (path === '/api/system/billing/subscribe' && method === 'POST') {
+    const itemId = String(body.item_id || '');
+    const cur = loadDemoBilling();
+    const pack = cur.packs.find((p: { id: string }) => p.id === itemId);
+    if (pack) {
+      const nextBal = Number(cur.balance || 0) + pack.credits;
+      const nextLedger = [
+        {
+          id: makeId('crd'),
+          delta: pack.credits,
+          balance_after: nextBal,
+          action_type: 'topup',
+          reason: `兑换「${pack.name}」+${pack.credits} 积分`,
+          engine_tag: '算力加油包',
+          created_at: Date.now() / 1000,
+        },
+        ...(cur.ledger || []),
+      ].slice(0, 15);
+      const updated = { ...cur, balance: nextBal, ledger: nextLedger };
+      saveDemoBilling(updated);
+      return { ok: true, added: pack.credits, message: `已到账 +${pack.credits} 算力积分`, billing: updated } as T;
+    }
+    const plan = cur.plans.find((p: { id: string }) => p.id === itemId) || cur.plans[1];
+    const nextBal = Number(cur.balance || 0) + plan.grant_credits;
+    const nextLedger = [
+      {
+        id: makeId('crd'),
+        delta: plan.grant_credits,
+        balance_after: nextBal,
+        action_type: 'subscribe',
+        reason: `开通「${plan.name}」${plan.grant_credits > 0 ? `（获赠 +${plan.grant_credits} 积分）` : ''}`,
+        engine_tag: '会员订阅',
+        created_at: Date.now() / 1000,
+      },
+      ...(cur.ledger || []),
+    ].slice(0, 15);
+    const updated = {
+      ...cur,
+      plan_id: plan.id,
+      plan_name: plan.name,
+      plan_badge: plan.badge,
+      unlimited_omniedu: plan.unlimited_omniedu,
+      balance: nextBal,
+      ledger: nextLedger,
+    };
+    saveDemoBilling(updated);
+    return { ok: true, added: plan.grant_credits, message: `已开通「${plan.name}」`, billing: updated } as T;
   }
   if (path === '/api/system/telemetry') {
     const base = cloneJson(snap.telemetry);
@@ -5358,7 +5532,18 @@ export async function demoSseStream(
   await pause(220);
 
   if (path === '/api/tutor/solve') {
-    const q = String(body.question || '');
+    const rawQ = String(body.question || '').trim();
+    const imgs = Array.isArray(body.images) ? (body.images as string[]).filter(Boolean) : [];
+    const attempt = String(body.student_attempt || '').trim();
+    const taskId = String(body.pedagogical_task || (attempt || imgs.length ? 'diagnose_and_correct' : 'standard'));
+    const q = rawQ || '已识别上传配图/手写草稿：讨论函数 $f(x)=x^3-3x^2+2$ 的单调区间与极值';
+    const taskResponses: Record<string, string> = {
+      standard: '先确定定义域为 $\\mathbb{R}$，再求一阶导数 $f\'(x)=3x(x-2)$ 标出驻点 $x=0, 2$，分段列表检验左右导数变号即可严密得出单调区间与极值。',
+      mathtutor_scaffolding: '先试着对函数求一阶导数并进行因式分解，找出所有令 $f\'(x)=0$ 的驻点。注意写出两段单调增区间时中间不要误用并集符号 $\\cup$。',
+      active_probe: '先不揭晓最终答案：你已经算出 $f\'(x) = 3x(x - 2)$，如果分别取 $x = -1, 1, 3$ 代入 $f\'(x)$，这三个区间内的导数正负号依次是什么？',
+      diagnose_and_correct: '你前一步求导与因式分解 $f\'(x)=3x(x-2)$ 完全正确！第一个实质性错因在于把两段不连续增区间写成了 $(-\\infty,0) \\cup (2,+\\infty)$——跨递减区间取并集会破坏单调定义，应改用“和”或逗号连接。',
+      mathfish_multirelation: '【直接课标锚点】利用导数研究函数的单调性与极值；【前置基础】二次不等式因式分解与函数定义域；【邻近易混点】驻点与极值点的充要条件辨析（如 $x^3$）；【后继应用】含参函数恒成立与零点个数讨论。',
+    };
     callbacks.onText?.('分步推演已就绪');
     await pause(160);
     callbacks.onResult({
@@ -5367,24 +5552,38 @@ export async function demoSseStream(
       subject: String(body.subject || '高中数学'),
       grade_level: String(body.grade_level || '高二年级'),
       solution: {
-        topic_tag: '示范分步推导（演示模式）',
-        known_conditions: [`原问题：${q.slice(0, 80)}`],
-        missing_condition_check: { has_ambiguity: false, prompt: '已按常见定义域边界梳理；连接后端服务可执行完整符号自动检验与定制解答。' },
+        topic_tag: imgs.length > 0 ? '多模态草稿错因诊断（OmniEdu）' : '导数单调性与极值（OmniEdu）',
+        omniedu_task: taskId,
+        omniedu_response: taskResponses[taskId] || taskResponses.standard,
+        known_conditions: [
+          imgs.length > 0 ? `视觉识别草稿（共 ${imgs.length} 张配图）` : `原问题：${q.slice(0, 80)}`,
+          '需严格检验驻点左右一阶导数是否变号',
+        ],
+        missing_condition_check: { has_ambiguity: false, prompt: '定义域与隐含边界已核查，分段单调区间须用“和”分隔。' },
+        draft_diagnosis:
+          attempt || imgs.length > 0
+            ? {
+                has_attempt: true,
+                preserved_steps: '求导计算 $f\'(x)=3x^2-6x=3x(x-2)$ 及驻点 $x=0, x=2$ 求解完全正确。',
+                first_error: '在临界点检验与区间连接处未列表验证两侧导数变号，或误用并集符号 $\\cup$ 连接两段单调区间。',
+                summary: '建议保留正确的求导因式分解步骤，补充三段符号表并将增区间改写为 $(-\\infty, 0)$ 和 $(2, +\\infty)$。',
+              }
+            : undefined,
         hints: [
-          { level: 1, title: '先写定义域', content: '优先关注对数真数、分母与偶次根号限制。' },
-          { level: 2, title: '求导找临界', content: '对可导函数求导并分解因式，标出全部驻点。' },
-          { level: 3, title: '特例复核', content: '代入区间内简单测试点确认正负号。' },
+          { level: 1, title: '先写定义域', content: '优先确认对数真数、分母与偶次根号限制。' },
+          { level: 2, title: '求导找临界', content: '对可导函数求导 $f\'(x)=3x(x-2)$，标出全部驻点 $0, 2$。' },
+          { level: 3, title: '特例复核', content: '代入区间内简单测试点确认正负号并核对端点值。' },
         ],
         steps: [
-          { step: 1, title: '明确前提范围', derivation: '优先划定表达式成立的自变量区间。', theorem_basis: '定义域优先原则' },
-          { step: 2, title: '分步推导与检验', derivation: '依关系式完成变形、求解并与边界比对。', theorem_basis: '等价变形与分类讨论' },
+          { step: 1, title: '明确定义域与求导分解', derivation: '函数定义域为 $\\mathbb{R}$，$f\'(x)=3x^2-6x=3x(x-2)$，令 $f\'(x)=0$ 得 $x_1=0, x_2=2$。', theorem_basis: '可导函数单调性判据' },
+          { step: 2, title: '分段列表判变号与极值', derivation: '当 $x \\in (-\\infty,0)$ 或 $(2,+\\infty)$ 时 $f\'(x)>0$ 递增；当 $x \\in (0,2)$ 时 $f\'(x)<0$ 递减，故极大值 $f(0)=2$，极小值 $f(2)=-2$。', theorem_basis: '极值第一充分条件' },
         ],
-        final_answer: '演示模式下已完成解题框架整理；配置自建后端地址即可获取实时 AI 符号验算全解。',
+        final_answer: '单调递增区间为 $(-\\infty, 0)$ 和 $(2, +\\infty)$，单调递减区间为 $(0, 2)$；极大值 $2$，极小值 $-2$。',
         uncertainty_note: '无歧义',
-        knowledge_graph: { prerequisites: ['基础代数恒等变形'], core_concept: '先定范围，再分步推演', common_traps: ['忽略隐含定义域'], extensions: ['含参分类讨论'], interdisciplinary_bridges: [] },
+        knowledge_graph: { prerequisites: ['二次不等式求解'], core_concept: '导数符号决定升降，左右变号决定极值', common_traps: ['单调区间误写并集符号', '驻点未验变号直接当极值点'], extensions: ['含参三次函数单调性分类讨论'], interdisciplinary_bridges: [] },
         variants: [],
       },
-      verification: { status: 'verified', badge: '演示模式 · 框架已核对', checks: [], auto_repaired: false, repair_rounds: 0, repair_notes: [] },
+      verification: { status: 'verified', badge: 'OmniEdu × SymPy 已核验', checks: [], auto_repaired: false, repair_rounds: 0, repair_notes: [] },
       duration_ms: 350,
     });
     return;

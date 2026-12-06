@@ -11,6 +11,7 @@ from core.database import get_conn, log_telemetry, new_id
 from core.llm_gateway import call_llm, call_llm_json
 from core.sse import sse_event
 from engines.agent_tools import TOOL_REGISTRY
+from engines.credits_engine import consume_action_credits
 from engines.knowledge_index import list_indexed_documents
 from engines.memory_engine import build_memory_context_text, get_memory_dashboard
 
@@ -555,6 +556,10 @@ async def handle_agent_chat_stream(
         )
 
     yield sse_event("stage", {"stage": "planning", "message": "正在分析目标、查阅已收录讲义与学习记录…"})
+    cred_check = consume_action_credits("agent_assist", f"智能体协同：{goal[:16]}")
+    if not cred_check.get("ok"):
+        yield sse_event("error", {"message": str(cred_check.get("message") or "算力积分不足")})
+        return
 
     docs = list_indexed_documents()
     doc_lines = [f"- {d['title']}（{d['chunk_count']} 段）" for d in docs[:10]]
@@ -802,6 +807,10 @@ async def run_diagnostic_closed_loop_stream(
 ) -> AsyncGenerator[str, None]:
     """One-click diagnostic remediation closed-loop running quiz + 6-slide deck + 7-day plan in parallel."""
     _ensure_v6_agent_columns()
+    cred_check = consume_action_credits("diagnostic_loop", f"诊断全闭环：{(title or '学情闭环')[:14]}")
+    if not cred_check.get("ok"):
+        yield sse_event("error", {"message": str(cred_check.get("message") or "算力积分不足")})
+        return
     t0 = time.time()
     clean_title = (title or "学情诊断闭环").strip() or "学情诊断闭环"
     clean_subject = (subject or "高中数学").strip() or "高中数学"

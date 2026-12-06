@@ -6,6 +6,7 @@ import {
   ErrorBookEntry,
   FunctionPlotData,
   MindMapRecord,
+  OmniEduTaskId,
   PedagogyTopic,
   SandboxPresetConfig,
   StudyPlanRecord,
@@ -20,6 +21,7 @@ import { MathText } from '../components/MathText';
 import { TrustBadgeBar } from '../components/TrustBadgeBar';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { InterdisciplinaryMatrixSection } from '../components/InterdisciplinaryMatrixSection';
+import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
 import {
   IconUnlockStep,
   IconVerifyCheck,
@@ -74,6 +76,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [subject, setSubject] = useState('高中数学');
   const [gradeLevel, setGradeLevel] = useState('高二年级');
   const [mode, setMode] = useState<'progressive' | 'walkthrough'>('progressive');
+  const [omniTask, setOmniTask] = useState<OmniEduTaskId>('standard');
   const [question, setQuestion] = useState(DOMAIN_QUICK_PRESETS[0].question);
   const [mobilePane, setMobilePane] = useState<'input' | 'stage'>('stage');
   const [activePlotExpr, setActivePlotExpr] = useState('x^3 - 3*x^2 + 2');
@@ -90,6 +93,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [solution, setSolution] = useState<TutorSolution | null>(null);
   const [sessionId, setSessionId] = useState<string>('');
   const [studentAttempt, setStudentAttempt] = useState<string>('');
+  const [draftImages, setDraftImages] = useState<string[]>([]);
+  const draftImgInputRef = useRef<HTMLInputElement | null>(null);
   const [followups, setFollowups] = useState<TutorFollowupMsg[]>([]);
   const [followupInput, setFollowupInput] = useState<string>('');
   const [sendingFollowup, setSendingFollowup] = useState<boolean>(false);
@@ -151,6 +156,21 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     setErrorMsg('');
     setThinkingText('');
     setStageMsg('');
+    setDraftImages([]);
+  };
+
+  const handleAttachDraftImages = async (files: FileList | File[]) => {
+    const arr = Array.from(files).filter((f) => f.type.startsWith('image/')).slice(0, 3);
+    if (!arr.length) return;
+    try {
+      const encoded = await Promise.all(arr.map((f) => fileToCompressedDataUrl(f)));
+      setDraftImages((prev) => [...prev, ...encoded].slice(0, 3));
+      if (omniTask === 'standard') {
+        setOmniTask('diagnose_and_correct');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '图片处理失败');
+    }
   };
 
   const refreshErrorBook = async () => {
@@ -221,9 +241,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   }, [externalPrompt, onConsumeExternalPrompt, onChangeSubTab]);
 
   const handleSolve = async () => {
-    if (!question.trim() || isStreaming) return;
+    if ((!question.trim() && draftImages.length === 0) || isStreaming) return;
     setIsStreaming(true);
-    setStageMsg('正在审题并梳理步骤…');
+    setStageMsg(draftImages.length > 0 ? '正在多模态识别手写草稿与审题…' : '正在审题并梳理步骤…');
     setThinkingText('');
     setErrorMsg('');
     setSolution(null);
@@ -245,7 +265,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         plot_data?: FunctionPlotData | null;
       }>(
         '/api/tutor/solve',
-        { subject, grade_level: gradeLevel, domain: domainId, branch, question, mode, student_attempt: studentAttempt },
+        {
+          subject,
+          grade_level: gradeLevel,
+          domain: domainId,
+          branch,
+          question,
+          mode,
+          pedagogical_task: omniTask,
+          student_attempt: studentAttempt,
+          images: draftImages,
+        },
         {
           onStage: (_, msg) => setStageMsg(msg),
           onThinking: (delta) => setThinkingText((prev) => prev + delta),
@@ -255,7 +285,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             setVerification(data.verification);
             setPedagogyRefs(data.pedagogy_refs || []);
             setPlotData(data.plot_data || null);
-            setShowFullSolution(mode === 'walkthrough');
+            const nonSpoiler = omniTask === 'mathtutor_scaffolding' || omniTask === 'active_probe';
+            setShowFullSolution(nonSpoiler ? false : mode === 'walkthrough');
             onSolutionReady(data.solution, question, subject, gradeLevel);
             onArtifactsChanged();
           },
@@ -294,6 +325,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             solution_summary: `${solution.final_answer}\n${(solution.steps || []).map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
             followup_question: qText,
             subject,
+            pedagogical_task: omniTask,
           }),
         }
       );
@@ -909,11 +941,68 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
 
             <div>
-              <label className="field-label">题目与边界描述</label>
+              <label className="field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>OmniEdu 辅导微指令协议</span>
+                <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>北大 Stage-6 对齐</span>
+              </label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="tutor-omniedu-task-group">
+                {(
+                  [
+                    { id: 'standard', label: '标准全解' },
+                    { id: 'mathtutor_scaffolding', label: '最小脚手架 (两句)' },
+                    { id: 'active_probe', label: '反剧透追问' },
+                    { id: 'diagnose_and_correct', label: '保对抓首错' },
+                    { id: 'mathfish_multirelation', label: 'MathFish 课标锚定' },
+                  ] as { id: OmniEduTaskId; label: string }[]
+                ).map((tk) => (
+                  <button
+                    key={tk.id}
+                    type="button"
+                    className={`preset-chip ${omniTask === tk.id ? 'active' : ''}`}
+                    data-testid={`omniedu-task-${tk.id}`}
+                    onClick={() => setOmniTask(tk.id)}
+                  >
+                    {tk.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <label className="field-label" style={{ margin: 0 }}>题目与边界描述（支持 Ctrl+V 粘贴截图）</label>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '2px 8px', fontSize: 11.5 }}
+                  onClick={() => draftImgInputRef.current?.click()}
+                  data-testid="tutor-upload-image-btn"
+                >
+                  📷 拍题/传草稿图
+                </button>
+                <input
+                  ref={draftImgInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    if (e.target.files?.length) void handleAttachDraftImages(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
               <textarea
                 className="textarea"
                 rows={4}
                 value={question}
+                onPaste={(e) => {
+                  const pasted = extractPastedImageFiles(e);
+                  if (pasted.length > 0) {
+                    e.preventDefault();
+                    void handleAttachDraftImages(pasted);
+                  }
+                }}
                 onChange={(e) => {
                   const val = e.target.value;
                   setQuestion(val);
@@ -924,9 +1013,50 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     setActivePlotExpr(ex);
                   }
                 }}
-                placeholder="输入想弄懂的题目、概念或推导卡点…"
+                placeholder="输入想弄懂的题目，或直接粘贴/上传题目配图与手写草稿…"
                 data-testid="tutor-question-input"
               />
+              {draftImages.length > 0 && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }} data-testid="tutor-image-preview-strip">
+                  {draftImages.map((src, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        position: 'relative',
+                        width: 66,
+                        height: 66,
+                        borderRadius: 8,
+                        overflow: 'hidden',
+                        border: '1px solid #cbd5e1',
+                        background: '#f8fafc',
+                      }}
+                    >
+                      <img src={src} alt={`草稿图 ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <button
+                        type="button"
+                        aria-label="移除图片"
+                        onClick={() => setDraftImages((arr) => arr.filter((_, i) => i !== idx))}
+                        style={{
+                          position: 'absolute',
+                          top: 2,
+                          right: 2,
+                          width: 18,
+                          height: 18,
+                          borderRadius: 999,
+                          border: 'none',
+                          background: 'rgba(15,23,42,0.72)',
+                          color: '#fff',
+                          fontSize: 11,
+                          cursor: 'pointer',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {question.includes('$') && (
                 <div style={{ marginTop: 6, padding: '7px 10px', borderRadius: 6, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', fontSize: 12.5 }}>
                   <MathText text={question} />
@@ -935,11 +1065,18 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
 
             <div>
-              <label className="field-label">我的思路或卡点（可选，填写可先批改）</label>
+              <label className="field-label">我的思路或卡点（可选，支持粘贴手写草稿抓首错）</label>
               <textarea
                 className="textarea"
                 rows={2}
                 value={studentAttempt}
+                onPaste={(e) => {
+                  const pasted = extractPastedImageFiles(e);
+                  if (pasted.length > 0) {
+                    e.preventDefault();
+                    void handleAttachDraftImages(pasted);
+                  }
+                }}
                 onChange={(e) => setStudentAttempt(e.target.value)}
                 placeholder="例如：我求导后直接令 f'(x)>0 解出来，但不确定端点 x=0 怎么判断…"
                 data-testid="tutor-attempt-input"
@@ -989,7 +1126,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 setMobilePane('stage');
                 handleSolve();
               }}
-              disabled={isStreaming || !question.trim()}
+              disabled={isStreaming || (!question.trim() && draftImages.length === 0)}
               data-testid="btn-tutor-solve"
             >
               <IconFunctionCurve size={15} />
@@ -1112,10 +1249,35 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
                 <TrustBadgeBar verification={verification || undefined} uncertaintyNote={solution.uncertainty_note} />
 
+                {solution.omniedu_response && (
+                  <div
+                    className="callout-pedagogy"
+                    style={{ fontSize: 13.5, borderLeft: '3px solid #3b4f7d', background: '#f8faff' }}
+                    data-testid="omniedu-task-card"
+                  >
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: '#3b4f7d', marginBottom: 4 }}>
+                      OmniEdu 辅导点拨（{solution.omniedu_task || omniTask}）
+                    </div>
+                    <MathText text={solution.omniedu_response} />
+                  </div>
+                )}
+
                 {solution.draft_diagnosis?.has_attempt && (
                   <div className="callout-pedagogy" style={{ fontSize: 13 }} data-testid="tutor-draft-diagnosis">
-                    <strong>思路诊断批改：</strong>
-                    <MathText text={solution.draft_diagnosis.summary} />
+                    <strong>保对抓首错诊断（ErrorRadar）：</strong>
+                    {solution.draft_diagnosis.preserved_steps && (
+                      <div style={{ marginTop: 4, color: '#166534' }}>
+                        ✓ 已保留正确推导：<MathText inline text={solution.draft_diagnosis.preserved_steps} />
+                      </div>
+                    )}
+                    {solution.draft_diagnosis.first_error && (
+                      <div style={{ marginTop: 4, color: '#b91c1c' }}>
+                        ✗ 第一个实质错因：<MathText inline text={solution.draft_diagnosis.first_error} />
+                      </div>
+                    )}
+                    <div style={{ marginTop: 4 }}>
+                      <MathText text={solution.draft_diagnosis.summary} />
+                    </div>
                   </div>
                 )}
               </div>

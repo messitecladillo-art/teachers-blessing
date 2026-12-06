@@ -600,9 +600,11 @@ class CourseUpdateReq(BaseModel):
 
 
 class WhiteboardChatReq(BaseModel):
-    message: str
+    message: str = ""
     focus_block_id: str = ""
     teaching_mode: str = "self_study"
+    pedagogical_task: str = "standard"
+    images: list[str] = []
 
 
 class LectureAgentAssistReq(BaseModel):
@@ -1542,8 +1544,18 @@ async def _run_whiteboard_chat_turn(
     *,
     focus_block_id: str = "",
     teaching_mode: str = "self_study",
+    pedagogical_task: str = "standard",
+    images: list[str] | None = None,
 ) -> dict[str, Any]:
+    from engines.credits_engine import consume_action_credits
+    from engines.semantic_bank import get_omniedu_task_spec
+
+    cred_check = consume_action_credits("whiteboard_chat", f"白板追问：{(msg_text or '配图诊断')[:16]}")
+    if not cred_check.get("ok"):
+        raise HTTPException(status_code=402, detail=str(cred_check.get("message") or "算力积分不足"))
     course, units, target_lec = _load_course_and_lecture(course_id, lecture_id)
+    task_spec = get_omniedu_task_spec(pedagogical_task)
+    valid_imgs = [img for img in (images or []) if isinstance(img, str) and img.strip()][:3]
 
     board_pages = list(target_lec.get("board_pages") or [{"page_index": 1, "roadmap_title": "本节课路线图", "blocks": []}])
     existing_blocks = board_pages[-1].get("blocks") or []
@@ -1562,21 +1574,33 @@ async def _run_whiteboard_chat_turn(
         if teaching_mode == "teaching"
         else "白板课堂一对一启发式主讲老师"
     )
+    task_clause = (
+        f"\n必须严格执行以下辅导协议：{task_spec['en_instruction']}\n{task_spec['zh_directive']}\n"
+        if task_spec["id"] != "standard"
+        else ""
+    )
+    img_clause = (
+        f"\n用户同时附上了 {len(valid_imgs)} 张手写草稿/题目配图，请结合图中算式定位保留正确步骤并抓出第一个实质错因，同步整理到补充板书中。\n"
+        if valid_imgs
+        else ""
+    )
 
     sys_prompt = (
         f"你是{role_desc}。请针对用户当前问题或指令，在回答的同时在左侧白板补充一块清晰简短的板书要点。\n"
+        f"{task_clause}"
         "要求：语言平实清晰，少用修辞，严禁出现底层工具或代码词；数学公式用 `$...$`。\n"
         "严格输出 JSON：\n"
-        '{"reply": "清晰回答(<=220字)", '
+        '{"reply": "符合辅导协议的回答(<=220字)", '
         '"board_block": {"block_type": "concept|derivation|example|trap|summary", "heading": "补充板书标题(<=16字)", '
         '"lines": ["公式或推导关键步骤1", "对比或验证结论2"], "highlight_note": "一句话点睛", '
         '"narration": "口语化清晰朗读稿(不含LaTeX反斜杠)", "teaching_tip": "课堂停顿或板书提醒"}}'
     )
+    eff_msg = msg_text or "请结合我上传的草稿图片诊断错因并在白板补充关键步骤"
     user_prompt = (
         f"课程：《{course['title']}》 | 讲次：《{target_lec['title']}》\n"
         f"当前白板内容：\n{board_summary}\n"
-        f"{focus_ctx}\n"
-        f"用户追问：{msg_text}"
+        f"{focus_ctx}{img_clause}\n"
+        f"用户追问：{eff_msg}"
     )
 
     reply_text = ""
@@ -1586,7 +1610,9 @@ async def _run_whiteboard_chat_turn(
             system_prompt=sys_prompt,
             user_prompt=user_prompt,
             max_tokens=1600,
-            temperature=0.25,
+            temperature=0.2,
+            role_hint="tutor",
+            images=valid_imgs,
         )
         parsed = raw_parsed if isinstance(raw_parsed, dict) else {}
         reply_text = str(parsed.get("reply") or "").strip()
@@ -1595,7 +1621,7 @@ async def _run_whiteboard_chat_turn(
             raw_blk = {
                 "id": new_id("blk"),
                 "block_type": str(blk_in.get("block_type") or "derivation"),
-                "heading": str(blk_in.get("heading") or f"追问解析：{msg_text[:12]}"),
+                "heading": str(blk_in.get("heading") or f"追问解析：{eff_msg[:12]}"),
                 "lines": [str(x) for x in (blk_in.get("lines") or [])][:4],
                 "highlight_note": str(blk_in.get("highlight_note") or ""),
                 "narration": str(blk_in.get("narration") or ""),
@@ -1605,32 +1631,50 @@ async def _run_whiteboard_chat_turn(
         pass
 
     if not reply_text:
-        focus_hint = f"针对「{focus_blk.get('heading', '')}」" if focus_blk else f"关于“{msg_text[:32]}”"
-        reply_text = f"{focus_hint}，关键在于先把题目或结论里的约束条件拆出来，核对每一步推导的前提是否成立，再用简单特例代入验算一遍。已在左侧白板补充记录。"
+        focus_hint = f"针对「{focus_blk.get('heading', '')}」" if focus_blk else f"关于“{eff_msg[:24]}”"
+        if task_spec["id"] == "mathtutor_scaffolding":
+            reply_text = f"{focus_hint}，先单独写出它的定义域与隐含边界条件。下一步只需把临界点两侧的一阶导符号列出来即可。"
+        elif task_spec["id"] == "active_probe":
+            reply_text = f"{focus_hint}，先不急看最终结论：如果代入 $x=-1$ 和 $x=1$ 分别计算函数值与导数值，你能观察到符号发生了什么变化？"
+        elif task_spec["id"] == "diagnose_and_correct":
+            reply_text = f"{focus_hint}，前序求导变形方向是对的，第一个实质性疏漏在于未先剔除间断点/定义域边界就直接合并区间；请先补写定义域再分段列表。"
+        elif task_spec["id"] == "mathfish_multirelation":
+            reply_text = f"{focus_hint}，直接课标锚点是导数判单调性，前置依赖为不等式因式分解与函数定义域，邻近易混点为极值可导性，后继拓展为含参恒成立讨论。"
+        else:
+            reply_text = f"{focus_hint}，关键在于先把题目或结论里的约束条件拆出来，核对每一步推导的前提是否成立，再用简单特例代入验算一遍。已在左侧白板补充记录。"
     if raw_blk is None:
         raw_blk = {
             "id": new_id("blk"),
-            "block_type": "derivation",
-            "heading": f"补充辨析：{msg_text[:14]}",
+            "block_type": "trap" if task_spec["id"] == "diagnose_and_correct" else "derivation",
+            "heading": f"{task_spec['label'][:6]}：{eff_msg[:10]}",
             "lines": [
                 "先写出已知前提与适用范围",
                 "逐步验算核心关系式并比对临界点",
             ],
-            "highlight_note": "核对前提 -> 分步推演 -> 特例验算",
+            "highlight_note": f"{task_spec['badge']} · 核对前提 -> 分步推演",
         }
 
-    new_blk = _enrich_board_block(raw_blk, msg_hint=msg_text, default_type="derivation")
+    new_blk = _enrich_board_block(raw_blk, msg_hint=eff_msg, default_type="derivation")
     target_page_idx = _append_block_to_pages(board_pages, new_blk)
     target_lec["board_pages"] = board_pages
 
     now = time.time()
     msgs = list(target_lec.get("messages") or [])
-    u_msg = {"id": new_id("wmsg"), "role": "user", "content": msg_text, "board_anchor_id": focus_block_id or "", "created_at": now}
+    u_msg: dict[str, Any] = {
+        "id": new_id("wmsg"),
+        "role": "user",
+        "content": eff_msg,
+        "board_anchor_id": focus_block_id or "",
+        "created_at": now,
+    }
+    if valid_imgs:
+        u_msg["has_image"] = True
     a_msg = {
         "id": new_id("wmsg"),
         "role": "assistant",
         "content": reply_text,
         "board_anchor_id": new_blk["id"],
+        "pedagogical_task": task_spec["id"],
         "created_at": now + 0.01,
     }
     msgs.extend([u_msg, a_msg])
@@ -1653,32 +1697,38 @@ async def _run_whiteboard_chat_turn(
 @router.post("/{course_id}/lectures/{lecture_id}/chat")
 async def whiteboard_lecture_chat(course_id: str, lecture_id: str, req: WhiteboardChatReq) -> dict[str, Any]:
     msg_text = (req.message or "").strip()
-    if not msg_text:
-        raise HTTPException(status_code=400, detail="请输入你的问题")
+    valid_imgs = [img for img in (req.images or []) if isinstance(img, str) and img.strip()]
+    if not msg_text and not valid_imgs:
+        raise HTTPException(status_code=400, detail="请输入你的问题或上传草稿配图")
     return await _run_whiteboard_chat_turn(
         course_id,
         lecture_id,
         msg_text,
         focus_block_id=req.focus_block_id,
         teaching_mode=req.teaching_mode,
+        pedagogical_task=req.pedagogical_task,
+        images=valid_imgs,
     )
 
 
 @router.post("/{course_id}/lectures/{lecture_id}/chat-stream")
 async def whiteboard_lecture_chat_stream(course_id: str, lecture_id: str, req: WhiteboardChatReq) -> StreamingResponse:
     msg_text = (req.message or "").strip()
-    if not msg_text:
-        raise HTTPException(status_code=400, detail="请输入你的问题")
+    valid_imgs = [img for img in (req.images or []) if isinstance(img, str) and img.strip()]
+    if not msg_text and not valid_imgs:
+        raise HTTPException(status_code=400, detail="请输入你的问题或上传草稿配图")
 
     async def gen():
         try:
-            yield sse_event("stage", {"stage": "thinking", "message": "正在结合当前白板板书梳理推演过程…"})
+            yield sse_event("stage", {"stage": "thinking", "message": "正在按辅导协议结合白板板书推演…"})
             res = await _run_whiteboard_chat_turn(
                 course_id,
                 lecture_id,
                 msg_text,
                 focus_block_id=req.focus_block_id,
                 teaching_mode=req.teaching_mode,
+                pedagogical_task=req.pedagogical_task,
+                images=valid_imgs,
             )
             reply_content = str((res.get("reply") or {}).get("content") or "")
             step_size = max(6, len(reply_content) // 10) if reply_content else 6

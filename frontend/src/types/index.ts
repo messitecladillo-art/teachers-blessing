@@ -24,13 +24,76 @@ export interface FunctionPlotData {
   curve_samples: { x: number; y: number; dy: number }[];
 }
 
+export type OmniEduTaskId =
+  | 'standard'
+  | 'mathtutor_scaffolding'
+  | 'active_probe'
+  | 'diagnose_and_correct'
+  | 'mathfish_multirelation';
+
+export interface SubscriptionPlanSpec {
+  id: string;
+  name: string;
+  price_label: string;
+  grant_credits: number;
+  unlimited_omniedu: boolean;
+  badge: string;
+  features: string[];
+}
+
+export interface CreditPackSpec {
+  id: string;
+  name: string;
+  credits: number;
+  price_label: string;
+}
+
+export interface CreditLedgerItem {
+  id: string;
+  delta: number;
+  balance_after: number;
+  action_type: string;
+  reason: string;
+  engine_tag: string;
+  created_at: number;
+}
+
+export interface BillingSummary {
+  plan_id: string;
+  plan_name: string;
+  plan_badge: string;
+  unlimited_omniedu: boolean;
+  balance: number;
+  total_earned: number;
+  total_spent: number;
+  checked_in_today: boolean;
+  daily_checkin_reward: number;
+  dual_engine?: {
+    tutor_engine: string;
+    planner_engine: string;
+    managed: boolean;
+  };
+  plans?: SubscriptionPlanSpec[];
+  packs?: CreditPackSpec[];
+  cost_rules?: { key: string; cost: number; engine: string; label: string; free_on_pro: boolean }[];
+  ledger?: CreditLedgerItem[];
+}
+
 export interface LLMStatusSummary {
   protocol: string;
+  base_url?: string;
   base_url_host: string;
   model: string;
   has_api_key: boolean;
   key_source: string;
   max_tokens: number;
+  is_omniedu?: boolean;
+  disable_thinking?: boolean;
+  tutor_routing_enabled?: boolean;
+  tutor_base_url?: string;
+  tutor_base_url_host?: string;
+  tutor_model?: string;
+  billing?: BillingSummary;
 }
 
 export interface TelemetrySummary {
@@ -111,8 +174,12 @@ export interface TutorSolution {
     suggested_lesson_title: string;
     pedagogical_focus: string;
   };
+  omniedu_task?: OmniEduTaskId;
+  omniedu_response?: string;
   draft_diagnosis?: {
     has_attempt: boolean;
+    preserved_steps?: string;
+    first_error?: string;
     summary: string;
   };
 }
@@ -635,6 +702,8 @@ export interface WhiteboardMessage {
   role: 'user' | 'assistant';
   content: string;
   board_anchor_id?: string;
+  pedagogical_task?: string;
+  has_image?: boolean;
   tool_traces?: AgentToolTrace[];
   linked_items?: AgentLinkedItem[];
   created_at: number;

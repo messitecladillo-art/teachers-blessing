@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
 from core.llm_gateway import call_llm, extract_json_payload, stream_llm
 from core.sse import sse_event
+from engines.credits_engine import consume_action_credits
 from engines.docx_compiler import compile_study_plan_ics_and_docx
 from engines.math_verifier import (
     extract_plottable_expression,
@@ -25,6 +26,7 @@ from engines.math_verifier import (
 from engines.memory_engine import build_memory_context_text, record_learning_outcome
 from engines.pedagogy_kb import format_pedagogy_rag_context, retrieve_pedagogy_insights
 from engines.self_repair import verify_and_repair_tutor_solution
+from engines.semantic_bank import get_omniedu_task_spec
 
 router = APIRouter(prefix="/api/tutor", tags=["tutor"])
 
@@ -88,10 +90,12 @@ class SolveRequest(BaseModel):
     grade_level: str = "高二年级"
     domain: str = ""
     branch: str = ""
-    question: str
+    question: str = ""
     mode: str = "progressive"  # progressive | walkthrough
+    pedagogical_task: str = "standard"  # standard | mathtutor_scaffolding | active_probe | diagnose_and_correct | mathfish_multirelation
     source_context: str = ""
     student_attempt: str = ""
+    images: list[str] = []
 
 
 class TutorFollowupRequest(BaseModel):
@@ -100,6 +104,8 @@ class TutorFollowupRequest(BaseModel):
     solution_summary: str = ""
     followup_question: str
     subject: str = "高中数学"
+    pedagogical_task: str = "standard"
+    images: list[str] = []
 
 
 class VerifyExprRequest(BaseModel):
@@ -160,15 +166,29 @@ class CalendarTaskPatch(BaseModel):
 
 @router.post("/solve")
 async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
-    if not (req.question or "").strip():
-        raise HTTPException(status_code=400, detail="请输入需要解答或导学的题目内容")
+    valid_imgs = [img for img in (req.images or []) if isinstance(img, str) and img.strip()][:4]
+    if not (req.question or "").strip() and not valid_imgs:
+        raise HTTPException(status_code=400, detail="请输入题目文字或上传题目/手写草稿图片")
+
+    effective_question = (req.question or "").strip() or "请结合上传的题目/手写草稿图片识别题干、定位第一步错误并完成分步导学与算式验算。"
+    effective_task_id = req.pedagogical_task
+    if effective_task_id == "standard" and (req.student_attempt.strip() or valid_imgs):
+        # Default to ErrorRadar first-error preservation diagnosis when student work/image is supplied
+        if req.student_attempt.strip():
+            effective_task_id = "diagnose_and_correct"
+    task_spec = get_omniedu_task_spec(effective_task_id)
 
     async def event_gen():
         t0 = time.time()
-        yield sse_event("stage", {"stage": "analyzing", "message": "正在审题并梳理推导步骤…"})
+        cred_check = consume_action_credits("tutor_solve", f"导学解答：{effective_question[:18]}")
+        if not cred_check.get("ok"):
+            yield sse_event("error", {"message": str(cred_check.get("message") or "算力积分不足")})
+            return
+        stage_prefix = "正在识别配图/手写草稿并审题…" if valid_imgs else f"正在按「{task_spec['label']}」协议审题推演…"
+        yield sse_event("stage", {"stage": "analyzing", "message": stage_prefix})
 
         pedagogy_matches = retrieve_pedagogy_insights(
-            req.question,
+            effective_question,
             subject=req.subject,
             domain_id=req.domain,
             branch=req.branch,
@@ -182,24 +202,40 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
             f"{domain_line}"
             f"学段：{req.grade_level}\n"
             f"辅导模式：{'先启发后全解' if req.mode == 'progressive' else '知识点系统串讲与拆解'}\n"
-            f"题目或问题：\n{req.question.strip()}\n"
+            f"OmniEdu 微指令协议：{task_spec['id']} — {task_spec['zh_directive']}\n"
+            f"题目或问题：\n{effective_question}\n"
         )
+        if valid_imgs:
+            user_prompt += (
+                f"\n【多模态视觉输入（共 {len(valid_imgs)} 张图片）】请结合图片中的印刷题干、几何函数图像或学生手写演算步骤，"
+                "先提取/复述识别到的关键条件与已写算式；若图片包含学生手写草稿，必须在 `draft_diagnosis` 中保留其正确前序步骤并指出第一个实质出错行（First Material Error）！\n"
+            )
         if rag_block:
             user_prompt += f"\n{rag_block}\n"
         mem_ctx = build_memory_context_text("learner")
         if mem_ctx:
             user_prompt += f"\n{mem_ctx}\n"
-        if req.student_attempt.strip():
+        if req.student_attempt.strip() or valid_imgs:
+            attempt_body = req.student_attempt.strip() or "（见附带上传的手写草稿/解题截图）"
             user_prompt += (
-                f"\n【学生已尝试的解题思路/草稿】\n{req.student_attempt.strip()}\n"
-                '请在输出 JSON 中额外增加字段 `"draft_diagnosis": {"has_attempt": true, "summary": "先肯定合理部分，再指出具体卡点或符号失误所在"}`。\n'
+                f"\n【学生已尝试的解题思路/草稿】\n{attempt_body}\n"
+                '请在输出 JSON 中包含字段 `"draft_diagnosis": {"has_attempt": true, "preserved_steps": "学生推导中完全正确的步骤", "first_error": "第一个实质性错行/漏项定位", "summary": "综合错因与下一步修正建议"}`。\n'
             )
+        user_prompt += (
+            f'\n请额外在顶层 JSON 包含字段 `"omniedu_response"`：严格遵循英文原版微指令（"{task_spec["en_instruction"]}"）用平实简体中文给出首屏直接点拨（公式用 `$...$`）。\n'
+        )
         if req.source_context.strip():
             user_prompt += f"\n附带参考资料摘录：\n{req.source_context[:3500]}\n"
 
+        eff_sys_prompt = f"[Task Protocol: {task_spec['id']}] {task_spec['en_instruction']}\n\n{_TUTOR_SYSTEM_PROMPT}"
         full_text = ""
         try:
-            async for chunk in stream_llm(system_prompt=_TUTOR_SYSTEM_PROMPT, user_prompt=user_prompt):
+            async for chunk in stream_llm(
+                system_prompt=eff_sys_prompt,
+                user_prompt=user_prompt,
+                role_hint="tutor",
+                images=valid_imgs,
+            ):
                 if chunk["type"] == "thinking":
                     yield sse_event("thinking", {"delta": chunk["delta"]})
                 elif chunk["type"] == "text":
@@ -211,33 +247,38 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
             raw_parsed = extract_json_payload(full_text)
             parsed = raw_parsed if isinstance(raw_parsed, dict) else {}
             parsed, verification = await verify_and_repair_tutor_solution(
-                question=req.question,
+                question=effective_question,
                 subject=req.subject,
                 parsed=parsed,
                 max_retries=2,
             )
             if not isinstance(parsed, dict):
                 parsed = {}
+            parsed["omniedu_task"] = task_spec["id"]
+            if not str(parsed.get("omniedu_response") or "").strip():
+                hints_list = parsed.get("hints") or []
+                first_hint = str(hints_list[0].get("content") or "") if (hints_list and isinstance(hints_list[0], dict)) else ""
+                parsed["omniedu_response"] = first_hint or str(parsed.get("final_answer") or "")
             raw_checks = parsed.get("sympy_checks")
             checks = [c for c in raw_checks if isinstance(c, dict)] if isinstance(raw_checks, list) else []
-            if req.student_attempt.strip():
+            if req.student_attempt.strip() or valid_imgs:
                 raw_diag = parsed.get("draft_diagnosis")
                 if isinstance(raw_diag, dict):
-                    diag_text = str(raw_diag.get("summary") or raw_diag.get("detail") or "").strip()
+                    diag_text = str(raw_diag.get("first_error") or raw_diag.get("summary") or raw_diag.get("detail") or "").strip()
                 elif isinstance(raw_diag, str):
                     diag_text = raw_diag.strip()
                 else:
                     diag_text = ""
                 record_learning_outcome(
-                    topic_tag=str(parsed.get("topic_tag") or req.question[:24]),
+                    topic_tag=str(parsed.get("topic_tag") or effective_question[:24]),
                     subject=req.subject,
                     grade_level=req.grade_level,
                     correct=False,
-                    mistake_note=diag_text[:100] or req.student_attempt[:80],
+                    mistake_note=diag_text[:100] or req.student_attempt[:80] or "多模态草稿错因诊断",
                 )
 
             plot_data = None
-            plottable = extract_plottable_expression(req.question, checks)
+            plottable = extract_plottable_expression(effective_question, checks)
             if plottable:
                 p_expr, (px0, px1) = plottable
                 cand_plot = sample_function_plot(p_expr, x_min=px0, x_max=px1)
@@ -256,7 +297,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
                         session_id,
                         req.subject,
                         req.grade_level,
-                        req.question,
+                        effective_question,
                         json.dumps(parsed, ensure_ascii=False),
                         json.dumps(verification, ensure_ascii=False),
                         time.time(),
@@ -454,21 +495,29 @@ async def tutor_followup_turn(req: TutorFollowupRequest) -> dict[str, Any]:
         if v.get("status") == "verified":
             expr_note = f"\n后台核算参考：{v.get('detail', '')}"
 
+    task_spec = get_omniedu_task_spec(req.pedagogical_task)
+    valid_imgs = [img for img in (req.images or []) if isinstance(img, str) and img.strip()][:4]
     mem_ctx = build_memory_context_text("learner")
     prompt = (
         f"学科：{req.subject}\n"
         f"原问题：{q_ctx}\n"
         f"既有解析摘要：{s_ctx[:2400]}\n"
+        f"辅导微指令协议：{task_spec['zh_directive']}\n"
         + ("\n既往追问记录：\n" + "\n".join(history_lines) if history_lines else "")
         + (f"\n{mem_ctx}" if mem_ctx else "")
         + f"{expr_note}\n\n学生最新追问：{req.followup_question.strip()}\n"
-        "请用平实清晰的简体中文直接回答学生卡点（公式用 `$...$`），先指出关键原因，再给出简明一步验证或直观类比，不超过 260 字。"
+        "请用平实清晰的简体中文回答（公式用 `$...$`），严格遵循上述辅导微指令协议的长度与反剧透边界。"
     )
     answer_text, _ = await call_llm(
-        system_prompt="你是耐心严谨的学科答疑老师，专门针对学生某一步追问做简短清晰的针对性点拨。禁止使用浮夸修辞或提及底层技术名词。",
+        system_prompt=(
+            f"[Task Protocol: {task_spec['id']}] {task_spec['en_instruction']}\n"
+            "你是耐心严谨的学科答疑老师，严格按指定教学微指令回应学生追问，禁止使用浮夸修辞或提及底层技术名词。"
+        ),
         user_prompt=prompt,
         max_tokens=1800,
-        temperature=0.25,
+        temperature=0.2,
+        role_hint="tutor",
+        images=valid_imgs,
     )
     answer_clean = (answer_text or "").strip() or "可以先把这一步的核心条件和等号两端分开核对。"
 

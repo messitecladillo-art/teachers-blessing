@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { apiJson, getApiBase, isStaticDemoMode, setApiBase } from '../services/api';
-import { LLMStatusSummary, LearnerWeakTopic, TeacherPreferences } from '../types';
+import { apiJson } from '../services/api';
+import { BillingSummary, LLMStatusSummary, LearnerWeakTopic, TeacherPreferences } from '../types';
 import { HkScholarAvatar } from './HkAssets';
 
 interface HkSettingsModalProps {
@@ -32,18 +32,22 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     preferred_difficulty: '均衡梯度',
     memory_enabled: 'true',
   });
-  const [protocol, setProtocol] = useState('anthropic');
-  const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com/anthropic');
-  const [model, setModel] = useState('deepseek-reasoner');
-  const [apiKey, setApiKey] = useState('');
-  const [customApiBase, setCustomApiBase] = useState(() => getApiBase());
+  const [billing, setBilling] = useState<BillingSummary | null>(llmStatus?.billing || null);
   const [saving, setSaving] = useState(false);
   const [makingQuiz, setMakingQuiz] = useState(false);
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
     setTab(initialTab);
+    setNotice('');
   }, [initialTab, open]);
+
+  const syncBillingToParent = (nextBilling: BillingSummary) => {
+    setBilling(nextBilling);
+    if (llmStatus) {
+      onLlmUpdated({ ...llmStatus, billing: nextBilling });
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -56,11 +60,13 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
         }
       })
       .catch(() => {});
-    if (llmStatus) {
-      setProtocol(llmStatus.protocol);
-      setModel(llmStatus.model);
-    }
-  }, [open, llmStatus]);
+    apiJson<{ billing: BillingSummary }>('/api/system/billing')
+      .then((res) => {
+        if (res.billing) syncBillingToParent(res.billing);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -92,24 +98,35 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     }
   };
 
-  const saveModelConfig = async () => {
+  const handleDailyCheckin = async () => {
     setSaving(true);
     setNotice('');
     try {
-      const res = await apiJson<{ llm: LLMStatusSummary }>('/api/system/config', {
-        method: 'POST',
-        body: JSON.stringify({
-          protocol,
-          base_url: baseUrl,
-          model,
-          api_key: apiKey.trim() || undefined,
-        }),
-      });
-      onLlmUpdated(res.llm);
-      setApiKey('');
-      setNotice('服务参数已更新');
-    } catch {
-      setNotice('更新失败');
+      const res = await apiJson<{ already_checked_in: boolean; added: number; billing: BillingSummary }>(
+        '/api/system/billing/checkin',
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      if (res.billing) syncBillingToParent(res.billing);
+      setNotice(res.already_checked_in ? '今日已签到领取过积分啦' : `签到成功！已到账 +${res.added} 算力积分`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '签到请求失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSubscribeOrTopup = async (itemId: string) => {
+    setSaving(true);
+    setNotice('');
+    try {
+      const res = await apiJson<{ message: string; billing: BillingSummary }>(
+        '/api/system/billing/subscribe',
+        { method: 'POST', body: JSON.stringify({ item_id: itemId }) }
+      );
+      if (res.billing) syncBillingToParent(res.billing);
+      setNotice(res.message || '订阅或兑换成功');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '操作失败');
     } finally {
       setSaving(false);
     }
@@ -149,38 +166,41 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
             <HkScholarAvatar size={36} />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 700, color: '#181a1f' }}>知学研习者</div>
-              <div style={{ fontSize: 11.5, color: '#6b7280' }}>本地工作区账号</div>
+              <div style={{ fontSize: 11.5, color: '#3b4f7d', fontWeight: 600 }}>
+                {billing?.plan_name || '免费体验版'}
+              </div>
             </div>
           </div>
 
-          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280', padding: '0 8px 4px' }}>设置</div>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280', padding: '0 8px 4px' }}>中心</div>
+          <button
+            type="button"
+            className={`hk-nav-item ${tab === 'model' ? 'active' : ''}`}
+            onClick={() => setTab('model')}
+            data-testid="settings-tab-billing"
+          >
+            <span>💎 订阅与积分</span>
+          </button>
           <button
             type="button"
             className={`hk-nav-item ${tab === 'general' ? 'active' : ''}`}
             onClick={() => setTab('general')}
           >
-            <span>常规</span>
+            <span>常规偏好</span>
           </button>
           <button
             type="button"
             className={`hk-nav-item ${tab === 'memory' ? 'active' : ''}`}
             onClick={() => setTab('memory')}
           >
-            <span>记忆</span>
-          </button>
-          <button
-            type="button"
-            className={`hk-nav-item ${tab === 'model' ? 'active' : ''}`}
-            onClick={() => setTab('model')}
-          >
-            <span>服务连接</span>
+            <span>学习记忆</span>
           </button>
         </div>
 
         <div className="hk-settings-body">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #eef0f3', paddingBottom: 12, marginBottom: 18 }}>
             <h2 id="hk-settings-modal-title" style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>
-              {tab === 'general' ? '常规' : tab === 'memory' ? '学习记忆' : '服务连接'}
+              {tab === 'general' ? '常规偏好' : tab === 'memory' ? '学习记忆' : '订阅套餐与算力积分'}
             </h2>
             <button type="button" className="hk-collapse-btn" onClick={onClose} aria-label="关闭设置">
               ✕
@@ -328,93 +348,162 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
           )}
 
           {tab === 'model' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {/* Wallet Hero Banner */}
               <div
                 style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: isStaticDemoMode() ? '#eff6ff' : '#f8fafc',
-                  border: `1px solid ${isStaticDemoMode() ? '#bfdbfe' : '#e2e8f0'}`,
+                  padding: '14px 16px',
+                  borderRadius: 14,
+                  background: 'linear-gradient(135deg, #eff6ff 0%, #f8faff 100%)',
+                  border: '1px solid #bfdbfe',
                   display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
                 }}
               >
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1e3a8a' }}>
-                  {isStaticDemoMode()
-                    ? '当前运行于「静态在线演示模式」（所有操作保存在本地浏览器）'
-                    : getApiBase()
-                    ? `已绑定自定义后端：${getApiBase()}`
-                    : '当前已直连本地 / 同域后端服务'}
-                </div>
                 <div>
-                  <label className="field-label">后端服务地址（可选，静态演示模式下可留空）</label>
-                  <input
-                    className="input"
-                    placeholder="例如 http://127.0.0.1:8008 或 https://your-backend.example.com"
-                    value={customApiBase}
-                    onChange={(e) => setCustomApiBase(e.target.value)}
-                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12, color: '#3b4f7d', fontWeight: 700 }}>当前可用算力积分</span>
+                    <span className="badge badge-info">{billing?.plan_name || '免费体验版'}</span>
+                    {billing?.unlimited_omniedu && (
+                      <span className="badge badge-verified">OmniEdu 导学免积分</span>
+                    )}
+                  </div>
+                  <div className="mono-num" style={{ fontSize: 28, fontWeight: 800, color: '#1e3a8a', marginTop: 4 }} data-testid="billing-balance-num">
+                    {billing?.balance ?? 360}
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      setApiBase(customApiBase);
-                      window.location.reload();
-                    }}
-                  >
-                    保存并重连
-                  </button>
-                  {customApiBase && (
-                    <button
-                      type="button"
-                      className="btn btn-surface btn-sm"
-                      onClick={() => {
-                        setCustomApiBase('');
-                        setApiBase('');
-                        window.location.reload();
-                      }}
-                    >
-                      恢复内置演示
-                    </button>
-                  )}
+                <button
+                  type="button"
+                  className={`btn ${billing?.checked_in_today ? 'btn-surface' : 'btn-primary'} btn-sm`}
+                  disabled={saving || Boolean(billing?.checked_in_today)}
+                  onClick={handleDailyCheckin}
+                  data-testid="btn-billing-checkin"
+                >
+                  {billing?.checked_in_today ? '✓ 今日已签到' : `🎁 每日签到 +${billing?.daily_checkin_reward ?? 30} 积分`}
+                </button>
+              </div>
+
+              {/* Managed Dual-Engine Status (Zero user config needed) */}
+              <div className="card-compact" style={{ background: '#f8fafc' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 13 }}>内置双核智能引擎（云端统一托管 · 免配置即用）</strong>
+                  <span className="badge badge-verified">双核在线</span>
+                </div>
+                <div style={{ fontSize: 12, color: '#4b5563', lineHeight: 1.65 }}>
+                  <div>• <strong>教育导学专模（OmniEdu-Pro）</strong>：负责分步启发提示、反剧透追问、手写草稿首错诊断与课标图谱锚定（订阅会员免积分畅享）。</div>
+                  <div>• <strong>深度推理引擎（DeepSeek）</strong>：负责多步 ReAct 工具编排、多单元白板建课、原生课件编译与考后全闭环。</div>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label className="field-label">接口协议</label>
-                  <select className="select" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
-                    <option value="anthropic">Anthropic 兼容格式</option>
-                    <option value="openai">OpenAI 兼容格式</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="field-label">模型名称</label>
-                  <input className="input" value={model} onChange={(e) => setModel(e.target.value)} />
-                </div>
-              </div>
+              {/* Subscription Plans */}
               <div>
-                <label className="field-label">服务地址</label>
-                <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>会员订阅方案</div>
+                <div className="hk-wb-grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+                  {(billing?.plans || []).map((pl) => {
+                    const isCurrent = billing?.plan_id === pl.id;
+                    return (
+                      <div
+                        key={pl.id}
+                        style={{
+                          border: `1.5px solid ${isCurrent ? '#3b4f7d' : '#e5e7eb'}`,
+                          borderRadius: 12,
+                          padding: '12px 13px',
+                          background: isCurrent ? '#f8faff' : '#ffffff',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                            <strong style={{ fontSize: 13.5 }}>{pl.name}</strong>
+                            <span style={{ fontSize: 10.5, color: '#3b4f7d', fontWeight: 700 }}>{pl.badge}</span>
+                          </div>
+                          <div className="mono-num" style={{ fontSize: 16, fontWeight: 800, color: '#181a1f', margin: '6px 0' }}>
+                            {pl.price_label}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: '#6b7280', lineHeight: 1.5 }}>
+                            {pl.features.map((f, i) => (
+                              <div key={i}>• {f}</div>
+                            ))}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className={`btn ${isCurrent ? 'btn-surface' : 'btn-primary'} btn-sm`}
+                          disabled={saving || isCurrent}
+                          onClick={() => handleSubscribeOrTopup(pl.id)}
+                          data-testid={`btn-subscribe-${pl.id}`}
+                        >
+                          {isCurrent ? '当前生效方案' : '立即订阅开通'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
+
+              {/* Top-up Credit Packs */}
               <div>
-                <label className="field-label">访问密钥（留空保留当前配置）</label>
-                <input
-                  className="input"
-                  type="password"
-                  placeholder={llmStatus?.has_api_key ? '当前已配置密钥' : '填写密钥'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>独立算力加油包（永久有效 · 不过期）</div>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  {(billing?.packs || []).map((pk) => (
+                    <button
+                      key={pk.id}
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      disabled={saving}
+                      onClick={() => handleSubscribeOrTopup(pk.id)}
+                      data-testid={`btn-topup-${pk.id}`}
+                    >
+                      ⚡ {pk.name}（+{pk.credits} 积分 · {pk.price_label}）
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div style={{ paddingTop: 6 }}>
-                <button type="button" className="btn btn-primary" disabled={saving} onClick={saveModelConfig}>
-                  更新连接配置
-                </button>
-              </div>
+
+              {/* Recent Credit Ledger */}
+              {billing?.ledger && billing.ledger.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>最近积分变动明细</div>
+                  <div style={{ border: '1px solid #eef0f3', borderRadius: 10, overflow: 'hidden' }}>
+                    {billing.ledger.slice(0, 6).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '7px 12px',
+                          fontSize: 12,
+                          borderBottom: '1px solid #f3f4f6',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <span style={{ color: '#181a1f', fontWeight: 500 }}>{item.reason}</span>
+                          {item.engine_tag && (
+                            <span style={{ marginLeft: 6, fontSize: 11, color: '#6b7280' }}>[{item.engine_tag}]</span>
+                          )}
+                        </div>
+                        <span
+                          className="mono-num"
+                          style={{
+                            fontWeight: 700,
+                            color: item.delta > 0 ? '#16a34a' : item.delta < 0 ? '#b45309' : '#3b4f7d',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {item.delta > 0 ? `+${item.delta}` : item.delta === 0 ? '免扣 (0)' : item.delta}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -7,11 +7,13 @@ import {
   CourseLecture,
   CourseRecord,
   MindMapRecord,
+  OmniEduTaskId,
   SandboxPresetConfig,
 } from '../types';
 import { MathText } from '../components/MathText';
 import { HkIcon, HkMascot } from '../components/HkAssets';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
+import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
 import type { BoardEditorPayload } from '../components/WhiteboardBlockEditorModal';
 
 const FunctionPlotCard = lazy(() =>
@@ -187,6 +189,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   // Chat & Streaming State
   const [chatInput, setChatInput] = useState('');
+  const [wbImages, setWbImages] = useState<string[]>([]);
+  const wbImgInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   const [optimisticUserMsg, setOptimisticUserMsg] = useState('');
   const [streamingStage, setStreamingStage] = useState('');
@@ -194,6 +198,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [linkedMap, setLinkedMap] = useState<MindMapRecord | null>(null);
   const [listeningMic, setListeningMic] = useState(false);
   const [wbAgentMode, setWbAgentMode] = useState(false);
+  const [wbOmniTask, setWbOmniTask] = useState<OmniEduTaskId>('standard');
   const [liveWbTraces, setLiveWbTraces] = useState<AgentToolTrace[]>([]);
   const wbAbortRef = useRef<AbortController | null>(null);
 
@@ -956,20 +961,34 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     }
   };
 
+  const handleAttachWbImages = async (files: FileList | File[]) => {
+    const arr = Array.from(files).filter((f) => f.type.startsWith('image/')).slice(0, 2);
+    if (!arr.length) return;
+    try {
+      const encoded = await Promise.all(arr.map((f) => fileToCompressedDataUrl(f)));
+      setWbImages((prev) => [...prev, ...encoded].slice(0, 2));
+      if (wbOmniTask === 'standard') setWbOmniTask('diagnose_and_correct');
+    } catch {
+      setBoardMutationError('图片读取失败');
+    }
+  };
+
   const handleSendChat = async () => {
     const q = chatInput.trim();
-    if (!q || sending) return;
-    if (wbAgentMode) {
+    if ((!q && wbImages.length === 0) || sending) return;
+    if (wbAgentMode && wbImages.length === 0) {
       setChatInput('');
       await handleRunWhiteboardAgent(q, '');
       return;
     }
+    const imgsToSend = [...wbImages];
     stopAudioPlayback();
     setChatInput('');
+    setWbImages([]);
     setDrawerTab('chat');
     setSending(true);
-    setOptimisticUserMsg(q);
-    setStreamingStage('正在理解问题并梳理板书…');
+    setOptimisticUserMsg(q || '📷 已上传手写草稿/配图请求诊断');
+    setStreamingStage(imgsToSend.length > 0 ? '正在识别草稿配图并结合板书诊断…' : '正在理解问题并梳理板书…');
     setStreamingReply('');
     let createdBlockId = '';
     let replyToSpeak = '';
@@ -980,6 +999,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           message: q,
           focus_block_id: focusedBlockId,
           teaching_mode: classroomRole,
+          pedagogical_task: wbOmniTask,
+          images: imgsToSend,
         },
         (evt, data) => {
           if (evt === 'stage') {
@@ -988,6 +1009,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             setStreamingReply((prev) => prev + String(data.text || ''));
           } else if (evt === 'result') {
             if (data.course) onCourseUpdated(data.course as unknown as CourseRecord);
+            onArtifactsChanged?.();
             const pIdx = Number(data.page_index || 0);
             if (pIdx >= 1) setPageIdx(pIdx - 1);
             const blk = data.new_board_block as unknown as BoardBlock | undefined;
@@ -2297,6 +2319,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                           lineHeight: 1.55,
                         }}
                       >
+                        {m.has_image && (
+                          <div style={{ fontSize: 11, color: '#3b4f7d', fontWeight: 700, marginBottom: 3 }}>
+                            📷 附手写草稿/配图
+                          </div>
+                        )}
                         {m.content}
                       </div>
                     ) : (
@@ -2596,28 +2623,103 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   </button>
                 </div>
 
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#6b7280', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={autoReadReply}
-                    onChange={(e) => setAutoReadReply(e.target.checked)}
-                  />
-                  <span>回答后自动语音领读</span>
-                </label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#6b7280', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={autoReadReply}
+                      onChange={(e) => setAutoReadReply(e.target.checked)}
+                    />
+                    <span>回答后自动语音领读</span>
+                  </label>
+                  <select
+                    className="select"
+                    style={{ width: 'auto', padding: '2px 8px', fontSize: 11.5, height: 26 }}
+                    value={wbOmniTask}
+                    onChange={(e) => setWbOmniTask(e.target.value as OmniEduTaskId)}
+                    aria-label="OmniEdu课堂辅导微指令协议"
+                    data-testid="wb-omniedu-task-select"
+                  >
+                    <option value="standard">协议：标准讲解</option>
+                    <option value="mathtutor_scaffolding">协议：两句最小脚手架</option>
+                    <option value="active_probe">协议：反剧透单问探究</option>
+                    <option value="diagnose_and_correct">协议：保对抓首错诊断</option>
+                    <option value="mathfish_multirelation">协议：MathFish课标锚定</option>
+                  </select>
+                </div>
               </div>
 
               <div style={{ padding: '8px 12px 10px' }}>
+                {wbImages.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 6 }} data-testid="wb-image-preview-strip">
+                    {wbImages.map((src, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          position: 'relative',
+                          width: 48,
+                          height: 48,
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          border: '1px solid #cbd5e1',
+                        }}
+                      >
+                        <img src={src} alt="待发送草稿图" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <button
+                          type="button"
+                          onClick={() => setWbImages((arr) => arr.filter((_, i) => i !== idx))}
+                          style={{
+                            position: 'absolute',
+                            top: 1,
+                            right: 1,
+                            width: 16,
+                            height: 16,
+                            borderRadius: 999,
+                            border: 'none',
+                            background: 'rgba(15,23,42,0.72)',
+                            color: '#fff',
+                            fontSize: 10,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div
                   style={{
                     border: '1px solid #e5e7eb',
                     borderRadius: 16,
-                    padding: '6px 8px 6px 12px',
+                    padding: '6px 8px 6px 10px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 6,
+                    gap: 5,
                     background: '#ffffff',
                   }}
                 >
+                  <button
+                    type="button"
+                    className="hk-collapse-btn"
+                    style={{ width: 28, height: 28, color: '#4b5563', borderColor: 'transparent', flexShrink: 0 }}
+                    title="上传或粘贴手写草稿/配图"
+                    aria-label="上传手写草稿或题目配图"
+                    onClick={() => wbImgInputRef.current?.click()}
+                    data-testid="wb-upload-image-btn"
+                  >
+                    📷
+                  </button>
+                  <input
+                    ref={wbImgInputRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      if (e.target.files?.length) void handleAttachWbImages(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
                   <input
                     style={{
                       flex: 1,
@@ -2631,12 +2733,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       wbAgentMode
                         ? '输入智能体协同指令（如：生成教案与4题巩固卷）…'
                         : focusedBlock
-                        ? `针对「${focusedBlock.heading.slice(0, 12)}」提问…`
+                        ? `针对「${focusedBlock.heading.slice(0, 12)}」提问或粘贴草稿图…`
                         : classroomRole === 'teaching'
                         ? '输入备课指令或设问…'
-                        : '输入追问或方程 (如 x^2 - 1 = 0)…'
+                        : '输入追问、方程或 Ctrl+V 粘贴草稿图…'
                     }
                     value={chatInput}
+                    onPaste={(e) => {
+                      const pasted = extractPastedImageFiles(e);
+                      if (pasted.length > 0) {
+                        e.preventDefault();
+                        void handleAttachWbImages(pasted);
+                      }
+                    }}
                     onChange={(e) => setChatInput(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -2664,9 +2773,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   )}
                   <button
                     type="button"
-                    className={`hk-circle-btn submit ${chatInput.trim() ? 'ready' : ''}`}
+                    className={`hk-circle-btn submit ${chatInput.trim() || wbImages.length > 0 ? 'ready' : ''}`}
                     style={{ width: 30, height: 30 }}
-                    disabled={!chatInput.trim() || sending}
+                    disabled={(!chatInput.trim() && wbImages.length === 0) || sending}
                     aria-label="发送追问"
                     onClick={handleSendChat}
                   >

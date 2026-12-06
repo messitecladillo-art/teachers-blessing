@@ -1013,7 +1013,7 @@ def test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints() -> Non
         get_agent_thread,
     )
 
-    assert SHOWCASE_VERSION == "v6.0"
+    assert SHOWCASE_VERSION.startswith("v6.")
     _ensure_v6_agent_columns()
     _ensure_v6_agent_columns()  # Idempotent repeat check
 
@@ -1209,6 +1209,58 @@ def test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints() -> Non
                 "UPDATE courses SET units_json = ?, linked_ids_json = ? WHERE id = 'crs_showcase_01'",
                 (json.dumps(reloaded_units, ensure_ascii=False), json.dumps(orig_linked, ensure_ascii=False)),
             )
+
+
+def test_v65_omniedu_dual_core_billing_and_multimodal_tasks() -> None:
+    from core.config import RuntimeLLMConfig, runtime_llm_config
+    from core.llm_gateway import _build_openai_payload
+    from engines.semantic_bank import get_omniedu_task_spec, is_omniedu_model, normalize_omniedu_model_name
+
+    # 1. Default Managed OmniEdu + DeepSeek Dual-Core Routing & qwen3_5_nothink payload contract
+    assert runtime_llm_config.tutor_routing_enabled is True
+    assert normalize_omniedu_model_name("9B") == "omniedu-9b"
+    assert is_omniedu_model("omniedu-9b") is True
+    assert get_omniedu_task_spec("active_probe")["id"] == "active_probe"
+
+    omni_cfg = runtime_llm_config.resolve_for_role("tutor")
+    assert omni_cfg.protocol == "openai"
+    assert omni_cfg.effective_api_key() == "EMPTY"
+    assert omni_cfg.should_disable_thinking() is True
+
+    tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII="
+    payload = _build_openai_payload(
+        cfg=omni_cfg,
+        system_prompt="test sys",
+        user_prompt="test user",
+        eff_max_tokens=512,
+        eff_temp=0.1,
+        stream=False,
+        images=[tiny_png],
+    )
+    assert payload["chat_template_kwargs"] == {"enable_thinking": False}
+    user_content = payload["messages"][1]["content"]
+    assert isinstance(user_content, list) and user_content[0]["type"] == "image_url"
+
+    # 2. Subscription & Credits Billing API + Whiteboard OmniEdu Multimodal Task
+    with TestClient(app) as client:
+        st_res = client.get("/api/system/status").json()
+        assert st_res["version"] == "v6.5"
+        assert "billing" in st_res and "balance" in st_res["billing"]
+
+        b0 = client.get("/api/system/billing").json()["billing"]
+        bal0 = b0["balance"]
+
+        chk = client.post("/api/system/billing/checkin", json={}).json()
+        assert chk["ok"] is True
+        if not chk["already_checked_in"]:
+            assert chk["billing"]["balance"] == bal0 + 30
+
+        sub = client.post("/api/system/billing/subscribe", json={"item_id": "pro_monthly"}).json()
+        assert sub["ok"] is True
+        assert sub["billing"]["plan_id"] == "pro_monthly"
+        assert sub["billing"]["unlimited_omniedu"] is True
+        assert sub["billing"]["balance"] >= bal0 + 1500
+
 
 
 
