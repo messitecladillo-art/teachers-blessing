@@ -11,10 +11,11 @@ import {
   SandboxPresetConfig,
 } from '../types';
 import { MathText } from '../components/MathText';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkMascot } from '../components/HkAssets';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
-import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
 import type { BoardEditorPayload } from '../components/WhiteboardBlockEditorModal';
 
 const FunctionPlotCard = lazy(() =>
@@ -212,6 +213,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const liveResizeWidthRef = useRef<number>(drawerWidth);
   const dragResizingRef = useRef(false);
   const blockRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -342,7 +344,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     setVisualExprOverride((firstBlk ? extractPlottableFromBlock(firstBlk) : '') || '');
     seededLectureIdRef.current = foundLecture?.id || lectureId;
     stopAudioPlayback();
+    canvasScrollRef.current?.scrollTo({ top: 0 });
   }, [lectureId, stopAudioPlayback]);
+
+  useEffect(() => {
+    canvasScrollRef.current?.scrollTo({ top: 0 });
+  }, [safePageIdx, boardMode]);
 
   // Seed visualExprOverride if active lecture resolves asynchronously or via fallback
   useEffect(() => {
@@ -384,7 +391,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   useEffect(() => {
     let rafId = 0;
-    const onMove = (e: MouseEvent) => {
+    const onMove = (e: PointerEvent) => {
       if (!dragResizingRef.current) return;
       const newW = Math.min(540, Math.max(290, window.innerWidth - e.clientX - 18));
       liveResizeWidthRef.current = newW;
@@ -400,11 +407,13 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       if (rafId) window.cancelAnimationFrame(rafId);
       setDrawerWidth(liveResizeWidthRef.current);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       if (rafId) window.cancelAnimationFrame(rafId);
       delete document.body.dataset.resizing;
     };
@@ -1268,13 +1277,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     const pageBlocks = currentPage.blocks || [];
     return (
       <div
+        key={`${foundLecture.id}-${safePageIdx}-${inSplit ? 's' : 'b'}`}
+        className="hk-stage-swap"
         style={{
           position: 'relative',
           maxWidth: inSplit ? 'none' : 780,
           margin: '0 auto',
           transform: `scale(${zoomPct / 100})`,
           transformOrigin: inSplit ? 'top left' : 'top center',
-          transition: 'transform 0.16s ease',
+          transition: 'transform 0.16s var(--ease-out-expo)',
         }}
       >
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
@@ -1284,7 +1295,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               margin: 0,
               fontSize: inSplit ? 24 : 27,
               fontFamily: handwritingFont ? 'var(--font-hand)' : 'var(--font-sans)',
-              color: '#2c4370',
+              color: 'var(--ink-primary)',
             }}
           >
             {currentPage.roadmap_title}
@@ -1345,8 +1356,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         gap: 5,
                         fontSize: 11,
                         fontWeight: 700,
-                        color: '#1d4ed8',
-                        background: '#e0e7ff',
+                        color: 'var(--accent)',
+                        background: 'var(--accent-soft)',
                         padding: '2px 8px',
                         borderRadius: 999,
                         fontFamily: 'var(--font-sans)',
@@ -1366,14 +1377,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       style={{
                         fontSize: 11,
                         padding: '2px 8px',
-                        background: '#ecfdf5',
-                        color: '#166534',
-                        border: '1px solid #a7f3d0',
-                        borderRadius: 999,
                         fontFamily: 'var(--font-sans)',
                       }}
                     >
-                      ✓ {blk.verified_badge}
+                      ✓ {cleanUserFacingText(blk.verified_badge)}
                     </span>
                   )}
                 </div>
@@ -1447,7 +1454,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   <button
                     type="button"
                     className="hk-wb-micro-btn"
-                    style={{ color: '#2563eb', borderColor: '#bfdbfe', background: '#eff6ff' }}
+                    style={{ color: 'var(--accent)', borderColor: 'var(--border-strong)', background: 'var(--accent-soft)' }}
                     onClick={() => {
                       setVisualExprOverride(plotExpr);
                       setBoardMode(typeof window !== 'undefined' && window.innerWidth > 1080 ? 'split' : 'visual');
@@ -1567,10 +1574,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           }}
           onPointerDown={(e) => {
             if (annotateMode === 'off') return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
             const [x, y] = getScaledCoords(e);
             if (annotateMode === 'laser') {
               setLaserTrail([{ x, y, ts: Date.now() }]);
               return;
+            }
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              /* ignore synthetic pointer */
             }
             setActiveStroke({
               id: `strk_${Date.now()}`,
@@ -1591,7 +1604,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             if (!activeStroke) return;
             setActiveStroke((prev) => (prev ? { ...prev, pts: [...prev.pts, [x, y]] } : null));
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              /* ignore */
+            }
             if (annotateMode === 'laser' || !activeStroke) return;
             if (activeStroke.pts.length >= 2) {
               const d = activeStroke.pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ');
@@ -1609,6 +1629,13 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 ],
               }));
             }
+            setActiveStroke(null);
+          }}
+          onPointerCancel={() => {
+            setActiveStroke(null);
+            if (annotateMode === 'laser') setLaserTrail([]);
+          }}
+          onLostPointerCapture={() => {
             setActiveStroke(null);
           }}
           onPointerLeave={() => {
@@ -1707,19 +1734,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             </div>
 
             {/* Dual Role Switch */}
-            <div className="hk-wb-pill-bar" style={{ padding: 3 }} data-testid="wb-role-switch">
+            <div
+              className="hk-segmented"
+              style={{ '--seg-count': 2, '--seg-index': classroomRole === 'self_study' ? 0 : 1, padding: 2, borderRadius: 999 } as React.CSSProperties}
+              data-testid="wb-role-switch"
+            >
               <button
                 type="button"
-                className={`seg-switch-btn ${classroomRole === 'self_study' ? 'active' : ''}`}
-                style={{ padding: '3px 9px', fontSize: 11.5 }}
+                className={`hk-segmented-btn ${classroomRole === 'self_study' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 999 }}
                 onClick={() => setClassroomRole('self_study')}
               >
                 学生听课
               </button>
               <button
                 type="button"
-                className={`seg-switch-btn ${classroomRole === 'teaching' ? 'active' : ''}`}
-                style={{ padding: '3px 9px', fontSize: 11.5 }}
+                className={`hk-segmented-btn ${classroomRole === 'teaching' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 999 }}
                 onClick={() => setClassroomRole('teaching')}
               >
                 教师授课
@@ -1839,7 +1870,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 <button
                   type="button"
                   className="seg-switch-btn"
-                  style={{ padding: '4px 9px', fontSize: 12, color: '#1d4ed8' }}
+                  style={{ padding: '4px 9px', fontSize: 12, color: 'var(--accent)' }}
                   onClick={() => setBoardEditorState({ open: true, mode: 'add_block', initialBlock: null })}
                   data-testid="wb-add-block-btn"
                 >
@@ -2035,7 +2066,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         )}
 
         {/* Whiteboard Main Body */}
-        <div className="hk-wb-canvas-scroll">
+        <div ref={canvasScrollRef} className="hk-wb-canvas-scroll">
           {boardMode === 'board' && currentPage && renderBoardPageContent(false)}
 
           {boardMode === 'split' && (
@@ -2132,7 +2163,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 ) : (
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: '#93c5fd' }}>
+                      <span className="mono-num" style={{ fontSize: 11, fontWeight: 700, color: '#93c5fd' }}>
                         讲课同步字幕 · 第 {safeActiveStepIdx + 1}/{lectureSteps.length} 步
                       </span>
                       {classroomRole === 'teaching' && currentStep.block.teaching_tip && (
@@ -2171,26 +2202,28 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 ⏮
               </button>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0 2px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0 3px' }}>
                 {lectureSteps.map((st) => {
                   const isCur = st.stepIndex === safeActiveStepIdx;
                   return (
                     <button
                       key={st.block.id}
                       type="button"
+                      className="mono-num"
                       title={`${st.stepIndex + 1}. ${st.block.heading}`}
                       onClick={() => (lecturePlaying ? playStep(st.stepIndex, true) : jumpToStepSilently(st.stepIndex))}
                       style={{
-                        width: isCur ? 22 : 16,
-                        height: 16,
+                        width: 18,
+                        height: 18,
                         borderRadius: 999,
                         border: 'none',
-                        background: isCur ? '#3b4f7d' : st.stepIndex < safeActiveStepIdx ? '#93c5fd' : '#e5e7eb',
-                        color: isCur ? '#ffffff' : '#374151',
+                        background: isCur ? 'var(--accent)' : st.stepIndex < safeActiveStepIdx ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                        color: isCur ? '#ffffff' : st.stepIndex < safeActiveStepIdx ? 'var(--accent)' : 'var(--ink-secondary)',
                         fontSize: 10,
                         fontWeight: 700,
                         cursor: 'pointer',
-                        transition: 'all 0.14s ease',
+                        transform: isCur ? 'scale(1.18)' : 'scale(1)',
+                        transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), color 150ms var(--ease-out-expo)',
                         padding: 0,
                       }}
                     >
@@ -2274,7 +2307,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         <div
           className="hk-wb-resizer"
           title="拖动调整对话栏宽度"
-          onMouseDown={() => {
+          style={{ touchAction: 'none' }}
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
             dragResizingRef.current = true;
             document.body.dataset.resizing = 'col';
           }}
@@ -2300,27 +2335,30 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           <div
             style={{
               padding: '12px 14px',
-              borderBottom: '1px solid #eef0f3',
+              borderBottom: '1px solid var(--border-hairline)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 8,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div
+              className="hk-segmented"
+              style={{ '--seg-count': 2, '--seg-index': drawerTab === 'chat' ? 0 : 1, padding: 2 } as React.CSSProperties}
+            >
               <button
                 type="button"
-                className={`seg-switch-btn ${drawerTab === 'chat' ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                className={`hk-segmented-btn ${drawerTab === 'chat' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
                 onClick={() => setDrawerTab('chat')}
               >
-                <HkIcon name="history" size={14} />
+                <HkIcon name="history" size={13} />
                 <span>课堂互动</span>
               </button>
               <button
                 type="button"
-                className={`seg-switch-btn ${drawerTab === 'outline' ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12.5 }}
+                className={`hk-segmented-btn tabular-nums ${drawerTab === 'outline' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
                 onClick={() => setDrawerTab('outline')}
                 data-testid="wb-drawer-outline-tab"
               >
@@ -2461,6 +2499,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             <span>{speaking && speakingMsgId === m.id ? '⏹' : '🔊'}</span>
                             <span>{speaking && speakingMsgId === m.id ? '停止' : '朗读'}</span>
                           </button>
+                          <CopyActionBtn text={m.content} compact />
                         </div>
                         <div style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--ink-secondary)' }}>
                           <MathText text={m.content} />
@@ -2473,10 +2512,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                                 key={`${tr.index ?? tIdx}-${tr.tool}`}
                                 className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
                                 style={{ fontSize: 11, padding: '2px 8px' }}
-                                title={tr.summary || tr.label}
+                                title={cleanUserFacingText(tr.summary || tr.label)}
                               >
                                 <span>{tr.ok ? '✓' : '!'}</span>
-                                <span>{tr.label}</span>
+                                <span>{cleanUserFacingText(tr.label)}</span>
                               </span>
                             ))}
                           </div>
@@ -2488,11 +2527,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                               <div
                                 key={`${item.kind}-${item.id}`}
                                 className="hk-diag-loop-card"
-                                style={{ padding: '9px 11px', background: '#f8faff' }}
+                                style={{ padding: '9px 11px', background: 'var(--bg-subtle)' }}
                               >
                                 <div>
-                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#3b4f7d' }}>{item.subtitle}</div>
-                                  <div style={{ fontSize: 13, fontWeight: 600, color: '#181a1f', marginTop: 2 }}>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)' }}>{item.subtitle}</div>
+                                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)', marginTop: 2 }}>
                                     {item.title}
                                   </div>
                                 </div>
@@ -2533,8 +2572,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         style={{
                           alignSelf: 'flex-end',
                           maxWidth: '85%',
-                          background: '#f1f3f6',
-                          color: '#181a1f',
+                          background: 'var(--bg-muted)',
+                          color: 'var(--ink-primary)',
                           borderRadius: '14px 14px 4px 14px',
                           padding: '9px 13px',
                           fontSize: 13.5,
@@ -2551,18 +2590,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         justifyContent: 'space-between',
                         gap: 8,
                         fontSize: 12.5,
-                        color: '#6b7280',
+                        color: 'var(--ink-muted)',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
                         <HkMascot state="thinking" size={28} />
-                        <span>{streamingStage || '正在整理思路并同步左侧板书…'}</span>
+                        <span>{cleanUserFacingText(streamingStage || '正在整理思路并同步左侧板书…')}</span>
                       </div>
                       {wbAbortRef.current && (
                         <button
                           type="button"
                           className="hk-wb-micro-btn"
-                          style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', flexShrink: 0 }}
+                          style={{ color: 'var(--seal)', borderColor: 'var(--seal)', background: 'var(--seal-soft)', flexShrink: 0 }}
                           onClick={() => wbAbortRef.current?.abort()}
                           data-testid="wb-agent-stop-btn"
                         >
@@ -2579,7 +2618,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             style={{ fontSize: 11, padding: '2px 8px' }}
                           >
                             <span>{tr.ok ? '✓' : '!'}</span>
-                            <span>{tr.label}</span>
+                            <span>{cleanUserFacingText(tr.label)}</span>
                           </span>
                         ))}
                       </div>
@@ -2589,8 +2628,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         style={{
                           fontSize: 13.5,
                           lineHeight: 1.65,
-                          color: '#374151',
-                          background: '#f8fafc',
+                          color: 'var(--ink-secondary)',
+                          background: 'var(--bg-subtle)',
                           padding: '10px 12px',
                           borderRadius: 12,
                         }}
@@ -2603,7 +2642,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </div>
 
               {/* Quick Pedagogical Action Chips & Focus Pill */}
-              <div style={{ padding: '8px 12px 0', borderTop: '1px solid #eef0f3', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ padding: '8px 12px 0', borderTop: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {focusedBlock && (
                   <div
                     style={{
@@ -2613,8 +2652,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       fontSize: 11.5,
                       padding: '4px 10px',
                       borderRadius: 8,
-                      background: '#eff6ff',
-                      color: '#1e3a8a',
+                      background: 'var(--accent-soft)',
+                      color: 'var(--accent)',
                     }}
                   >
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -2622,7 +2661,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     </span>
                     <button
                       type="button"
-                      style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#1e3a8a', fontWeight: 700 }}
+                      style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--accent)', fontWeight: 700 }}
                       onClick={() => setFocusedBlockId('')}
                     >
                       ×
@@ -2876,9 +2915,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 90,
-            background: '#fef2f2',
-            border: '1px solid #fca5a5',
-            color: '#991b1b',
+            background: 'var(--seal-soft)',
+            border: '1px solid var(--seal)',
+            color: 'var(--seal)',
             borderRadius: 12,
             padding: '8px 14px',
             fontSize: 13,
@@ -2896,7 +2935,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             style={{
               border: 'none',
               background: 'transparent',
-              color: '#991b1b',
+              color: 'var(--seal)',
               fontWeight: 700,
               cursor: 'pointer',
               padding: '0 2px',

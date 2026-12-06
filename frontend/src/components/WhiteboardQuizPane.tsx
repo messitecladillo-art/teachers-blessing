@@ -16,11 +16,11 @@ interface WhiteboardQuizPaneProps {
 }
 
 const MASTERY_LABEL: Record<string, { text: string; bg: string; fg: string }> = {
-  mastered: { text: '已掌握', bg: '#ecfdf5', fg: '#15803d' },
-  proficient: { text: '熟练', bg: '#eff6ff', fg: '#1d4ed8' },
-  familiar: { text: '熟悉中', bg: '#fef3c7', fg: '#b45309' },
-  attempted: { text: '探索中', bg: '#f3f4f6', fg: '#374151' },
-  unstarted: { text: '未开始', bg: '#f8fafc', fg: '#6b7280' },
+  mastered: { text: '已掌握', bg: 'var(--success-soft)', fg: 'var(--success)' },
+  proficient: { text: '熟练', bg: 'var(--accent-soft)', fg: 'var(--accent)' },
+  familiar: { text: '熟悉中', bg: 'var(--warn-soft)', fg: 'var(--warn)' },
+  attempted: { text: '探索中', bg: 'var(--bg-muted)', fg: 'var(--ink-secondary)' },
+  unstarted: { text: '未开始', bg: 'var(--bg-subtle)', fg: 'var(--ink-muted)' },
 };
 
 const getOptionLetter = (opt: string, oi: number) => {

@@ -4,7 +4,7 @@ import { CourseLecture, CourseRecord, LectureMastery, SourceDocMeta } from '../t
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
-import { useAnimatedPresence } from '../utils/motion';
+import { useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 
 interface HkCourseSpaceViewProps {
   course: CourseRecord;
@@ -42,6 +42,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [activeUnitIdx, setActiveUnitIdx] = useState<number>(course.units?.[0]?.unit_index || 1);
   const [descExpanded, setDescExpanded] = useState(false);
   const [editingMeta, setEditingMeta] = useState(false);
+  const [savingMeta, setSavingMeta] = useState(false);
   const [editTitle, setEditTitle] = useState(course.title);
   const [editDesc, setEditDesc] = useState(course.description);
 
@@ -49,6 +50,15 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [expanding, setExpanding] = useState(false);
   const [generatingCompanion, setGeneratingCompanion] = useState<'lesson' | 'ppt' | 'exam' | null>(null);
   const [notice, setNotice] = useState('');
+  const [noticeSeq, setNoticeSeq] = useState(0);
+  const [errorMsg, setErrorMsg] = useState('');
+  useAutoDismiss(notice, () => setNotice(''), 3800, noticeSeq);
+
+  const pushNotice = (msg: string) => {
+    setErrorMsg('');
+    setNotice(msg);
+    setNoticeSeq((n) => n + 1);
+  };
 
   // Quick lecture quiz drawer/modal state
   const [quizLecture, setQuizLecture] = useState<CourseLecture | null>(null);
@@ -61,10 +71,19 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     if (quizLecture) setCachedQuizLecture(quizLecture);
   }, [quizLecture]);
 
+  useEffect(() => {
+    if (!quizLecture) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQuizLecture(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [quizLecture]);
+
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setActiveUnitIdx(0);
+    setActiveUnitIdx(course.units?.[0]?.unit_index || 1);
     setEditingMeta(false);
     setEditTitle(course.title);
     setEditDesc(course.description || '');
@@ -72,6 +91,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     setQuizAnswers({});
     setQuizSubmitted(false);
     setNotice('');
+    setErrorMsg('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course.id]);
 
@@ -84,6 +104,12 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const handleCycleMastery = async (lec: CourseLecture) => {
     const idx = MASTERY_CYCLE.indexOf(lec.mastery);
     const nextM = MASTERY_CYCLE[(idx + 1) % MASTERY_CYCLE.length];
+    const optimisticUnits = course.units.map((u) => ({
+      ...u,
+      lectures: u.lectures.map((l) => (l.id === lec.id ? { ...l, mastery: nextM } : l)),
+    }));
+    onCourseUpdated({ ...course, units: optimisticUnits });
+    pushNotice(`「${lec.title}」已切换为：${MASTERY_LABEL[nextM]}`);
     try {
       const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
         method: 'PATCH',
@@ -91,7 +117,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       });
       if (res.course) onCourseUpdated(res.course);
     } catch {
-      /* ignore */
+      onCourseUpdated(course);
     }
   };
 
@@ -101,6 +127,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     if (!f) return;
     setExpanding(true);
     setNotice('');
+    setErrorMsg('');
     try {
       const up = await uploadSourceFile(f);
       const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/expand`, {
@@ -110,10 +137,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       if (res.course) {
         onCourseUpdated(res.course);
         setActiveUnitIdx(res.course.units[res.course.units.length - 1]?.unit_index || 1);
-        setNotice(`已按《${up.filename}》自动扩充新单元讲次`);
+        pushNotice(`已按《${up.filename}》自动扩充新单元讲次`);
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '扩充失败');
+      setErrorMsg(err instanceof Error ? err.message : '扩充失败');
     } finally {
       setExpanding(false);
     }
@@ -123,6 +150,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     if (!expandNote.trim() || expanding) return;
     setExpanding(true);
     setNotice('');
+    setErrorMsg('');
     try {
       const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/expand`, {
         method: 'POST',
@@ -132,25 +160,31 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         onCourseUpdated(res.course);
         setExpandNote('');
         setActiveUnitIdx(res.course.units[res.course.units.length - 1]?.unit_index || 1);
-        setNotice('已补充新讲次至课程路线');
+        pushNotice('已补充新讲次至课程路线');
       }
-    } catch {
-      setNotice('补充章节失败');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '补充章节失败');
     } finally {
       setExpanding(false);
     }
   };
 
   const handleSaveMeta = async () => {
+    if (!editTitle.trim() || savingMeta) return;
+    setSavingMeta(true);
+    setErrorMsg('');
     try {
       const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ title: editTitle, description: editDesc }),
+        body: JSON.stringify({ title: editTitle.trim(), description: editDesc }),
       });
       if (res.course) onCourseUpdated(res.course);
       setEditingMeta(false);
-    } catch {
-      /* ignore */
+      pushNotice('课程信息已保存');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存课程信息失败');
+    } finally {
+      setSavingMeta(false);
     }
   };
 
@@ -158,6 +192,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     if (generatingCompanion) return;
     setGeneratingCompanion(kind);
     setNotice('');
+    setErrorMsg('');
     try {
       const res = await apiJson<{ course: CourseRecord; linked_item?: { title?: string } }>(
         `/api/courses/${course.id}/generate-companion`,
@@ -169,10 +204,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       if (res.course) {
         onCourseUpdated(res.course);
         const label = kind === 'lesson' ? '配套教学教案' : kind === 'ppt' ? '同步演示课件' : '配套随堂测验卷';
-        setNotice(`已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`);
+        pushNotice(`已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`);
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '配套资源生成失败');
+      setErrorMsg(err instanceof Error ? err.message : '配套资源生成失败');
     } finally {
       setGeneratingCompanion(null);
     }
@@ -287,18 +322,49 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#6b7280' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-muted)' }}>
           <HkIcon name="courses" size={15} />
           <span>策划自 {course.curator}</span>
         </div>
 
         {editingMeta ? (
-          <div className="card-compact" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <input className="input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
-            <textarea className="textarea" rows={3} value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+          <div
+            className="card-compact hk-stage-swap"
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setEditingMeta(false);
+              }
+            }}
+          >
+            <input
+              className="input"
+              autoFocus
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleSaveMeta();
+                }
+              }}
+            />
+            <textarea
+              className="textarea"
+              rows={3}
+              value={editDesc}
+              onChange={(e) => setEditDesc(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  void handleSaveMeta();
+                }
+              }}
+            />
             <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveMeta}>
-                保存
+              <button type="button" className="btn btn-primary btn-sm" disabled={!editTitle.trim() || savingMeta} onClick={handleSaveMeta}>
+                {savingMeta ? '保存中…' : '保存'}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingMeta(false)}>
                 取消
@@ -313,7 +379,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 margin: '8px 0 4px',
                 fontSize: 13,
                 lineHeight: 1.55,
-                color: '#6b7280',
+                color: 'var(--ink-muted)',
                 display: descExpanded ? 'block' : '-webkit-box',
                 WebkitLineClamp: 3,
                 WebkitBoxOrient: 'vertical',
@@ -324,7 +390,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             </p>
             <button
               type="button"
-              style={{ border: 'none', background: 'transparent', padding: 0, fontSize: 12.5, color: '#3b4f7d', fontWeight: 600, cursor: 'pointer' }}
+              style={{ border: 'none', background: 'transparent', padding: 0, fontSize: 12.5, color: 'var(--accent)', fontWeight: 600, cursor: 'pointer' }}
               onClick={() => setDescExpanded((v) => !v)}
             >
               {descExpanded ? '收起简介' : '显示更多'}
@@ -371,162 +437,164 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         </div>
 
         {/* Left Panel Tab Body */}
-        {leftTab === 'units' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {course.units.map((u) => {
-              const masteredCount = u.lectures.filter((l) => l.mastery === 'mastered').length;
-              const totalCount = u.lectures.length;
-              return (
-                <button
-                  key={u.unit_index}
-                  type="button"
-                  className={`hk-unit-pill ${activeUnit?.unit_index === u.unit_index ? 'active' : ''}`}
-                  onClick={() => setActiveUnitIdx(u.unit_index)}
-                >
-                  <span className="hk-unit-num">{u.unit_index}</span>
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {u.title}
-                  </span>
-                  <span
-                    className="mono-num"
-                    style={{
-                      fontSize: 11.5,
-                      color: masteredCount === totalCount && totalCount > 0 ? '#166534' : '#6b7280',
-                      fontWeight: 600,
-                      flexShrink: 0,
-                    }}
+        <div key={leftTab} className="hk-stage-swap">
+          {leftTab === 'units' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {course.units.map((u) => {
+                const masteredCount = u.lectures.filter((l) => l.mastery === 'mastered').length;
+                const totalCount = u.lectures.length;
+                return (
+                  <button
+                    key={u.unit_index}
+                    type="button"
+                    className={`hk-unit-pill ${activeUnit?.unit_index === u.unit_index ? 'active' : ''}`}
+                    onClick={() => setActiveUnitIdx(u.unit_index)}
                   >
-                    {masteredCount}/{totalCount}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                    <span className="hk-unit-num">{u.unit_index}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {u.title}
+                    </span>
+                    <span
+                      className="mono-num"
+                      style={{
+                        fontSize: 11.5,
+                        color: masteredCount === totalCount && totalCount > 0 ? 'var(--success)' : 'var(--ink-muted)',
+                        fontWeight: 600,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {masteredCount}/{totalCount}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-        {leftTab === 'materials' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <button
-              type="button"
-              className="hk-continue-card"
-              onClick={onOpenCheatsheet}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13 }}>
-                <HkIcon name="cheatsheet" size={16} />
-                <span>本课高密度速查表</span>
-              </div>
-              <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>点击进入双栏重点汇总与打印页</div>
-            </button>
-
-            {course.linked_ids?.deck_id ? (
+          {leftTab === 'materials' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <button
                 type="button"
                 className="hk-continue-card"
-                onClick={() => onOpenLinkedTool('ppt', course.linked_ids.deck_id!)}
+                onClick={onOpenCheatsheet}
               >
-                <div style={{ fontWeight: 600, fontSize: 13 }}>同步演示课件</div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>打开原生可编辑幻灯片台</div>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-surface btn-sm"
-                style={{ width: '100%' }}
-                disabled={generatingCompanion !== null}
-                onClick={() => handleGenerateCompanion('ppt')}
-              >
-                {generatingCompanion === 'ppt' ? '正在生成课件…' : '+ 一键生成演示课件'}
-              </button>
-            )}
-
-            {course.linked_ids?.lesson_id ? (
-              <button
-                type="button"
-                className="hk-continue-card"
-                onClick={() => onOpenLinkedTool('lesson', course.linked_ids.lesson_id!)}
-              >
-                <div style={{ fontWeight: 600, fontSize: 13 }}>配套教学教案</div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>查看教案文本并导出文档</div>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-surface btn-sm"
-                style={{ width: '100%' }}
-                disabled={generatingCompanion !== null}
-                onClick={() => handleGenerateCompanion('lesson')}
-              >
-                {generatingCompanion === 'lesson' ? '正在生成教案…' : '+ 一键生成配套教案'}
-              </button>
-            )}
-
-            {course.linked_ids?.mindmap_id && (
-              <button
-                type="button"
-                className="hk-continue-card"
-                onClick={() => onOpenLinkedTool('mindmap', course.linked_ids.mindmap_id!)}
-              >
-                <div style={{ fontWeight: 600, fontSize: 13 }}>知识结构思维导图</div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>查看节点关系与跨学科关联</div>
-              </button>
-            )}
-
-            {materials.map((doc) => (
-              <div key={doc.id} className="card-compact" style={{ padding: '10px 12px' }}>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{doc.title}</div>
-                <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>
-                  已拆分 {doc.chunk_count} 个章节段落
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13 }}>
+                  <HkIcon name="cheatsheet" size={16} />
+                  <span>本课高密度速查表</span>
                 </div>
-              </div>
-            ))}
-
-            {materials.length === 0 &&
-              !course.linked_ids?.deck_id &&
-              !course.linked_ids?.lesson_id && (
-                <div style={{ fontSize: 12.5, color: '#6b7280', padding: '8px 4px' }}>
-                  可以在右上方上传讲义文档，自动纳入本课程资料。
-                </div>
-              )}
-          </div>
-        )}
-
-        {leftTab === 'practice' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {course.linked_ids?.exam_id ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ width: '100%' }}
-                onClick={() => onOpenLinkedTool('exam', course.linked_ids.exam_id!)}
-              >
-                开始整卷在线作答与自动批改
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>点击进入双栏重点汇总与打印页</div>
               </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ width: '100%' }}
-                disabled={generatingCompanion !== null}
-                onClick={() => handleGenerateCompanion('exam')}
-              >
-                {generatingCompanion === 'exam' ? '正在组卷…' : '+ 一键生成配套随堂卷'}
-              </button>
-            )}
-            {allLectures
-              .filter((x) => (x.lecture.quiz_items && x.lecture.quiz_items.length > 0) || x.lecture.kind === 'quiz')
-              .map((x) => (
+
+              {course.linked_ids?.deck_id ? (
                 <button
-                  key={x.lecture.id}
                   type="button"
                   className="hk-continue-card"
-                  onClick={() => handleOpenQuiz(x.lecture)}
+                  onClick={() => onOpenLinkedTool('ppt', course.linked_ids.deck_id!)}
                 >
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{x.lecture.title}</div>
-                  <div style={{ fontSize: 12, color: '#3b4f7d', marginTop: 3 }}>点击进行随堂小测 →</div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>同步演示课件</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>打开原生可编辑幻灯片台</div>
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ width: '100%' }}
+                  disabled={generatingCompanion !== null}
+                  onClick={() => handleGenerateCompanion('ppt')}
+                >
+                  {generatingCompanion === 'ppt' ? '正在生成课件…' : '+ 一键生成演示课件'}
+                </button>
+              )}
+
+              {course.linked_ids?.lesson_id ? (
+                <button
+                  type="button"
+                  className="hk-continue-card"
+                  onClick={() => onOpenLinkedTool('lesson', course.linked_ids.lesson_id!)}
+                >
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>配套教学教案</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>查看教案文本并导出文档</div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ width: '100%' }}
+                  disabled={generatingCompanion !== null}
+                  onClick={() => handleGenerateCompanion('lesson')}
+                >
+                  {generatingCompanion === 'lesson' ? '正在生成教案…' : '+ 一键生成配套教案'}
+                </button>
+              )}
+
+              {course.linked_ids?.mindmap_id && (
+                <button
+                  type="button"
+                  className="hk-continue-card"
+                  onClick={() => onOpenLinkedTool('mindmap', course.linked_ids.mindmap_id!)}
+                >
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>知识结构思维导图</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>查看节点关系与跨学科关联</div>
+                </button>
+              )}
+
+              {materials.map((doc) => (
+                <div key={doc.id} className="card-compact" style={{ padding: '10px 12px' }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{doc.title}</div>
+                  <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    已拆分 {doc.chunk_count} 个章节段落
+                  </div>
+                </div>
               ))}
-          </div>
-        )}
+
+              {materials.length === 0 &&
+                !course.linked_ids?.deck_id &&
+                !course.linked_ids?.lesson_id && (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '8px 4px' }}>
+                    可以在右上方上传讲义文档，自动纳入本课程资料。
+                  </div>
+                )}
+            </div>
+          )}
+
+          {leftTab === 'practice' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {course.linked_ids?.exam_id ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: '100%' }}
+                  onClick={() => onOpenLinkedTool('exam', course.linked_ids.exam_id!)}
+                >
+                  开始整卷在线作答与自动批改
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ width: '100%' }}
+                  disabled={generatingCompanion !== null}
+                  onClick={() => handleGenerateCompanion('exam')}
+                >
+                  {generatingCompanion === 'exam' ? '正在组卷…' : '+ 一键生成配套随堂卷'}
+                </button>
+              )}
+              {allLectures
+                .filter((x) => (x.lecture.quiz_items && x.lecture.quiz_items.length > 0) || x.lecture.kind === 'quiz')
+                .map((x) => (
+                  <button
+                    key={x.lecture.id}
+                    type="button"
+                    className="hk-continue-card"
+                    onClick={() => handleOpenQuiz(x.lecture)}
+                  >
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>{x.lecture.title}</div>
+                    <div style={{ fontSize: 12, color: 'var(--accent)', marginTop: 3 }}>点击进行随堂小测 →</div>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
       </aside>
 
       {/* RIGHT MAIN WORKSPACE */}
@@ -581,11 +649,12 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           </div>
         </div>
 
-        {notice && <div className="callout-verified" style={{ fontSize: 13 }}>{notice}</div>}
+        {errorMsg && <div className="callout-danger hk-stage-swap" style={{ fontSize: 13 }}>{errorMsg}</div>}
+        {notice && <div className="callout-verified hk-stage-swap" style={{ fontSize: 13 }}>{notice}</div>}
 
         {/* Mastery Legend + Horizontal Path + Next Step CTA */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, fontSize: 12, color: '#6b7280' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, fontSize: 12, color: 'var(--ink-muted)' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <span className="hk-mastery-dot mastered" style={{ width: 15, height: 15, fontSize: 9 }}>✓</span> 已掌握
             </span>
@@ -641,7 +710,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
         {/* Unit Lecture Timeline Cards */}
         {activeUnit && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div key={activeUnit.unit_index} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>第 {activeUnit.unit_index} 单元</div>
@@ -783,7 +852,12 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                             className={`btn ${selected ? 'btn-primary' : 'btn-surface'}`}
                             style={{ justifyContent: 'flex-start', borderRadius: 10, padding: '8px 12px', textAlign: 'left' }}
                             disabled={quizSubmitted}
-                            onClick={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: letter }))}
+                            onClick={() =>
+                              setQuizAnswers((prev) => ({
+                                ...prev,
+                                [q.id]: prev[q.id] === letter ? '' : letter,
+                              }))
+                            }
                           >
                             <MathText text={opt} />
                           </button>

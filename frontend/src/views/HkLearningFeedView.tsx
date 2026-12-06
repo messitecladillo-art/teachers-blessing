@@ -196,21 +196,23 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="paper-folio" style={{ padding: '18px 20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#6b7280' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--ink-muted)' }}>
                 <HkIcon name="calendar" size={16} />
                 <span>日历</span>
               </span>
               <span className="badge badge-info">{selectedIso === formatIsoDate(today.getFullYear(), today.getMonth(), today.getDate()) ? '今天' : selectedIso}</span>
             </div>
-            <div className="mono-num" style={{ fontSize: 40, fontWeight: 800, color: 'var(--ink-primary)', lineHeight: 1.1 }}>
-              {selectedDay}
-            </div>
-            <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 4 }}>
-              周{WEEKDAYS_SHORT[new Date(viewYear, viewMonth, selectedDay).getDay()]}，{viewMonth + 1}月 {selectedDay}日
-            </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-              <span className="badge badge-neutral">{weakTopics.length} 项待复习</span>
-              <span className="badge badge-neutral">{selectedDayTasks.length} 个计划任务</span>
+            <div key={selectedIso} className="hk-stage-swap">
+              <div className="mono-num" style={{ fontSize: 40, fontWeight: 800, color: 'var(--ink-primary)', lineHeight: 1.1 }}>
+                {selectedDay}
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 4 }}>
+                周{WEEKDAYS_SHORT[new Date(viewYear, viewMonth, selectedDay).getDay()]}，{viewMonth + 1}月 {selectedDay}日
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                <span className="badge badge-neutral">{weakTopics.length} 项待复习</span>
+                <span className="badge badge-neutral">{selectedDayTasks.length} 个计划任务</span>
+              </div>
             </div>
           </div>
 
@@ -251,108 +253,111 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
               </button>
             </div>
 
-            {selectedDayTasks.length === 0 ? (
-              <div style={{ color: '#9ca3af', fontSize: 12.5, padding: '18px 0', textAlign: 'center' }}>
-                当天暂无任务，可上方直接添加或点击右侧生成 7 日计划
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {selectedDayTasks.map((tk) => (
-                  <div
-                    key={tk.id}
-                    style={{
-                      border: '1px solid #eef0f3',
-                      borderRadius: 10,
-                      padding: '8px 10px',
-                      background: tk.completed ? '#f8f9fb' : '#ffffff',
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      justifyContent: 'space-between',
-                      gap: 6,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleTaskDone(tk)}
+            <div key={`todo-${selectedIso}`} className="hk-stage-swap">
+              {selectedDayTasks.length === 0 ? (
+                <div style={{ color: 'var(--ink-muted)', fontSize: 12.5, padding: '18px 0', textAlign: 'center' }}>
+                  当天暂无任务，可上方直接添加或点击右侧生成 7 日计划
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {selectedDayTasks.map((tk) => (
+                    <div
+                      key={tk.id}
                       style={{
-                        flex: 1,
-                        border: 'none',
-                        background: 'transparent',
-                        padding: 0,
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        textDecoration: tk.completed ? 'line-through' : 'none',
-                        color: tk.completed ? '#9ca3af' : '#181a1f',
+                        border: '1px solid var(--border-hairline)',
+                        borderRadius: 10,
+                        padding: '8px 10px',
+                        background: tk.completed ? 'var(--bg-subtle)' : 'var(--bg-elevated)',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        transition: 'background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
                       }}
                     >
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>
-                        {tk.completed ? '☑ ' : '☐ '}
-                        {tk.title}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>
-                        {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
-                      </div>
-                    </button>
-                    {confirmDeleteTaskId === tk.id ? (
-                      <span className="hk-inline-confirm">
-                        <button
-                          type="button"
-                          className="btn btn-danger-soft btn-sm"
-                          style={{ padding: '1px 7px', fontSize: 11 }}
-                          onClick={() => {
-                            setConfirmDeleteTaskId(null);
-                            void handleDeleteTask(tk.id);
-                          }}
-                        >
-                          删除
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ padding: '1px 6px', fontSize: 11 }}
-                          onClick={() => setConfirmDeleteTaskId(null)}
-                        >
-                          取消
-                        </button>
-                      </span>
-                    ) : (
                       <button
                         type="button"
-                        title="删除待办"
-                        aria-label="删除待办"
-                        onClick={() => setConfirmDeleteTaskId(tk.id)}
+                        onClick={() => toggleTaskDone(tk)}
                         style={{
+                          flex: 1,
                           border: 'none',
                           background: 'transparent',
-                          color: 'var(--ink-faint)',
+                          padding: 0,
+                          textAlign: 'left',
                           cursor: 'pointer',
-                          fontSize: 14,
-                          lineHeight: 1,
-                          padding: '2px 5px',
+                          textDecoration: tk.completed ? 'line-through' : 'none',
+                          color: tk.completed ? 'var(--ink-faint)' : 'var(--ink-primary)',
                         }}
                       >
-                        ×
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>
+                          {tk.completed ? '☑ ' : '☐ '}
+                          {tk.title}
+                        </div>
+                        <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
+                        </div>
                       </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+                      {confirmDeleteTaskId === tk.id ? (
+                        <span className="hk-inline-confirm">
+                          <button
+                            type="button"
+                            className="btn btn-danger-soft btn-sm"
+                            style={{ padding: '1px 7px', fontSize: 11 }}
+                            onClick={() => {
+                              setConfirmDeleteTaskId(null);
+                              void handleDeleteTask(tk.id);
+                            }}
+                          >
+                            删除
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '1px 6px', fontSize: 11 }}
+                            onClick={() => setConfirmDeleteTaskId(null)}
+                          >
+                            取消
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          title="删除待办"
+                          aria-label="删除待办"
+                          onClick={() => setConfirmDeleteTaskId(tk.id)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--ink-faint)',
+                            cursor: 'pointer',
+                            fontSize: 14,
+                            lineHeight: 1,
+                            padding: '2px 5px',
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="paper-folio" style={{ padding: '16px 18px' }}>
-            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 8 }}>已完成 ({completedTasks.length})</div>
+            <div className="tabular-nums" style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 8 }}>已完成 ({completedTasks.length})</div>
             {completedTasks.length === 0 ? (
-              <div style={{ color: '#9ca3af', fontSize: 12.5, textAlign: 'center', padding: '10px 0' }}>
+              <div style={{ color: 'var(--ink-muted)', fontSize: 12.5, textAlign: 'center', padding: '10px 0' }}>
                 完成的任务会显示在这里
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ fontSize: 12.5, color: '#166534', fontWeight: 600 }}>
+                <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>
                   累计完成 {completedTasks.length} 项学习目标
                 </div>
                 {completedTasks.slice(0, 3).map((ct) => (
-                  <div key={ct.id} style={{ fontSize: 12, color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <div key={ct.id} style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     ✓ {ct.date_str.slice(5)} {ct.title}
                   </div>
                 ))}
@@ -365,20 +370,25 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
         <div className="paper-folio" style={{ padding: '18px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${taskTab === 'confirmed' ? 'btn-primary' : 'btn-surface'}`}
-                onClick={() => setTaskTab('confirmed')}
+              <div
+                className="hk-segmented"
+                style={{ '--seg-count': 2, '--seg-index': taskTab === 'confirmed' ? 0 : 1 } as React.CSSProperties}
               >
-                已确认任务
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${taskTab === 'pending' ? 'btn-primary' : 'btn-surface'}`}
-                onClick={() => setTaskTab('pending')}
-              >
-                待复习薄弱点 ({weakTopics.length})
-              </button>
+                <button
+                  type="button"
+                  className={`hk-segmented-btn ${taskTab === 'confirmed' ? 'active' : ''}`}
+                  onClick={() => setTaskTab('confirmed')}
+                >
+                  已确认任务
+                </button>
+                <button
+                  type="button"
+                  className={`hk-segmented-btn tabular-nums ${taskTab === 'pending' ? 'active' : ''}`}
+                  onClick={() => setTaskTab('pending')}
+                >
+                  待复习薄弱点 ({weakTopics.length})
+                </button>
+              </div>
               {(activePlan?.ics_artifact_id || activePlan?.ics_artifact?.id) && (
                 <a
                   href={resolveApiUrl(`/api/artifacts/${activePlan.ics_artifact_id || activePlan.ics_artifact?.id}/download`)}
@@ -418,6 +428,11 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
               placeholder="输入想安排 7 日学习计划的专题..."
               value={planTopic}
               onChange={(e) => setPlanTopic(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && !creatingPlan) {
+                  void handleGeneratePlan();
+                }
+              }}
             />
             <button type="button" className="btn btn-primary btn-sm" disabled={creatingPlan} onClick={handleGeneratePlan}>
               {creatingPlan ? '生成中…' : '+ 生成7日学习计划'}
@@ -429,117 +444,118 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
             )}
           </div>
 
-          {taskTab === 'pending' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {weakTopics.length === 0 ? (
-                <div style={{ padding: 28, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
-                  当前无到期薄弱知识点。
-                </div>
-              ) : (
-                weakTopics.map((w) => (
-                  <div key={w.id} className="card-compact" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 14 }}>{w.topic_tag}</div>
-                      <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
-                        {w.subject} · 掌握度 {Math.round(w.mastery_score)}%
-                        {w.mistake_patterns[0] ? ` · ${w.mistake_patterns[0]}` : ''}
+          <div key={`${viewYear}-${viewMonth}-${taskTab}`} className="hk-stage-swap">
+            {taskTab === 'pending' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {weakTopics.length === 0 ? (
+                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                    当前无到期薄弱知识点。
+                  </div>
+                ) : (
+                  weakTopics.map((w) => (
+                    <div key={w.id} className="card-compact" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 14 }}>{w.topic_tag}</div>
+                        <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          {w.subject} · 掌握度 {Math.round(w.mastery_score)}%
+                          {w.mistake_patterns[0] ? ` · ${w.mistake_patterns[0]}` : ''}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => handleQuickRemediation([w.topic_tag])}
+                      >
+                        安排专项练习
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => handleQuickRemediation([w.topic_tag])}
-                    >
-                      安排专项练习
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="hk-cal-grid-7" style={{ marginBottom: 6 }}>
-                {WEEKDAYS_SHORT.map((wd) => (
-                  <div key={wd} style={{ textAlign: 'center', fontSize: 12, color: '#6b7280', fontWeight: 600, paddingBottom: 4 }}>
-                    {wd}
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
-              <div className="hk-cal-grid-7">
-                {calendarCells.map((cell, idx) => {
-                  const cellIso = formatIsoDate(viewYear, viewMonth, cell.day);
-                  const dayTasks = cell.inMonth ? tasksByDate[cellIso] || [] : [];
-                  const selected = cell.inMonth && cell.day === selectedDay;
-                  return (
-                    <div
-                      key={idx}
-                      className={`hk-cal-cell ${!cell.inMonth ? 'muted' : ''} ${cell.isToday ? 'today' : ''}`}
-                      style={{ background: selected ? '#f4f7fd' : undefined }}
-                      onClick={() => cell.inMonth && setSelectedDay(cell.day)}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <span
-                          className="mono-num"
-                          style={{
-                            width: 24,
-                            height: 24,
-                            borderRadius: '999px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 12,
-                            fontWeight: cell.isToday ? 700 : 600,
-                            background: cell.isToday ? '#3b4f7d' : 'transparent',
-                            color: cell.isToday ? '#ffffff' : undefined,
-                          }}
-                        >
-                          {cell.day}
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        {dayTasks.slice(0, 2).map((tk) => (
-                          <div
-                            key={tk.id}
-                            style={{
-                              fontSize: 10.5,
-                              padding: '2px 5px',
-                              borderRadius: 5,
-                              background: tk.completed ? '#ecfdf5' : '#e8eef9',
-                              color: tk.completed ? '#166534' : '#2c4370',
-                              textDecoration: tk.completed ? 'line-through' : 'none',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              fontWeight: 600,
-                            }}
-                          >
-                            {tk.completed ? '✓ ' : ''}
-                            {tk.title}
-                          </div>
-                        ))}
-                        {dayTasks.length > 2 && (
-                          <div
+            ) : (
+              <>
+                <div className="hk-cal-grid-7" style={{ marginBottom: 6 }}>
+                  {WEEKDAYS_SHORT.map((wd) => (
+                    <div key={wd} style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600, paddingBottom: 4 }}>
+                      {wd}
+                    </div>
+                  ))}
+                </div>
+                <div className="hk-cal-grid-7">
+                  {calendarCells.map((cell, idx) => {
+                    const cellIso = formatIsoDate(viewYear, viewMonth, cell.day);
+                    const dayTasks = cell.inMonth ? tasksByDate[cellIso] || [] : [];
+                    const selected = cell.inMonth && cell.day === selectedDay;
+                    return (
+                      <div
+                        key={idx}
+                        className={`hk-cal-cell ${!cell.inMonth ? 'muted' : ''} ${cell.isToday ? 'today' : ''} ${selected ? 'selected' : ''}`}
+                        onClick={() => cell.inMonth && setSelectedDay(cell.day)}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <span
                             className="mono-num"
                             style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              color: '#3b4f7d',
-                              background: '#f1f5f9',
-                              borderRadius: 4,
-                              padding: '1px 5px',
-                              alignSelf: 'flex-start',
+                              width: 24,
+                              height: 24,
+                              borderRadius: '999px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: 12,
+                              fontWeight: cell.isToday ? 700 : 600,
+                              background: cell.isToday ? 'var(--accent)' : 'transparent',
+                              color: cell.isToday ? '#ffffff' : undefined,
                             }}
                           >
-                            +{dayTasks.length - 2}
-                          </div>
-                        )}
+                            {cell.day}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          {dayTasks.slice(0, 2).map((tk) => (
+                            <div
+                              key={tk.id}
+                              style={{
+                                fontSize: 10.5,
+                                padding: '2px 5px',
+                                borderRadius: 5,
+                                background: tk.completed ? 'var(--success-soft)' : 'var(--accent-soft)',
+                                color: tk.completed ? 'var(--success)' : 'var(--accent)',
+                                textDecoration: tk.completed ? 'line-through' : 'none',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {tk.completed ? '✓ ' : ''}
+                              {tk.title}
+                            </div>
+                          ))}
+                          {dayTasks.length > 2 && (
+                            <div
+                              className="mono-num"
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                color: 'var(--accent)',
+                                background: 'var(--bg-muted)',
+                                borderRadius: 4,
+                                padding: '1px 5px',
+                                alignSelf: 'flex-start',
+                              }}
+                            >
+                              +{dayTasks.length - 2}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

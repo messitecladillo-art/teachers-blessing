@@ -14,8 +14,10 @@ import {
   SourceDocMeta,
 } from '../types';
 import { HkIcon, HkMascot } from '../components/HkAssets';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
+import { cleanUserFacingText } from '../utils/motion';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -105,6 +107,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [craftStage, setCraftStage] = useState('');
   const [craftTipsOpen, setCraftTipsOpen] = useState(false);
   const [suggestIdx, setSuggestIdx] = useState(0);
+  const [composerActive, setComposerActive] = useState(false);
+  const [swapSpinNonce, setSwapSpinNonce] = useState(0);
 
   // Instant assist state
   const [instantPrompt, setInstantPrompt] = useState('');
@@ -127,6 +131,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
   // Active instant conversation state
   const [thread, setThread] = useState<AgentThread | null>(null);
+  const [loadingThread, setLoadingThread] = useState(false);
   const [runningAgent, setRunningAgent] = useState(false);
   const [liveStages, setLiveStages] = useState<string[]>([]);
   const [liveThoughts, setLiveThoughts] = useState<string[]>([]);
@@ -187,11 +192,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, [anyPopoverOpen]);
 
   useEffect(() => {
+    if (composerActive) return;
     const timer = window.setInterval(() => {
       setSuggestIdx((i) => i + 1);
     }, 5200);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [composerActive]);
 
   useEffect(() => {
     apiJson<{ featured_bento: MarketplaceCourse[] }>('/api/courses/marketplace')
@@ -211,11 +217,23 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   useEffect(() => {
     if (!activeThreadId) {
       setThread(null);
+      setLoadingThread(false);
       return;
     }
+    let cancelled = false;
+    setLoadingThread(true);
+    setThread((curr) => (curr?.id === activeThreadId ? curr : null));
     apiJson<{ thread: AgentThread }>(`/api/agent/threads/${activeThreadId}`)
-      .then((res) => setThread(res.thread))
-      .catch(() => {});
+      .then((res) => {
+        if (!cancelled) setThread(res.thread);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingThread(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeThreadId]);
 
   useEffect(() => {
@@ -482,6 +500,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const renderToolTraceBadge = (tr: AgentToolTrace, idx: number, showSummary = false) => {
     const durLabel = formatDurationMs(tr.duration_ms);
     const isRetrying = retryingStepIdx === tr.index;
+    const cleanLabel = cleanUserFacingText(tr.label);
+    const cleanSum = tr.summary ? cleanUserFacingText(tr.summary) : '';
     return (
       <span
         key={`${tr.round ?? 0}-${tr.index}-${idx}`}
@@ -489,8 +509,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', lineHeight: 1.35 }}
       >
         <span>
-          {tr.ok ? '✓' : '!'} {tr.label}
-          {showSummary && tr.summary ? ` — ${tr.summary}` : ''}
+          {tr.ok ? '✓' : '!'} {cleanLabel}
+          {showSummary && cleanSum ? ` — ${cleanSum}` : ''}
         </span>
         {durLabel && (
           <span style={{ fontSize: 10.5, opacity: 0.8, fontFamily: 'var(--font-mono)' }}>{durLabel}</span>
@@ -501,9 +521,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             disabled={runningAgent || retryingStepIdx !== null}
             onClick={() => handleRetryStep(thread.id, tr.index)}
             style={{
-              border: '1px solid rgba(154, 91, 19, 0.35)',
-              background: '#ffffff',
-              color: '#9a5b13',
+              border: '1px solid var(--border-strong)',
+              background: 'var(--bg-paper)',
+              color: 'var(--warn)',
               borderRadius: 999,
               padding: '1px 7px',
               fontSize: 11,
@@ -531,7 +551,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       />
 
       {/* ACTIVE THREAD CONVERSATION VIEW FOR INSTANT ASSIST */}
-      {homeTab === 'instant' && (thread || runningAgent) ? (
+      {homeTab === 'instant' && (Boolean(activeThreadId) || thread || runningAgent) ? (
         <div style={{ width: '100%', maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <button
@@ -540,6 +560,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               onClick={() => {
                 abortControllerRef.current?.abort();
                 setThread(null);
+                setLoadingThread(false);
                 onSelectThread(null);
                 setLiveStages([]);
                 setLiveThoughts([]);
@@ -550,8 +571,20 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               <span>←</span>
               <span>返回即时协助主页</span>
             </button>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: '#374151' }}>{thread?.title || '正在处理中…'}</div>
+            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+              {thread?.title || (loadingThread ? '正在载入对话记录…' : '正在处理中…')}
+            </div>
           </div>
+
+          {loadingThread && !thread && !runningAgent && (
+            <div
+              className="paper-folio hk-stage-swap"
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 20px', color: 'var(--ink-muted)', fontSize: 13.5 }}
+            >
+              <HkMascot state="thinking" size={30} />
+              <span>正在读取对话内容…</span>
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {(thread?.messages || []).map((msg) => (
@@ -573,6 +606,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MathText text={msg.content} />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <CopyActionBtn text={msg.content} compact />
+                    </div>
 
                     {msg.tool_traces && msg.tool_traces.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -654,7 +690,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, minWidth: 0 }}>
                     <HkMascot state="thinking" size={32} />
-                    <span>{livePlanSummary || liveStages[liveStages.length - 1] || '正在处理请求…'}</span>
+                    <span>{cleanUserFacingText(livePlanSummary || liveStages[liveStages.length - 1] || '正在处理请求…')}</span>
                   </div>
                   <button
                     type="button"
@@ -671,7 +707,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     {livePlanSteps.map((s, idx) => (
                       <React.Fragment key={`${s.tool}-${idx}`}>
                         {idx > 0 && <span style={{ color: 'var(--ink-faint)' }}>→</span>}
-                        <span>{s.step_label}</span>
+                        <span>{cleanUserFacingText(s.step_label)}</span>
                       </React.Fragment>
                     ))}
                   </div>
@@ -688,7 +724,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           {!runningAgent && stopNote && (
             <div
               className="stream-trace"
-              style={{ color: '#4b5563', borderLeftColor: '#9ca3af', background: '#f8fafc' }}
+              style={{ color: 'var(--ink-secondary)', borderLeftColor: 'var(--border-strong)', background: 'var(--bg-subtle)' }}
             >
               {stopNote}
             </div>
@@ -765,7 +801,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
           )}
 
-          <div className="hk-composer-card">
+          <div
+            className="hk-composer-card"
+            onMouseEnter={() => setComposerActive(true)}
+            onMouseLeave={() => setComposerActive(false)}
+            onFocus={() => setComposerActive(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setComposerActive(false);
+              }
+            }}
+          >
             <div className="hk-composer-input-row">
               <textarea
                 className="hk-composer-textarea"
@@ -789,7 +835,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   className="hk-tab-hint-btn"
                   onClick={() => setCraftPrompt(currentCraftHint)}
                 >
-                  <span>示例：{currentCraftHint}</span>
+                  <span key={suggestIdx} className="hk-stage-swap">示例：{currentCraftHint}</span>
                   <span className="hk-tab-cap">tab</span>
                 </button>
               )}
@@ -963,7 +1009,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           <div style={{ marginTop: 14, position: 'relative' }} data-hk-popover-root="true">
             <button
               type="button"
-              style={{ border: 'none', background: 'transparent', fontSize: 12.5, color: '#6b7280', cursor: 'pointer' }}
+              style={{ border: 'none', background: 'transparent', fontSize: 12.5, color: 'var(--ink-muted)', cursor: 'pointer' }}
               onClick={() => {
                 setCraftTipsOpen((v) => !v);
                 setCraftPlusMenu(false);
@@ -991,7 +1037,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               <button
                 type="button"
                 className="hk-tray-link"
-                style={{ textDecoration: 'none', color: '#3b4f7d' }}
+                style={{ textDecoration: 'none', color: 'var(--accent)' }}
                 onClick={() => onNavigate('marketplace')}
               >
                 查看全部 ↗
@@ -1042,13 +1088,13 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         <>
           <h1 className="hk-hero-heading" style={{ marginBottom: 22 }}>
             <HkMascot state="welcome" size={50} />
-            <span>{currentHeadline}</span>
+            <span key={suggestIdx} className="hk-stage-swap">{currentHeadline}</span>
           </h1>
 
           {!runningAgent && stopNote && (
             <div
               className="stream-trace"
-              style={{ maxWidth: 650, width: '100%', marginBottom: 14, color: '#4b5563', borderLeftColor: '#9ca3af', background: '#f8fafc' }}
+              style={{ maxWidth: 650, width: '100%', marginBottom: 14, color: 'var(--ink-secondary)', borderLeftColor: 'var(--border-strong)', background: 'var(--bg-subtle)' }}
             >
               {stopNote}
             </div>
@@ -1060,7 +1106,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
           )}
 
-          <div className="hk-composer-card">
+          <div
+            className="hk-composer-card"
+            onMouseEnter={() => setComposerActive(true)}
+            onMouseLeave={() => setComposerActive(false)}
+            onFocus={() => setComposerActive(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setComposerActive(false);
+              }
+            }}
+          >
             <div className="hk-composer-input-row">
               <textarea
                 className="hk-composer-textarea"
@@ -1131,7 +1187,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   </button>
                   {instantKbOpen && (
                     <div className="hk-popover-menu" style={{ minWidth: 230 }}>
-                      <div style={{ fontSize: 11.5, color: '#6b7280', padding: '4px 8px 6px' }}>引用已收录讲义</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '4px 8px 6px' }}>引用已收录讲义</div>
                       {docs.slice(0, 4).map((d) => (
                         <button
                           key={d.id}
@@ -1148,7 +1204,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       <button
                         type="button"
                         className="hk-popover-row"
-                        style={{ color: '#3b4f7d', fontWeight: 600 }}
+                        style={{ color: 'var(--accent)', fontWeight: 600 }}
                         onClick={() => {
                           setInstantKbOpen(false);
                           onNavigate('kb');
@@ -1431,55 +1487,60 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => setTopicOffset((o) => o + 5)}
+                  onClick={() => {
+                    setTopicOffset((o) => o + 5);
+                    setSwapSpinNonce((n) => n + 1);
+                  }}
                 >
-                  ↻ 换一批
+                  <span key={swapSpinNonce} className={swapSpinNonce > 0 ? 'hk-spin-once' : ''}>↻</span> 换一批
                 </button>
               )}
             </div>
 
-            {feedMode === 'today' ? (
-              <div>
-                {feedTopics.map((tp) => (
-                  <button
-                    key={tp.id}
-                    type="button"
-                    className="hk-feed-row"
-                    onClick={() =>
-                      runInstantAssist(
-                        `请围绕《${tp.title.split('：')[0]}》（${tp.subject}）用直观模型讲解核心要点，并绘制思维导图。`
-                      )
-                    }
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <span style={{ color: '#9ca3af' }}>↗</span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {tp.title}
-                      </span>
-                    </span>
-                    <span style={{ fontSize: 12, color: '#9ca3af', flexShrink: 0 }}>{tp.subject}</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div>
-                {weakTopics.length === 0 ? (
-                  <div style={{ padding: '18px 8px', color: '#6b7280', fontSize: 13 }}>暂无待复习薄弱点，去测验或白板课堂练习后将自动汇总。</div>
-                ) : (
-                  weakTopics.map((wk) => (
+            <div key={`${feedMode}-${topicOffset}`} className="hk-stage-swap">
+              {feedMode === 'today' ? (
+                <div>
+                  {feedTopics.map((tp) => (
                     <button
-                      key={wk.id}
+                      key={tp.id}
                       type="button"
                       className="hk-feed-row"
-                      onClick={() => runInstantAssist(`针对我的薄弱点「${wk.topic_tag}」出一套 4 题靶向巩固测验并附上解析要点。`)}
+                      onClick={() =>
+                        runInstantAssist(
+                          `请围绕《${tp.title.split('：')[0]}》（${tp.subject}）用直观模型讲解核心要点，并绘制思维导图。`
+                        )
+                      }
                     >
-                      <span>↗ {wk.topic_tag}（掌握度 {Math.round(wk.mastery_score)}%）</span>
-                      <span className="badge badge-warn">点击强化</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span style={{ color: 'var(--ink-faint)' }}>↗</span>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {tp.title}
+                        </span>
+                      </span>
+                      <span style={{ fontSize: 12, color: 'var(--ink-faint)', flexShrink: 0 }}>{tp.subject}</span>
                     </button>
-                  ))
-                )}
-              </div>
-            )}
+                  ))}
+                </div>
+              ) : (
+                <div>
+                  {weakTopics.length === 0 ? (
+                    <div style={{ padding: '18px 8px', color: 'var(--ink-muted)', fontSize: 13 }}>暂无待复习薄弱点，去测验或白板课堂练习后将自动汇总。</div>
+                  ) : (
+                    weakTopics.map((wk) => (
+                      <button
+                        key={wk.id}
+                        type="button"
+                        className="hk-feed-row"
+                        onClick={() => runInstantAssist(`针对我的薄弱点「${wk.topic_tag}」出一套 4 题靶向巩固测验并附上解析要点。`)}
+                      >
+                        <span>↗ {wk.topic_tag}（掌握度 {Math.round(wk.mastery_score)}%）</span>
+                        <span className="badge badge-warn">点击强化</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </>
       )}

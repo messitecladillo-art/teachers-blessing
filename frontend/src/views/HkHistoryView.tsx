@@ -106,24 +106,57 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const renderEmptyState = (emptyTitle: string) => (
     <div
       style={{
-        border: '1.5px dashed #e2e6ee',
+        border: '1.5px dashed var(--border-strong)',
         borderRadius: 16,
         padding: '44px 24px',
         textAlign: 'center',
-        color: '#6b7280',
-        background: '#ffffff',
+        color: 'var(--ink-muted)',
+        background: 'var(--bg-paper)',
       }}
     >
-      <div style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 6 }}>
+      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ink-primary)', marginBottom: 6 }}>
         {qLow ? `未找到与「${q.trim()}」匹配的记录` : emptyTitle}
       </div>
-      <div style={{ fontSize: 12.5, color: '#9ca3af', marginBottom: qLow ? 14 : 0 }}>
-        {qLow ? '请尝试更换搜索词或清空筛选条件' : '发起新的会话、课程或练习后将自动归档在此'}
+      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 14 }}>
+        {qLow ? '请尝试更换搜索词或清空筛选条件' : '可直接点击下方快捷入口立即开始创作或学习'}
       </div>
-      {qLow && (
+      {qLow ? (
         <button type="button" className="btn btn-surface btn-sm" onClick={() => setQ('')}>
           清空搜索词
         </button>
+      ) : (
+        <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+          {subTab === 'chat' && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onNewChat}>
+              + 新建对话
+            </button>
+          )}
+          {subTab === 'courses' && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenSpecialist('courses')}>
+              前往我的课程
+            </button>
+          )}
+          {subTab === 'teach' && (
+            <>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenSpecialist('tool_lesson')}>
+                编写教案
+              </button>
+              <button type="button" className="btn btn-surface btn-sm" onClick={() => onOpenSpecialist('tool_ppt')}>
+                制作课件
+              </button>
+            </>
+          )}
+          {subTab === 'exams' && (
+            <>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenSpecialist('tool_exam')}>
+                智能组卷
+              </button>
+              <button type="button" className="btn btn-surface btn-sm" onClick={() => onOpenSpecialist('tool_tutor')}>
+                搜题答疑
+              </button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
@@ -133,13 +166,31 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
         <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700 }}>历史</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <input
-            className="input"
-            style={{ width: 240, borderRadius: 999, height: 38 }}
-            placeholder="搜索对话或记录..."
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
+          <div className="hk-input-clear-wrap">
+            <input
+              className="input"
+              style={{ width: 240, borderRadius: 999, height: 38 }}
+              placeholder="搜索对话或记录..."
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && q) {
+                  e.stopPropagation();
+                  setQ('');
+                }
+              }}
+            />
+            {q && (
+              <button
+                type="button"
+                className="hk-input-clear-btn"
+                aria-label="清空搜索词"
+                onClick={() => setQ('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
           <button type="button" className="hk-pill-control" onClick={onNewChat}>
             <span>+</span>
             <span>新建对话</span>
@@ -161,6 +212,8 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
           试卷与学情 ({filteredExams.length + filteredErrors.length + filteredReports.length})
         </button>
       </div>
+
+      <div key={subTab} className="hk-stage-swap">
 
       {subTab === 'chat' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -194,9 +247,9 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               const lid = c.last_lecture_id || c.units?.[0]?.lectures?.[0]?.id || '';
               return (
                 <div key={c.id} className="paper-folio" style={{ padding: 16 }}>
-                  <div style={{ fontSize: 12, color: '#3b4f7d', fontWeight: 600 }}>{c.subject}</div>
+                  <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>{c.subject}</div>
                   <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>{c.title}</div>
-                  <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 6 }}>进度 {c.progress_pct}%</div>
+                  <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>进度 {c.progress_pct}%</div>
                   <div style={{ marginTop: 12 }}>
                     <button
                       type="button"
@@ -221,7 +274,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               <div key={d.id} className="paper-folio" style={{ padding: 16 }}>
                 <span className="badge badge-info">演示课件 · {d.slides.length} 页</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{d.title}</div>
-                <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>{d.subject} · {d.grade_level}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{d.subject} · {d.grade_level}</div>
                 <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_ppt', d.id)}>
                   打开课件编辑器
                 </button>
@@ -231,7 +284,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               <div key={l.id} className="paper-folio" style={{ padding: 16 }}>
                 <span className="badge badge-verified">教学教案 · {l.lesson_type}</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{l.title}</div>
-                <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>{l.subject} · {l.grade_level}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{l.subject} · {l.grade_level}</div>
                 <button type="button" className="btn btn-surface btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_lesson', l.id)}>
                   打开教案编辑器
                 </button>
@@ -249,7 +302,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               <div key={ex.id} className="paper-folio" style={{ padding: 16 }}>
                 <span className="badge badge-info">试卷 · {ex.exam.questions.length} 题</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{ex.title}</div>
-                <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>{ex.subject} · 满分 {ex.exam.total_score} 分</div>
+                <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{ex.subject} · 满分 {ex.exam.total_score} 分</div>
                 <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_exam', ex.id)}>
                   开始在线作答
                 </button>
@@ -259,7 +312,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               <div key={rp.id} className="paper-folio" style={{ padding: 16 }}>
                 <span className="badge badge-verified">学情脱敏报告</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{rp.title}</div>
-                <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>
+                <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
                   样本 {rp.stats.student_count} 人 · 均分 {rp.stats.summary.mean}
                 </div>
                 <button type="button" className="btn btn-surface btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_analytics', rp.id)}>
@@ -298,6 +351,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
             ))}
           </div>
         ))}
+      </div>
     </div>
   );
 };

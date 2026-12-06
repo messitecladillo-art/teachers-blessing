@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiJson } from '../services/api';
 import { BillingSummary, LLMStatusSummary, LearnerWeakTopic, TeacherPreferences } from '../types';
-import { cleanUserFacingText, useAnimatedNumber, useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, useAnimatedNumber, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
 import { HkScholarAvatar } from './HkAssets';
 
@@ -36,6 +36,15 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [noticeSeq, setNoticeSeq] = useState(0);
+  const [errorMsg, setErrorMsg] = useState('');
+  useAutoDismiss(notice, () => setNotice(''), 3600, noticeSeq);
+
+  const pushNotice = (msg: string) => {
+    setErrorMsg('');
+    setNotice(msg);
+    setNoticeSeq((n) => n + 1);
+  };
   const [makingQuiz, setMakingQuiz] = useState(false);
   const [billing, setBilling] = useState<BillingSummary | null>(llmStatus?.billing || null);
 
@@ -61,6 +70,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setNotice('');
+    setErrorMsg('');
     apiJson<{ weak_topics: LearnerWeakTopic[]; preferences: TeacherPreferences }>('/api/agent/memory')
       .then((res) => {
         setWeakTopics(res.weak_topics || []);
@@ -90,14 +100,15 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
 
   const savePrefs = async (next: TeacherPreferences) => {
     setSaving(true);
+    setErrorMsg('');
     try {
       await apiJson('/api/agent/memory/preferences', {
         method: 'PUT',
         body: JSON.stringify({ preferences: next }),
       });
-      setNotice('✓ 已自动保存');
+      pushNotice('✓ 已自动保存');
     } catch {
-      setNotice('保存遇到问题');
+      setErrorMsg('保存偏好遇到问题，请稍后重试');
     } finally {
       setSaving(false);
     }
@@ -112,15 +123,16 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   const handleDailyCheckin = async () => {
     setSaving(true);
     setNotice('');
+    setErrorMsg('');
     try {
       const res = await apiJson<{ already_checked_in: boolean; added: number; billing: BillingSummary }>(
         '/api/system/billing/checkin',
         { method: 'POST', body: JSON.stringify({}) }
       );
       if (res.billing) syncBillingToParent(res.billing);
-      setNotice(res.already_checked_in ? '今日已签到领取过积分啦' : `签到成功！已到账 +${res.added} 学习积分`);
+      pushNotice(res.already_checked_in ? '今日已签到领取过积分啦' : `签到成功！已到账 +${res.added} 学习积分`);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '签到请求失败');
+      setErrorMsg(err instanceof Error ? err.message : '签到请求失败');
     } finally {
       setSaving(false);
     }
@@ -129,15 +141,16 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   const handleSubscribeOrTopup = async (itemId: string) => {
     setSaving(true);
     setNotice('');
+    setErrorMsg('');
     try {
       const res = await apiJson<{ message: string; billing: BillingSummary }>(
         '/api/system/billing/subscribe',
         { method: 'POST', body: JSON.stringify({ item_id: itemId }) }
       );
       if (res.billing) syncBillingToParent(res.billing);
-      setNotice(cleanUserFacingText(res.message) || '开通成功');
+      pushNotice(cleanUserFacingText(res.message) || '开通成功');
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : '操作失败');
+      setErrorMsg(err instanceof Error ? err.message : '操作失败');
     } finally {
       setSaving(false);
     }
@@ -146,6 +159,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   const handleRemediationQuiz = async () => {
     setMakingQuiz(true);
     setNotice('');
+    setErrorMsg('');
     try {
       const res = await apiJson<{ exam_record: { id: string } }>('/api/agent/memory/remediation-quiz', {
         method: 'POST',
@@ -156,7 +170,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
         onStartRemediationExam(res.exam_record.id);
       }
     } catch {
-      setNotice('练习生成失败，请稍后重试');
+      setErrorMsg('练习生成失败，请稍后重试');
     } finally {
       setMakingQuiz(false);
     }
@@ -225,12 +239,18 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
             </button>
           </div>
 
+          {errorMsg && (
+            <div className="callout-danger hk-stage-swap" style={{ marginBottom: 14, fontSize: 12.5 }}>
+              {errorMsg}
+            </div>
+          )}
           {notice && (
-            <div className="callout-verified hk-view-enter" style={{ marginBottom: 14, fontSize: 12.5 }}>
+            <div className="callout-verified hk-stage-swap" style={{ marginBottom: 14, fontSize: 12.5 }}>
               {notice}
             </div>
           )}
 
+          <div key={tab} className="hk-stage-swap">
           {tab === 'general' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
@@ -544,6 +564,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
 import { ArtifactItem, LessonContent, LessonRecord, TeachingTransferPayload } from '../types';
+import { useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -106,6 +107,14 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [rewriteTarget, setRewriteTarget] = useState<{ key: string; instruction: string } | null>(null);
   const [latestArtifact, setLatestArtifact] = useState<ArtifactItem | null>(null);
   const [saveToast, setSaveToast] = useState('');
+  const [pendingSwitchLesson, setPendingSwitchLesson] = useState<LessonRecord | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  useAutoDismiss(saveToast, () => setSaveToast(''), 4000);
+
+  const isDirty = useMemo(() => {
+    if (!activeLesson || !draft) return false;
+    return JSON.stringify(draft) !== JSON.stringify(activeLesson.content);
+  }, [activeLesson, draft]);
 
   const loadLessons = async () => {
     try {
@@ -137,6 +146,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           setActiveLesson(found);
           setDraft(found.content);
           setLatestArtifact(null);
+          setPendingSwitchLesson(null);
           setSaveToast('');
           setErrorMsg('');
           setRewriteTarget(null);
@@ -204,6 +214,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             setActiveLesson(data.lesson);
             setDraft(data.lesson.content);
             setLatestArtifact(data.artifact);
+            setPendingSwitchLesson(null);
             setLessons((prev) => [data.lesson, ...prev]);
             setViewMode('paper');
             onArtifactsChanged();
@@ -240,12 +251,28 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       setLatestArtifact(res.artifact);
       setSaveToast(`修改已保存（累计修订 ${res.edit_count} 次，变更 ${res.edited_char_delta} 字）。`);
       onArtifactsChanged();
+      return true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存教案修改失败');
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (activeLesson && draft && isDirty && !saving) {
+          e.preventDefault();
+          void handleSaveEdits();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeLesson, draft, isDirty, saving]);
 
   const handleRewriteSection = async (sectionKey: string, instruction: string) => {
     if (!activeLesson || !instruction.trim()) return;
@@ -269,6 +296,20 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     } finally {
       setRewritingKey(null);
     }
+  };
+
+  useEffect(() => {
+    stageRef.current?.scrollTo({ top: 0 });
+  }, [activeLesson?.id, viewMode]);
+
+  const applySwitchLesson = (target: LessonRecord) => {
+    setActiveLesson(target);
+    setDraft(target.content);
+    setLatestArtifact(null);
+    setSaveToast('');
+    setErrorMsg('');
+    setRewriteTarget(null);
+    setPendingSwitchLesson(null);
   };
 
   const exportDownloadUrl = latestArtifact?.download_url || (activeLesson?.artifact_id ? `/api/artifacts/${activeLesson.artifact_id}/download` : '');
@@ -330,7 +371,18 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
           <div>
             <label className="field-label">课题名称</label>
-            <input className="input" value={topic} onChange={(e) => setTopic(e.target.value)} data-testid="lesson-topic-input" />
+            <input
+              className="input"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleGenerate();
+                }
+              }}
+              data-testid="lesson-topic-input"
+            />
           </div>
 
           <div>
@@ -374,9 +426,42 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           </div>
 
           <div className="pane-section-div">
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
+            <div className="tabular-nums" style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
               已归档教案 ({lessons.length})
             </div>
+            {pendingSwitchLesson && (
+              <div className="callout-warn hk-stage-swap" style={{ marginBottom: 8, fontSize: 12, padding: '8px 10px' }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>当前教案有未保存修改，如何处理？</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={saving}
+                    onClick={async () => {
+                      const target = pendingSwitchLesson;
+                      const ok = await handleSaveEdits();
+                      if (ok && target) applySwitchLesson(target);
+                    }}
+                  >
+                    保存并切换
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => applySwitchLesson(pendingSwitchLesson)}
+                  >
+                    放弃修改
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setPendingSwitchLesson(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 190, overflowY: 'auto' }}>
               {lessons.map((l) => (
                 <button
@@ -385,12 +470,12 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   className={`spine-item ${activeLesson?.id === l.id ? 'active' : ''}`}
                   style={{ padding: '7px 10px' }}
                   onClick={() => {
-                    setActiveLesson(l);
-                    setDraft(l.content);
-                    setLatestArtifact(null);
-                    setSaveToast('');
-                    setErrorMsg('');
-                    setRewriteTarget(null);
+                    if (activeLesson?.id === l.id) return;
+                    if (isDirty) {
+                      setPendingSwitchLesson(l);
+                      return;
+                    }
+                    applySwitchLesson(l);
                   }}
                 >
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{l.title}</span>
@@ -417,7 +502,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       </div>
 
       {/* Right Stage: Authentic A4 Paper Folio View <-> Section Edit Mode */}
-      <div className="pane-stage">
+      <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 920 }}>
           <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
 
@@ -458,8 +543,16 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {viewMode === 'edit' && (
-                    <button type="button" className="btn btn-surface btn-sm" onClick={handleSaveEdits} disabled={saving} data-testid="btn-save-lesson">
+                  {isDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
+                  {(viewMode === 'edit' || isDirty) && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${isDirty ? 'btn-primary' : 'btn-surface'}`}
+                      onClick={() => void handleSaveEdits()}
+                      disabled={saving}
+                      title="快捷键 Ctrl+S"
+                      data-testid="btn-save-lesson"
+                    >
                       <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
                     </button>
                   )}
@@ -496,11 +589,12 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               </div>
 
               {saveToast && (
-                <div className="callout-verified" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className="callout-verified hk-stage-swap" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <IconVerifyCheck size={15} color="var(--success)" /> {saveToast}
                 </div>
               )}
 
+              <div key={`${activeLesson.id}-${viewMode}`} className="hk-stage-swap">
               {viewMode === 'paper' ? (
                 <article className="paper-folio-sheet" data-testid="lesson-paper-sheet">
                   {/* Formal Paper Header */}
@@ -533,11 +627,21 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       </button>
                     </div>
                     {rewriteTarget?.key === 'objectives' && (
-                      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                      <div className="hk-stage-swap" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
                         <input
                           className="input"
+                          autoFocus
                           value={rewriteTarget.instruction}
                           onChange={(e) => setRewriteTarget({ ...rewriteTarget, instruction: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setRewriteTarget(null);
+                            } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && rewritingKey !== 'objectives') {
+                              e.preventDefault();
+                              void handleRewriteSection('objectives', rewriteTarget.instruction);
+                            }
+                          }}
                         />
                         <button type="button" className="btn btn-primary btn-sm" disabled={rewritingKey === 'objectives'} onClick={() => handleRewriteSection('objectives', rewriteTarget.instruction)}>
                           {rewritingKey === 'objectives' ? '精修中…' : '确认'}
@@ -584,11 +688,21 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       </button>
                     </div>
                     {rewriteTarget?.key === 'teaching_steps' && (
-                      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                      <div className="hk-stage-swap" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
                         <input
                           className="input"
+                          autoFocus
                           value={rewriteTarget.instruction}
                           onChange={(e) => setRewriteTarget({ ...rewriteTarget, instruction: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setRewriteTarget(null);
+                            } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && rewritingKey !== 'teaching_steps') {
+                              e.preventDefault();
+                              void handleRewriteSection('teaching_steps', rewriteTarget.instruction);
+                            }
+                          }}
                         />
                         <button type="button" className="btn btn-primary btn-sm" disabled={rewritingKey === 'teaching_steps'} onClick={() => handleRewriteSection('teaching_steps', rewriteTarget.instruction)}>
                           {rewritingKey === 'teaching_steps' ? '优化中…' : '确认'}
@@ -817,6 +931,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   </div>
                 </div>
               )}
+              </div>
             </>
           )}
         </div>

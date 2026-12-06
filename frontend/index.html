@@ -7,6 +7,15 @@
     <link rel="icon" type="image/png" href="./assets/hk/brand_logo.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>知学工作台 · 课程学习与教学设计</title>
+    <script>
+      (function () {
+        try {
+          var p = localStorage.getItem('eduforge_theme_pref_v1') || 'light';
+          var d = p === 'dark' || (p === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = d ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

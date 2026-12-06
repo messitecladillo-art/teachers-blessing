@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { apiJson, postSseStream } from '../services/api';
+import { useAutoDismiss } from '../utils/motion';
 import {
   MindMapCategory,
   MindMapGraph,
@@ -136,6 +137,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  useAutoDismiss(toast, () => setToast(''), 3800);
 
   // Engine mode: built-in fast vector SVG vs embedded external editor
   const [engineMode, setEngineMode] = useState<'local' | 'drawio'>('local');
@@ -890,7 +892,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) minmax(130px, 0.7fr) minmax(200px, 1.3fr)', gap: 8 }}>
+              <div className="hk-mindmap-inspector-grid">
                 <input
                   className="input"
                   style={{ padding: '5px 9px', fontSize: 12.5 }}

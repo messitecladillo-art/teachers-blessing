@@ -1268,10 +1268,18 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </span>
         </div>
 
-        <div className="seg-switch" data-testid="workbench-dimension-switch">
+        <div
+          className="hk-segmented"
+          style={{
+            '--seg-count': 4,
+            '--seg-index': dimension === '2d' ? 0 : dimension === '3d' ? 1 : dimension === 'phase' ? 2 : 3,
+          } as React.CSSProperties}
+          data-testid="workbench-dimension-switch"
+        >
           <button
             type="button"
-            className={`seg-switch-btn ${dimension === '2d' ? 'active' : ''}`}
+            className={`hk-segmented-btn ${dimension === '2d' ? 'active' : ''}`}
+            style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('2d')}
             data-testid="dim-tab-2d"
           >
@@ -1279,7 +1287,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </button>
           <button
             type="button"
-            className={`seg-switch-btn ${dimension === '3d' ? 'active' : ''}`}
+            className={`hk-segmented-btn ${dimension === '3d' ? 'active' : ''}`}
+            style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('3d')}
             data-testid="dim-tab-3d"
           >
@@ -1287,7 +1296,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </button>
           <button
             type="button"
-            className={`seg-switch-btn ${dimension === 'phase' ? 'active' : ''}`}
+            className={`hk-segmented-btn ${dimension === 'phase' ? 'active' : ''}`}
+            style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('phase')}
             data-testid="dim-tab-phase"
           >
@@ -1295,7 +1305,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </button>
           <button
             type="button"
-            className={`seg-switch-btn ${dimension === 'mindmap' ? 'active' : ''}`}
+            className={`hk-segmented-btn ${dimension === 'mindmap' ? 'active' : ''}`}
+            style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('mindmap')}
             data-testid="dim-tab-mindmap"
           >
@@ -1792,9 +1803,17 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               ref={canvas3DRef}
               width={680}
               height={320}
-              style={{ width: '100%', height: 'auto', display: 'block', cursor: 'grab' }}
-              onMouseDown={(e) => { drag3DRef.current = { down: true, lx: e.clientX, ly: e.clientY }; }}
-              onMouseMove={(e) => {
+              style={{ width: '100%', height: 'auto', display: 'block', cursor: 'grab', touchAction: 'none' }}
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  /* ignore synthetic pointer */
+                }
+                drag3DRef.current = { down: true, lx: e.clientX, ly: e.clientY };
+              }}
+              onPointerMove={(e) => {
                 if (!drag3DRef.current.down) return;
                 const dx = e.clientX - drag3DRef.current.lx;
                 const dy = e.clientY - drag3DRef.current.ly;
@@ -1802,10 +1821,20 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 setYaw((w) => w + dx * 0.01);
                 setPitch((p) => Math.max(-1.3, Math.min(1.3, p + dy * 0.01)));
               }}
-              onMouseUp={() => { drag3DRef.current.down = false; }}
-              onMouseLeave={() => { drag3DRef.current.down = false; }}
+              onPointerUp={(e) => {
+                drag3DRef.current.down = false;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  /* ignore */
+                }
+              }}
+              onPointerCancel={() => { drag3DRef.current.down = false; }}
+              onLostPointerCapture={() => { drag3DRef.current.down = false; }}
             />
-            <div style={{ position: 'absolute', bottom: 6, right: 10, fontSize: 11, color: 'var(--ink-muted)', pointerEvents: 'none' }} className="mono-num">
+            <div style={{ position: 'absolute', bottom: 6, right: 10, fontSize: 11, color: '#6b7280', pointerEvents: 'none' }} className="mono-num">
               Yaw {Math.round((yaw * 180) / Math.PI)}° · Pitch {Math.round((pitch * 180) / Math.PI)}°（拖动旋转）
             </div>
           </div>
@@ -1862,16 +1891,41 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               ref={canvasPhaseRef}
               width={680}
               height={320}
-              style={{ width: '100%', height: 'auto', display: 'block', cursor: phaseModel === 'lorenz' ? 'grab' : 'default' }}
-              onMouseDown={(e) => { dragPhaseRef.current = { down: true, lx: e.clientX }; }}
-              onMouseMove={(e) => {
+              style={{
+                width: '100%',
+                height: 'auto',
+                display: 'block',
+                cursor: phaseModel === 'lorenz' ? 'grab' : 'default',
+                touchAction: phaseModel === 'lorenz' ? 'none' : 'auto',
+              }}
+              onPointerDown={(e) => {
+                if (phaseModel !== 'lorenz') return;
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  /* ignore synthetic pointer */
+                }
+                dragPhaseRef.current = { down: true, lx: e.clientX };
+              }}
+              onPointerMove={(e) => {
                 if (!dragPhaseRef.current.down || phaseModel !== 'lorenz') return;
                 const dx = e.clientX - dragPhaseRef.current.lx;
                 dragPhaseRef.current.lx = e.clientX;
                 setPhaseYaw((w) => w + dx * 0.012);
               }}
-              onMouseUp={() => { dragPhaseRef.current.down = false; }}
-              onMouseLeave={() => { dragPhaseRef.current.down = false; }}
+              onPointerUp={(e) => {
+                dragPhaseRef.current.down = false;
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  /* ignore */
+                }
+              }}
+              onPointerCancel={() => { dragPhaseRef.current.down = false; }}
+              onLostPointerCapture={() => { dragPhaseRef.current.down = false; }}
             />
           </div>
         </div>

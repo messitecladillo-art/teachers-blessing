@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
-import { useAnimatedNumber } from '../utils/motion';
+import { cleanUserFacingText, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import {
   AgentLinkedItem,
   AgentToolTrace,
@@ -180,9 +180,28 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [replacingIdx, setReplacingIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const [savedExamJson, setSavedExamJson] = useState('');
+  const [pendingSwitchExam, setPendingSwitchExam] = useState<ExamRecord | null>(null);
   const [confirmUnansweredSubmit, setConfirmUnansweredSubmit] = useState(false);
   const [confirmRetake, setConfirmRetake] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const { value: animatedExamScore, pulsing: scorePulsing } = useAnimatedNumber(submissionResult?.score ?? 0, 520);
+  useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
+
+  const isExamDirty = useMemo(() => {
+    if (!activeExam || !savedExamJson) return false;
+    return JSON.stringify(activeExam.exam) !== savedExamJson;
+  }, [activeExam, savedExamJson]);
+
+  const selectAndSnapshotExam = (target: ExamRecord) => {
+    setActiveExam(target);
+    setSavedExamJson(JSON.stringify(target.exam));
+    setPendingSwitchExam(null);
+  };
+
+  useEffect(() => {
+    stageRef.current?.scrollTo({ top: 0 });
+  }, [activeExam?.id, viewMode]);
 
   const resetExamAttemptState = () => {
     examLoopAbortRef.current?.abort();
@@ -224,14 +243,11 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         apiJson<{ ok: boolean } & BankCatalog>('/api/exam/bank/catalog').catch(() => null),
       ]);
       setExams(exRes.exams);
-      if (exRes.exams.length > 0) {
-        setActiveExam(
-          (curr) =>
-            curr ??
-            (externalExamId
-              ? exRes.exams.find((e) => e.id === externalExamId) || exRes.exams[0]
-              : exRes.exams[0])
-        );
+      if (exRes.exams.length > 0 && !activeExam) {
+        const picked = externalExamId
+          ? exRes.exams.find((e) => e.id === externalExamId) || exRes.exams[0]
+          : exRes.exams[0];
+        selectAndSnapshotExam(picked);
       }
       if (catRes?.chapters?.length) {
         setCatalog(catRes);
@@ -259,7 +275,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         setExams(exRes.exams);
         const found = exRes.exams.find((e) => e.id === externalExamId);
         if (found) {
-          setActiveExam(found);
+          selectAndSnapshotExam(found);
           resetExamAttemptState();
           setErrorMsg('');
           setToastMsg('');
@@ -319,7 +335,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         body: JSON.stringify({ topics: submissionResult?.weak_topics || [], count: 4 }),
       });
       setExams((prev) => [res.exam_record, ...prev]);
-      setActiveExam(res.exam_record);
+      selectAndSnapshotExam(res.exam_record);
       resetExamAttemptState();
       setToastMsg('');
       setViewMode('take');
@@ -467,7 +483,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       setTimeMatches(res.time_matches);
       if (res.records.length > 0) {
         setBatchRecords(res.records);
-        setActiveExam(res.records[0]);
+        selectAndSnapshotExam(res.records[0]);
         resetExamAttemptState();
         setExams((prev) => {
           const newIds = new Set(res.records.map((r) => r.id));
@@ -512,7 +528,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
           onStage: (_, msg) => setStageMsg(msg),
           onThinking: () => {},
           onResult: (data) => {
-            setActiveExam(data.exam_record);
+            selectAndSnapshotExam(data.exam_record);
             resetExamAttemptState();
             setExams((prev) => [data.exam_record, ...prev]);
             setToastMsg('试卷生成完毕，已核对答案并生成可下载文件。');
@@ -539,17 +555,33 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         { method: 'PUT', body: JSON.stringify({ exam: activeExam.exam }) }
       );
       const updated = { ...activeExam, exam: res.exam, edit_count: res.edit_count };
-      setActiveExam(updated);
+      selectAndSnapshotExam(updated);
       setExams((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setBatchRecords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setToastMsg('修改已保存，学生卷与教师卷同步更新。');
       onArtifactsChanged();
+      return true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存试卷修改失败');
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (activeExam && isExamDirty && !saving) {
+          e.preventDefault();
+          void handleSaveExam();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeExam, isExamDirty, saving]);
 
   const handleReplaceQuestion = async (qIdx: number) => {
     if (!activeExam || !replaceInstruction.trim()) return;
@@ -565,7 +597,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         }
       );
       const updated = { ...activeExam, exam: res.exam, edit_count: res.edit_count };
-      setActiveExam(updated);
+      selectAndSnapshotExam(updated);
       setExams((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setBatchRecords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setReplaceTargetIdx(null);
@@ -844,6 +876,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   rows={3}
                   value={knowledgePoints}
                   onChange={(e) => setKnowledgePoints(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      void handleGenerate();
+                    }
+                  }}
                   data-testid="exam-kp-input"
                 />
               </div>
@@ -870,9 +908,52 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
           )}
 
           <div className="pane-section-div">
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
+            <div className="tabular-nums" style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
               已生成试卷 ({exams.length})
             </div>
+            {pendingSwitchExam && (
+              <div className="callout-warn hk-stage-swap" style={{ marginBottom: 8, fontSize: 12, padding: '8px 10px' }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>当前试卷有未保存修改，如何处理？</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={saving}
+                    onClick={async () => {
+                      const target = pendingSwitchExam;
+                      const ok = await handleSaveExam();
+                      if (ok && target) {
+                        selectAndSnapshotExam(target);
+                        setToastMsg('');
+                        setErrorMsg('');
+                        resetExamAttemptState();
+                      }
+                    }}
+                  >
+                    保存并切换
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => {
+                      selectAndSnapshotExam(pendingSwitchExam);
+                      setToastMsg('');
+                      setErrorMsg('');
+                      resetExamAttemptState();
+                    }}
+                  >
+                    放弃修改
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setPendingSwitchExam(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 165, overflowY: 'auto' }}>
               {exams.map((ex) => (
                 <button
@@ -881,7 +962,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   className={`spine-item ${activeExam?.id === ex.id ? 'active' : ''}`}
                   style={{ padding: '7px 10px' }}
                   onClick={() => {
-                    setActiveExam(ex);
+                    if (activeExam?.id === ex.id) return;
+                    if (isExamDirty) {
+                      setPendingSwitchExam(ex);
+                      return;
+                    }
+                    selectAndSnapshotExam(ex);
                     setToastMsg('');
                     setErrorMsg('');
                     resetExamAttemptState();
@@ -925,7 +1011,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       </div>
 
       {/* Right Stage: Exam Paper Preview */}
-      <div className="pane-stage">
+      <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 920 }}>
           <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
 
@@ -989,14 +1075,27 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   </div>
 
                   {batchRecords.length > 1 && (
-                    <div className="seg-switch" data-testid="exam-batch-switcher">
+                    <div
+                      className="hk-segmented"
+                      style={{
+                        '--seg-count': batchRecords.length,
+                        '--seg-index': Math.max(0, batchRecords.findIndex((r) => r.id === activeExam.id)),
+                      } as React.CSSProperties}
+                      data-testid="exam-batch-switcher"
+                    >
                       {batchRecords.map((rec, bi) => (
                         <button
                           key={rec.id}
                           type="button"
-                          className={`seg-switch-btn ${activeExam.id === rec.id ? 'active' : ''}`}
+                          className={`hk-segmented-btn ${activeExam.id === rec.id ? 'active' : ''}`}
+                          style={{ padding: '6px 10px', fontSize: 12 }}
                           onClick={() => {
-                            setActiveExam(rec);
+                            if (activeExam.id === rec.id) return;
+                            if (isExamDirty) {
+                              setPendingSwitchExam(rec);
+                              return;
+                            }
+                            selectAndSnapshotExam(rec);
                             setToastMsg('');
                             setErrorMsg('');
                             resetExamAttemptState();
@@ -1010,9 +1109,16 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   )}
                 </div>
 
-                <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
-                  {viewMode === 'edit' && (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveExam} disabled={saving}>
+                <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {isExamDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
+                  {(viewMode === 'edit' || isExamDirty) && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleSaveExam()}
+                      disabled={saving}
+                      title="快捷键 Ctrl+S"
+                    >
                       <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
                     </button>
                   )}
@@ -1063,11 +1169,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
               </div>
 
               {toastMsg && (
-                <div className="callout-verified" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className="callout-verified hk-stage-swap" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <IconVerifyCheck size={15} color="var(--success)" /> {toastMsg}
                 </div>
               )}
 
+              <div key={`${activeExam.id}-${viewMode}`} className="hk-stage-swap">
               {viewMode === 'student' && (
                 <article className="paper-folio-sheet" data-testid="exam-student-sheet">
                   <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 10, letterSpacing: '0.08em' }}>
@@ -1273,7 +1380,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         <div className="hk-diag-loop-panel" style={{ marginTop: 12 }} data-testid="exam-diag-loop-panel">
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                             <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
-                              {examLoopStage || '正在生成考后巩固资源…'}
+                              {cleanUserFacingText(examLoopStage || '正在生成考后巩固资源…')}
                             </div>
                             {runningExamLoop && (
                               <button
@@ -1292,10 +1399,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                 <span
                                   key={`${tr.index ?? tIdx}-${tr.tool}`}
                                   className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
-                                  title={tr.summary || tr.label}
+                                  title={cleanUserFacingText(tr.summary || tr.label)}
                                 >
                                   <span>{tr.ok ? '✓' : '!'}</span>
-                                  <span>{tr.label}</span>
+                                  <span>{cleanUserFacingText(tr.label)}</span>
                                 </span>
                               ))}
                             </div>
@@ -1328,7 +1435,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                               setExams(exRes.exams);
                                               const found = exRes.exams.find((e) => e.id === item.id);
                                               if (found) {
-                                                setActiveExam(found);
+                                                selectAndSnapshotExam(found);
                                                 resetExamAttemptState();
                                                 setViewMode('take');
                                               }
@@ -1390,9 +1497,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                     type="button"
                                     className={`btn btn-sm ${picked ? 'btn-primary' : 'btn-surface'}`}
                                     style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }}
+                                    disabled={Boolean(submissionResult)}
                                     onClick={() => {
                                       setConfirmUnansweredSubmit(false);
-                                      setUserAnswers((prev) => ({ ...prev, [qid]: opt }));
+                                      setUserAnswers((prev) => ({
+                                        ...prev,
+                                        [qid]: String(prev[qid] || '') === opt ? '' : opt,
+                                      }));
                                     }}
                                     data-testid={`take-q${idx}-opt-${oi}`}
                                   >
@@ -1543,9 +1654,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               <td className="mono-num">{q.difficulty} · {q.score}分</td>
                               <td>
                                 {q.verification?.status === 'verified' ? (
-                                  <span className="stamp-badge stamp-verified"><IconShieldLock size={12} /> {q.verification.badge}</span>
+                                  <span className="stamp-badge stamp-verified"><IconShieldLock size={12} /> {cleanUserFacingText(q.verification.badge)}</span>
                                 ) : (
-                                  <span className="stamp-badge stamp-warn"><IconAlertWarn size={12} /> {q.verification?.badge || '建议复核'}</span>
+                                  <span className="stamp-badge stamp-warn"><IconAlertWarn size={12} /> {cleanUserFacingText(q.verification?.badge || '建议复核')}</span>
                                 )}
                               </td>
                             </tr>
@@ -1573,11 +1684,21 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         </div>
 
                         {replaceTargetIdx === idx && (
-                          <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                          <div className="hk-stage-swap" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
                             <input
                               className="input"
+                              autoFocus
                               value={replaceInstruction}
                               onChange={(e) => setReplaceInstruction(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setReplaceTargetIdx(null);
+                                } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && replacingIdx !== idx) {
+                                  e.preventDefault();
+                                  void handleReplaceQuestion(idx);
+                                }
+                              }}
                               placeholder="输入换题方向…"
                             />
                             <button
@@ -1587,6 +1708,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               onClick={() => handleReplaceQuestion(idx)}
                             >
                               {replacingIdx === idx ? '更换中…' : '确认换题'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setReplaceTargetIdx(null)}
+                            >
+                              取消
                             </button>
                           </div>
                         )}
@@ -1689,6 +1817,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   ))}
                 </div>
               )}
+              </div>
             </>
           )}
         </div>

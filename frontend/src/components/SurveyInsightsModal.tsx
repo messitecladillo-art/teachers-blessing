@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiJson } from '../services/api';
 import { TelemetrySummary } from '../types';
-import { useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, useAnimatedPresence } from '../utils/motion';
 import {
   IconCloseX,
   IconVerifyCheck,
@@ -71,10 +71,10 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-              需求调研与使用统计
+              使用统计与本地数据管理
             </h2>
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-              依据 n=52 问卷实证分析（师范生 51.92% / 在校大学生 86.54%）设计
+              实时汇总学习与备课产出，随时导出或一键清理本机记录
             </div>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭问卷面板" onClick={onClose}>
@@ -127,18 +127,17 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
             <div className="card-compact">
               <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <IconAlertWarn size={16} color="var(--warn)" />
-                问卷 TOP4 核心顾虑 → 产品功能落地
+                核心品质与隐私保障
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {bench.top_concerns.map((item) => (
                   <div key={item.label} style={{ fontSize: 12.5 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-                      <span>{item.label}</span>
-                      <span style={{ color: 'var(--accent)' }} className="mono-num">{item.pct}%</span>
+                      <span>{cleanUserFacingText(item.label)}</span>
                     </div>
                     <div style={{ color: 'var(--ink-muted)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
                       <IconVerifyCheck size={13} color="var(--success)" />
-                      <span>{item.countermeasure}</span>
+                      <span>{cleanUserFacingText(item.countermeasure)}</span>
                     </div>
                   </div>
                 ))}
@@ -148,7 +147,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
             <div className="card-compact">
               <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <IconSparkPulse size={16} color="var(--accent)" />
-                会员与学习积分分级方案（呼应 73.08% 低门槛诉求）
+                会员与学习积分方案概览
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                 <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-subtle)' }}>

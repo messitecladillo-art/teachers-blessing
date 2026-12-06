@@ -128,14 +128,30 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
           </button>
         </div>
 
-        <div style={{ position: 'relative', minWidth: 250, flex: '0 1 320px' }}>
+        <div className="hk-input-clear-wrap" style={{ minWidth: 250, flex: '0 1 320px' }}>
           <input
             className="input"
-            style={{ borderRadius: 999, paddingLeft: 16, height: 38, background: 'var(--bg-paper)' }}
+            style={{ borderRadius: 999, paddingLeft: 16, paddingRight: 32, height: 38, background: 'var(--bg-paper)' }}
             placeholder="搜索课程..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && query) {
+                e.stopPropagation();
+                setQuery('');
+              }
+            }}
           />
+          {query && (
+            <button
+              type="button"
+              className="hk-input-clear-btn"
+              aria-label="清空搜索词"
+              onClick={() => setQuery('')}
+            >
+              ×
+            </button>
+          )}
         </div>
       </div>
 

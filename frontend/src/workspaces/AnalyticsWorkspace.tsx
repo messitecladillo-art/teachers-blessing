@@ -3,6 +3,7 @@ import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApi
 import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { MathText } from '../components/MathText';
+import { cleanUserFacingText, useAutoDismiss } from '../utils/motion';
 import {
   IconAlertWarn,
   IconAnalyticsRadar,
@@ -112,6 +113,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [savingReview, setSavingReview] = useState(false);
   const [creatingRemediation, setCreatingRemediation] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
+
+  useEffect(() => {
+    stageRef.current?.scrollTo({ top: 0 });
+  }, [activeReport?.id]);
 
   const [runningDiagLoop, setRunningDiagLoop] = useState(false);
   const [diagLoopStage, setDiagLoopStage] = useState('');
@@ -429,6 +436,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               placeholder="可直接从 Excel 复制粘贴整张成绩表（系统会自动隐去姓名、学号与手机号）…"
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  void handleAnalyze();
+                }
+              }}
             />
           </div>
 
@@ -502,7 +515,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       </div>
 
       {/* Right Stage: Diagnostic Dossier */}
-      <div className="pane-stage">
+      <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 960 }}>
           <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
 
@@ -515,7 +528,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           )}
 
           {activeReport && (
-            <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div key={activeReport.id} className="paper-folio hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
                 <div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -594,7 +607,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 <div className="hk-diag-loop-panel" data-testid="analytics-diag-loop-panel">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
-                      {diagLoopStage || '正在生成讲评与巩固资料…'}
+                      {cleanUserFacingText(diagLoopStage || '正在生成讲评与巩固资料…')}
                     </div>
                     {runningDiagLoop && (
                       <button
@@ -613,10 +626,10 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                         <span
                           key={`${tr.index ?? tIdx}-${tr.tool}`}
                           className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
-                          title={tr.summary || tr.label}
+                          title={cleanUserFacingText(tr.summary || tr.label)}
                         >
                           <span>{tr.ok ? '✓' : '!'}</span>
-                          <span>{tr.label}</span>
+                          <span>{cleanUserFacingText(tr.label)}</span>
                         </span>
                       ))}
                     </div>
@@ -796,9 +809,15 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 </div>
                 <input
                   className="input"
-                  placeholder="输入教师附加复核批注（同步写入 Word 报告）…"
+                  placeholder="输入教师附加复核批注（同步写入 Word 报告，回车保存）…"
                   value={teacherNote}
                   onChange={(e) => setTeacherNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !savingReview) {
+                      e.preventDefault();
+                      void handleSaveReview();
+                    }
+                  }}
                 />
               </div>
             </div>

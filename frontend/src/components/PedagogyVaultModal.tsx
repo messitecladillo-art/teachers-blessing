@@ -116,14 +116,32 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <input
-              className="input"
-              style={{ width: 250 }}
-              placeholder="搜索学科、公式、专题关键词…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              data-testid="pedagogy-search-input"
-            />
+            <div className="hk-input-clear-wrap">
+              <input
+                className="input"
+                style={{ width: 250 }}
+                placeholder="搜索学科、公式、专题关键词…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query) {
+                    e.stopPropagation();
+                    setQuery('');
+                  }
+                }}
+                data-testid="pedagogy-search-input"
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="hk-input-clear-btn"
+                  aria-label="清空搜索词"
+                  onClick={() => setQuery('')}
+                >
+                  ×
+                </button>
+              )}
+            </div>
             <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -195,7 +213,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
             </button>
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 300px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+          <div className="hk-pedagogy-vault-grid">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}>
               {filtered.map((t) => (
                 <button

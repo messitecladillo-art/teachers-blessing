@@ -248,11 +248,14 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               }}
             />
           )}
-          <div className="seg-switch">
-            <button type="button" className={`seg-switch-btn ${cols === 2 ? 'active' : ''}`} onClick={() => setCols(2)}>
+          <div
+            className="hk-segmented"
+            style={{ '--seg-count': 2, '--seg-index': cols === 2 ? 0 : 1 } as React.CSSProperties}
+          >
+            <button type="button" className={`hk-segmented-btn ${cols === 2 ? 'active' : ''}`} onClick={() => setCols(2)}>
               2 栏视图
             </button>
-            <button type="button" className={`seg-switch-btn ${cols === 3 ? 'active' : ''}`} onClick={() => setCols(3)}>
+            <button type="button" className={`hk-segmented-btn ${cols === 3 ? 'active' : ''}`} onClick={() => setCols(3)}>
               3 栏视图
             </button>
           </div>
@@ -302,7 +305,8 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       )}
 
       <div
-        className="paper-folio"
+        key={`${selectedCourse?.id || 'custom'}-${focusUnit ?? 'all'}`}
+        className="paper-folio hk-stage-swap"
         style={{
           background: 'var(--bg-paper)',
           borderRadius: 18,

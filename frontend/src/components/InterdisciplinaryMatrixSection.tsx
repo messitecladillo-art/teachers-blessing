@@ -104,14 +104,32 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <input
-            className="input"
-            style={{ width: 200, padding: '5px 10px', fontSize: 12 }}
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            placeholder="搜索专题、公式或概念…"
-            data-testid="matrix-search-input"
-          />
+          <div className="hk-input-clear-wrap">
+            <input
+              className="input"
+              style={{ width: 200, padding: '5px 28px 5px 10px', fontSize: 12 }}
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQ) {
+                  e.stopPropagation();
+                  setSearchQ('');
+                }
+              }}
+              placeholder="搜索专题、公式或概念…"
+              data-testid="matrix-search-input"
+            />
+            {searchQ && (
+              <button
+                type="button"
+                className="hk-input-clear-btn"
+                aria-label="清空搜索词"
+                onClick={() => setSearchQ('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
           {onOpenVault && (
             <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenVault} data-testid="btn-open-full-vault">
               查看全部专题 →
@@ -256,35 +274,37 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                     </div>
                   )}
 
-                  {/* In-place Expandable Socratic Chain */}
-                  {isExpanded && (
-                    <div style={{ marginTop: 4, padding: '8px 10px', background: 'var(--bg-subtle)', borderRadius: 6, border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12 }}>
-                      {socratic.length > 0 && (
-                        <div>
-                          <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>分步引导问题：</div>
-                          {socratic.map((sc, i) => (
-                            <div key={i} style={{ marginBottom: 4, lineHeight: 1.55 }}>
-                              <strong style={{ color: 'var(--seal)' }}>[{sc.step}]</strong> <MathText text={sc.question} />
-                              <div style={{ color: 'var(--ink-secondary)', paddingLeft: 10 }}>↳ 提示：<MathText text={sc.insight} /></div>
-                            </div>
-                          ))}
+                  {/* Smooth In-place Expandable Socratic Chain */}
+                  <div className={`hk-accordion-wrap ${isExpanded ? 'open' : ''}`}>
+                    <div className="hk-accordion-inner">
+                      <div style={{ marginTop: 6, padding: '8px 10px', background: 'var(--bg-subtle)', borderRadius: 6, border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12 }}>
+                        {socratic.length > 0 && (
+                          <div>
+                            <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>分步引导问题：</div>
+                            {socratic.map((sc, i) => (
+                              <div key={i} style={{ marginBottom: 4, lineHeight: 1.55 }}>
+                                <strong style={{ color: 'var(--seal)' }}>[{sc.step}]</strong> <MathText text={sc.question} />
+                                <div style={{ color: 'var(--ink-secondary)', paddingLeft: 10 }}>↳ 提示：<MathText text={sc.insight} /></div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {links.length > 0 && (
+                          <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 5 }}>
+                            <div style={{ fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 3 }}>跨学科联系：</div>
+                            {links.map((lk, i) => (
+                              <div key={i} style={{ color: 'var(--ink-secondary)', marginBottom: 2 }}>
+                                • <strong>{lk.domain}（{lk.title}）：</strong><MathText text={lk.mechanism} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ color: 'var(--accent)', borderTop: '1px solid var(--border-hairline)', paddingTop: 5 }}>
+                          <strong>核心要点：</strong>{ft.board_punchline}
                         </div>
-                      )}
-                      {links.length > 0 && (
-                        <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 5 }}>
-                          <div style={{ fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 3 }}>跨学科联系：</div>
-                          {links.map((lk, i) => (
-                            <div key={i} style={{ color: 'var(--ink-secondary)', marginBottom: 2 }}>
-                              • <strong>{lk.domain}（{lk.title}）：</strong><MathText text={lk.mechanism} />
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <div style={{ color: 'var(--accent)', borderTop: '1px solid var(--border-hairline)', paddingTop: 5 }}>
-                        <strong>核心要点：</strong>{ft.board_punchline}
                       </div>
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* Action Footer */}
@@ -294,9 +314,11 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                     className="btn btn-ghost btn-sm"
                     style={{ fontSize: 11.5, padding: '2px 6px', color: 'var(--seal)' }}
                     onClick={() => toggleExpand(ft.id)}
+                    aria-expanded={isExpanded}
                     data-testid={`matrix-expand-${ft.id}`}
                   >
-                    {isExpanded ? '收起详情 ▲' : `引导问题与 ${ft.pitfalls_and_counterexamples.length} 条反例 ▼`}
+                    <span>{isExpanded ? '收起详情' : `引导问题与 ${ft.pitfalls_and_counterexamples.length} 条反例`}</span>
+                    <span className={`hk-chevron-rot ${isExpanded ? 'open' : ''}`}>▸</span>
                   </button>
 
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>

@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 from core.config import PPT_MASTER_SCRIPTS_DIR, UPLOADS_DIR
 
@@ -49,27 +50,49 @@ def _convert_tex_to_markdown(file_path: Path) -> str:
     # Strip unescaped % comments before parsing commands
     raw = re.sub(r"(?<!\\)%[^\n]*", "", raw)
 
-    # Extract title / author metadata
-    title_matches = re.findall(r"\\title(?:\[[^\]]*\])?\{([^}]*)\}", raw)
+    # Extract title / author metadata (supporting nested braces like \CJKfamily{kai})
     title_clean = ""
-    if title_matches:
-        t_raw = title_matches[-1]
-        t_raw = re.sub(r"\\(?:Large|large|huge|CJKfamily\{[^}]*\})\s*", "", t_raw).strip()
-        title_clean = re.sub(r"\s+", " ", t_raw)
+    title_pat = re.compile(r"\\title(?:\[[^\]]*\])?\s*\{")
+    pos = 0
+    while True:
+        tm = title_pat.search(raw, pos)
+        if not tm:
+            break
+        t_inner, pos = _extract_brace_arg(raw, tm.end() - 1)
+        t_raw = re.sub(r"\\(?:Large|large|huge|Huge|CJKfamily\{[^}]*\})\s*", "", t_inner)
+        t_raw = t_raw.replace(r"\ ", " ")
+        t_raw = re.sub(r"[{}]", "", t_raw).strip()
+        if t_raw:
+            title_clean = re.sub(r"\s+", " ", t_raw)
 
-    author_m = re.search(r"\\author\{([^}]*)\}", raw)
-    author_clean = author_m.group(1).strip() if author_m else ""
+    author_clean = ""
+    auth_m = re.search(r"\\author(?:\[[^\]]*\])?\s*\{", raw)
+    if auth_m:
+        a_inner, _ = _extract_brace_arg(raw, auth_m.end() - 1)
+        author_clean = re.sub(r"\\CJKfamily\{[^}]*\}", "", a_inner)
+        author_clean = re.sub(r"[{}]", "", author_clean).strip()
 
     if r"\begin{document}" in raw:
         raw = raw.split(r"\begin{document}", 1)[1]
     if r"\end{document}" in raw:
         raw = raw.split(r"\end{document}", 1)[0]
 
+    # Strip in-body \title / \author / \institute / \date / \tableofcontents declarations
+    for meta_cmd in ("title", "author", "institute", "date"):
+        meta_pat = re.compile(rf"\\{meta_cmd}(?:\[[^\]]*\])?\s*\{{")
+        while True:
+            mm = meta_pat.search(raw)
+            if not mm:
+                break
+            _, m_end = _extract_brace_arg(raw, mm.end() - 1)
+            raw = raw[: mm.start()] + "" + raw[m_end:]
+    raw = re.sub(r"\\tableofcontents(?:\[[^\]]*\])?", "", raw)
+
     # Strip Beamer/CJK wrappers & incremental overlay directives
     raw = re.sub(r"\\begin\{CJK\}\{[^}]*\}\{[^}]*\}", "", raw)
     raw = raw.replace(r"\end{CJK}", "")
     raw = re.sub(r"\\CJKfamily\{[^}]*\}", "", raw)
-    raw = re.sub(r"\\(?:pause|titlepage)\b", "", raw)
+    raw = re.sub(r"\\(?:pause|titlepage)(?![A-Za-z])\s*", "", raw)
     raw = re.sub(r"\\onslide<[^>]*>", "", raw)
     raw = re.sub(r"\\frame\{\\titlepage\}|\s*\\frame\{\}", "", raw)
     raw = re.sub(r"\\begin\{(?:description|itemize|enumerate)\}(\[[^\]]*\])?", "", raw)
@@ -255,6 +278,96 @@ def _convert_zip_to_markdown(file_path: Path) -> str:
     return "\n".join(lines).strip()
 
 
+def _extract_pptx_shape_texts(shape: Any) -> list[str]:
+    out: list[str] = []
+    if getattr(shape, "has_text_frame", False) and shape.text_frame:
+        t = (shape.text_frame.text or "").strip()
+        if t:
+            out.append(t)
+    if getattr(shape, "has_table", False) and shape.table:
+        rows_txt = []
+        for row in shape.table.rows:
+            cells = [re.sub(r"\s+", " ", (c.text or "").strip()) for c in row.cells]
+            if any(cells):
+                rows_txt.append(" | ".join(cells))
+        if rows_txt:
+            out.append("\n".join(rows_txt))
+    sub_shapes = getattr(shape, "shapes", None)
+    if sub_shapes is not None:
+        for child in sub_shapes:
+            out.extend(_extract_pptx_shape_texts(child))
+    return out
+
+
+def _convert_pdf_inprocess(file_path: Path) -> str:
+    """Fast in-process PDF text extractor using PyMuPDF without spawning image-export subprocesses."""
+    import pymupdf
+
+    pages_md: list[str] = [f"# {file_path.stem}"]
+    with pymupdf.open(str(file_path)) as doc:
+        for idx, page in enumerate(doc, start=1):
+            txt = (page.get_text("text") or "").strip()
+            if txt:
+                pages_md.append(f"<!-- Page {idx} -->\n\n{txt}")
+    if len(pages_md) <= 1:
+        return ""
+    md_text = "\n\n".join(pages_md)
+    return _clean_beamer_pdf_markdown(md_text)
+
+
+def _convert_docx_inprocess(file_path: Path) -> str:
+    """Fast in-process DOCX text & table extractor."""
+    from docx import Document
+
+    doc = Document(str(file_path))
+    parts: list[str] = [f"# {file_path.stem}"]
+    for p in doc.paragraphs:
+        t = (p.text or "").strip()
+        if not t:
+            continue
+        style_name = (p.style.name if p.style else "").lower()
+        if "heading 1" in style_name:
+            parts.append(f"## {t}")
+        elif "heading 2" in style_name:
+            parts.append(f"### {t}")
+        elif "heading 3" in style_name:
+            parts.append(f"#### {t}")
+        else:
+            parts.append(t)
+    for tbl in doc.tables:
+        rows_txt = []
+        for row in tbl.rows:
+            cells = [re.sub(r"\s+", " ", (c.text or "").strip()) for c in row.cells]
+            if any(cells):
+                rows_txt.append(" | ".join(cells))
+        if rows_txt:
+            parts.append("\n".join(rows_txt))
+    if len(parts) <= 1:
+        return ""
+    return "\n\n".join(parts).strip()
+
+
+def _convert_pptx_inprocess(file_path: Path) -> str:
+    """Fast in-process PPTX slide, table, group-shape & notes extractor."""
+    from pptx import Presentation
+
+    prs = Presentation(str(file_path))
+    slides_md: list[str] = [f"# {file_path.stem}"]
+    for idx, slide in enumerate(prs.slides, start=1):
+        lines: list[str] = [f"<!-- Page {idx} -->"]
+        for sh in slide.shapes:
+            lines.extend(_extract_pptx_shape_texts(sh))
+        if getattr(slide, "has_notes_slide", False) and slide.notes_slide and slide.notes_slide.notes_text_frame:
+            nt = (slide.notes_slide.notes_text_frame.text or "").strip()
+            if nt:
+                lines.append(f"> 备注：{nt}")
+        if len(lines) > 1:
+            slides_md.append("\n\n".join(lines))
+    if len(slides_md) <= 1:
+        return ""
+    return "\n\n".join(slides_md).strip()
+
+
 def convert_uploaded_source_to_markdown(file_path: Path) -> dict[str, str | int]:
     """Convert PDF/DOCX/PPTX/XLSX/LaTeX/HTML/ZIP/MD/TXT into clean Markdown."""
     ext = file_path.suffix.lower()
@@ -286,6 +399,38 @@ def convert_uploaded_source_to_markdown(file_path: Path) -> dict[str, str | int]
             "char_count": len(md_text),
             "converter": "zip_course_pack_extractor",
         }
+    if ext == ".pdf":
+        try:
+            md_text = _convert_pdf_inprocess(file_path)
+            return {
+                "markdown": md_text,
+                "char_count": len(md_text),
+                "converter": "pymupdf_inprocess_fast",
+            }
+        except Exception:
+            pass
+    if ext == ".docx":
+        try:
+            md_text = _convert_docx_inprocess(file_path)
+            if md_text.strip():
+                return {
+                    "markdown": md_text,
+                    "char_count": len(md_text),
+                    "converter": "docx_inprocess_fast",
+                }
+        except Exception:
+            pass
+    if ext == ".pptx":
+        try:
+            md_text = _convert_pptx_inprocess(file_path)
+            if md_text.strip():
+                return {
+                    "markdown": md_text,
+                    "char_count": len(md_text),
+                    "converter": "pptx_inprocess_fast",
+                }
+        except Exception:
+            pass
 
     out_md = file_path.with_suffix(".md")
     script = PPT_MASTER_SCRIPTS_DIR / "source_to_md.py"
@@ -318,9 +463,10 @@ def convert_uploaded_source_to_markdown(file_path: Path) -> dict[str, str | int]
 
 def detect_garbled_pdf_text(text: str) -> tuple[bool, str]:
     """Detect mojibake / custom Type3/CID font encoding anomalies in extracted PDF text."""
-    if not text or not text.strip():
+    body_only = re.sub(r"(?m)^(#\s+.+|<!--\s*Page\s+\d+\s*-->)\s*$", "", text or "").strip()
+    if not body_only:
         return True, "未提取到有效文字，可能是纯图片扫描件或特殊字库文件，建议上传可复制文本讲义。"
-    non_ascii = [ch for ch in text if ord(ch) > 127]
+    non_ascii = [ch for ch in body_only if ord(ch) > 127]
     if len(non_ascii) >= 24:
         latin1_garbage = sum(1 for ch in non_ascii if 0x00C0 <= ord(ch) <= 0x024F)
         cjk_chars = sum(1 for ch in non_ascii if 0x4E00 <= ord(ch) <= 0x9FFF)

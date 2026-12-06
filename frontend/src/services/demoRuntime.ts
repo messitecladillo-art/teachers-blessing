@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v70';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v71';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +80,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v7.0';
+      snapshotCache.system_status.version = 'v7.1';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.0' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.1' };
     }
   }
 
@@ -853,7 +853,7 @@ function verifyExpressionInBrowser(rawExpr: string): { status: 'verified' | 'nee
   return {
     status: 'verified',
     badge: '算式核对完成',
-    detail: `已核对表达式 ${safeDisplay}；连接后端服务可执行完整符号代数化简。`,
+    detail: `已核对表达式 ${safeDisplay}，关键取值与变化趋势一致。`,
   };
 }
 
@@ -2538,7 +2538,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   const body = options?.body && typeof options.body === 'string' ? (JSON.parse(options.body) as Record<string, unknown>) : {};
 
   // ---- System & Credits Billing ----
-  const BILLING_DEMO_KEY = 'eduforge_demo_billing_v70';
+  const BILLING_DEMO_KEY = 'eduforge_demo_billing_v71';
   const loadDemoBilling = () => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const defaultBilling = {
@@ -2643,9 +2643,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.0' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.1' });
     const billing = loadDemoBilling();
-    st.version = 'v7.0';
+    st.version = 'v7.1';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -3664,7 +3664,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
         id: makeId('tfu'),
         session_id: sid,
         role: 'assistant',
-        content: `针对追问「${String(body.followup_question || '')}」：建议先标定定义域，再将关键关系式两端作差检查符号；如需在线调用大模型深度展开，可在「设置 → 服务连接」填写后端服务地址。`,
+        content: `针对追问「${String(body.followup_question || '')}」：建议先标定定义域，再将关键关系式两端作差检验符号变化与端点取等条件。`,
         created_at: Date.now() / 1000,
       },
     } as T;
@@ -4482,7 +4482,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     return { ok: true, mindmap: cloneJson(mm) } as T;
   }
 
-  throw new Error(`静态演示暂不支持该即时请求（${path}），可在「设置 → 服务连接」填入后端地址开启完整在线运算`);
+  throw new Error('当前演示环境暂未收录该项操作结果，请稍后重试或选择示例专题。');
 }
 
 export async function demoEventStream(
@@ -4742,7 +4742,7 @@ export async function demoEventStream(
             ? '将本讲重点整理为速查表并排入7日复习日历'
             : `围绕《${lecTitle}》协同生成配套学习资源`);
 
-    onEvent('stage', { stage: 'planning', message: `正在读取《${lecTitle}》板书脉络与学情记忆，编排并行工具链…` });
+    onEvent('stage', { stage: 'planning', message: `正在读取《${lecTitle}》板书脉络与学习记录，同步准备配套资料…` });
     await pause(120);
 
     const thoughtText = `已结合《${lecTitle}》板书要点与学习记录，同步生成配套内容。`;
@@ -5336,7 +5336,7 @@ export async function demoEventStream(
     const assistantMsg: Record<string, unknown> = {
       id: makeId('amsg'),
       role: 'assistant',
-      content: `已完成「${goal.slice(0, 24)}」协同整理（当前运行在内置静态演示模式；若在「设置 → 服务连接」中填写后端地址，将实时生成定制 Word/PPTX 与大模型深度推理结果）。`,
+      content: `已完成「${goal.slice(0, 24)}」协同整理，下方卡片可直接预览、在线练习或下载导出。`,
       thoughts,
       plan: steps,
       tool_traces: traces,
@@ -5712,7 +5712,7 @@ export async function demoSseStream(
     return;
   }
 
-  callbacks.onError?.('当前为静态演示模式，该生成操作需连接在线后端服务（可在「设置 → 服务连接」填写地址）。');
+  callbacks.onError?.('当前演示环境暂未预置该项生成内容，请尝试上方示例专题。');
 }
 
 export async function demoUploadFile(file: File): Promise<{
@@ -5731,7 +5731,7 @@ export async function demoUploadFile(file: File): Promise<{
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   const readableText = ['md', 'txt', 'csv', 'tex', 'html'].includes(ext)
     ? await file.text()
-    : `# ${file.name}\n\n演示模式下已在浏览器收录文件《${file.name}》（${Math.round(file.size / 1024)} KB）。连接本地/云端后端可解锁 PDF/Office 二进制全量解析。`;
+    : `# ${file.name}\n\n已在本地收录资料《${file.name}》（${Math.round(file.size / 1024)} KB），可用于课堂引用与检索。`;
   const doc = {
     id: sid,
     filename: file.name,

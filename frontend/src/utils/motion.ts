@@ -153,10 +153,17 @@ export function cleanUserFacingText(raw: string | undefined | null): string {
     .replace(/OmniEdu-Pro|OmniEdu|Omni-Edu/gi, '智能导学')
     .replace(/DeepSeek/gi, '深度备课')
     .replace(/×\s*SymPy\s*已核验|SymPy\s*符号验算|SymPy\s*算式验算|SymPy/gi, '推导与计算')
+    .replace(/KaTeX|LaTeX/gi, '数学公式')
+    .replace(/Draw\.io/gi, '思维导图')
     .replace(/ErrorRadar/gi, '草稿诊断')
     .replace(/MathFish\s*课标锚定|MathFish/gi, '前后知识串联')
-    .replace(/ReAct\s*/gi, '')
-    .replace(/DAG\s*/gi, '')
+    .replace(/Stage-6\s*|ReAct\s*|DAG\s*|SSE\s*/gi, '')
+    .replace(/双核驱动|双核/g, '协同')
+    .replace(/微指令协议/g, '互动规则')
+    .replace(/PII\s*脱敏|PII/gi, '隐私脱敏')
+    .replace(/智能体推理与动态观测|思维链/g, '执行思路')
+    .replace(/并行工具链/g, '配套资料')
+    .replace(/大模型深度推理/g, '深度解析')
     .replace(/（parallel_group=\d+）|\(parallel_group=\d+\)/gi, '')
     .replace(/算力积分/g, '学习积分')
     .replace(/算力加油包/g, '积分加油包')
@@ -204,4 +211,24 @@ export function applyThemePreference(pref: ThemePreference): 'light' | 'dark' {
     }
   }
   return resolved;
+}
+
+/**
+ * Auto-dismisses transient positive toast/notice messages after `delayMs` so stale banners never linger.
+ */
+export function useAutoDismiss(
+  message: string,
+  onClear: () => void,
+  delayMs = 3800,
+  triggerKey?: number | string
+): void {
+  const clearRef = useRef(onClear);
+  clearRef.current = onClear;
+  useEffect(() => {
+    if (!message) return;
+    const id = window.setTimeout(() => {
+      clearRef.current();
+    }, delayMs);
+    return () => window.clearTimeout(id);
+  }, [message, delayMs, triggerKey]);
 }

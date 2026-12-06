@@ -226,7 +226,7 @@ export const DOMAIN_QUICK_PRESETS: DomainQuickPreset[] = [
   {
     label: '启发式追问与课堂评价量表',
     domainId: 'pedagogy',
-    branch: '启发式追问与错题诊断',
+    branch: '苏格拉底追问与错题诊断',
     subject: '教师教育/微格教学',
     grade: '师范生通用',
     topicTitle: '不剧透启发追问链与跨学科表现性评价量表设计',

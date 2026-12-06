@@ -18,6 +18,7 @@ import {
 } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { MathText } from '../components/MathText';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { TrustBadgeBar } from '../components/TrustBadgeBar';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { InterdisciplinaryMatrixSection } from '../components/InterdisciplinaryMatrixSection';
@@ -106,6 +107,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [domains, setDomains] = useState<DisciplineDomain[]>(DISCIPLINE_TAXONOMY);
   const [allTopics, setAllTopics] = useState<PedagogyTopic[]>([]);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const followupEndRef = useRef<HTMLDivElement | null>(null);
   const [unlockedHints, setUnlockedHints] = useState<number>(1);
   const [showFullSolution, setShowFullSolution] = useState(false);
   const [variantAnswers, setVariantAnswers] = useState<Record<number, string>>({});
@@ -345,7 +347,12 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         }
       );
       if (res.session_id) setSessionId(res.session_id);
-      if (res.reply) setFollowups((prev) => [...prev, res.reply]);
+      if (res.reply) {
+        setFollowups((prev) => [...prev, res.reply]);
+        window.setTimeout(() => {
+          followupEndRef.current?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'nearest' });
+        }, 50);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '追问请求失败');
     } finally {
@@ -400,6 +407,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const handleSetMastery = async (itemId: string, lvl: number) => {
     if (masteryLockRef.current.has(itemId)) return;
     masteryLockRef.current.add(itemId);
+    const prevLevel = errorBook.find((it) => it.id === itemId)?.mastery_level || 1;
+    setErrorBook((prev) => prev.map((it) => (it.id === itemId ? { ...it, mastery_level: lvl } : it)));
     setUpdatingMasteryId(itemId);
     setErrorMsg('');
     try {
@@ -407,8 +416,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         method: 'PATCH',
         body: JSON.stringify({ mastery_level: lvl }),
       });
-      setErrorBook((prev) => prev.map((it) => (it.id === itemId ? { ...it, mastery_level: lvl } : it)));
     } catch (err) {
+      setErrorBook((prev) => prev.map((it) => (it.id === itemId ? { ...it, mastery_level: prevLevel } : it)));
       setErrorMsg(err instanceof Error ? err.message : '更新掌握星级失败');
     } finally {
       masteryLockRef.current.delete(itemId);
@@ -481,10 +490,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 绘制思维导图、函数图像与三维几何图形
               </div>
             </div>
-            <div className="seg-switch">
+            <div
+              className="hk-segmented"
+              style={{ '--seg-count': 2, '--seg-index': fullWorkbenchMode === 'mindmap' ? 0 : 1 } as React.CSSProperties}
+            >
               <button
                 type="button"
-                className={`seg-switch-btn ${fullWorkbenchMode === 'mindmap' ? 'active' : ''}`}
+                className={`hk-segmented-btn ${fullWorkbenchMode === 'mindmap' ? 'active' : ''}`}
                 onClick={() => setFullWorkbenchMode('mindmap')}
                 data-testid="full-mode-mindmap"
               >
@@ -492,7 +504,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                className={`seg-switch-btn ${fullWorkbenchMode === 'space' ? 'active' : ''}`}
+                className={`hk-segmented-btn ${fullWorkbenchMode === 'space' ? 'active' : ''}`}
                 onClick={() => setFullWorkbenchMode('space')}
                 data-testid="full-mode-space"
               >
@@ -640,14 +652,32 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     </option>
                   ))}
                 </select>
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 200, padding: '6px 10px', fontSize: 12.5 }}
-                  value={errorKeyword}
-                  onChange={(e) => setErrorKeyword(e.target.value)}
-                  placeholder="搜索知识点、题干、错因或要点总结…"
-                  data-testid="errorbook-keyword-input"
-                />
+                <div className="hk-input-clear-wrap" style={{ flex: 1, minWidth: 200 }}>
+                  <input
+                    className="input"
+                    style={{ width: '100%', padding: '6px 30px 6px 10px', fontSize: 12.5 }}
+                    value={errorKeyword}
+                    onChange={(e) => setErrorKeyword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && errorKeyword) {
+                        e.stopPropagation();
+                        setErrorKeyword('');
+                      }
+                    }}
+                    placeholder="搜索知识点、题干、错因或要点总结…"
+                    data-testid="errorbook-keyword-input"
+                  />
+                  {errorKeyword && (
+                    <button
+                      type="button"
+                      className="hk-input-clear-btn"
+                      aria-label="清空搜索词"
+                      onClick={() => setErrorKeyword('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
                 {(errorSubjectFilter !== 'ALL' || errorKeyword.trim()) && (
                   <button
                     type="button"
@@ -681,7 +711,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         <span className="stamp-badge stamp-warn">{item.topic_tag}</span>
                       </div>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 6 }} title="三刷掌握星级">
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 6 }} title="掌握程度">
                           {[1, 2, 3].map((lvl) => (
                             <button
                               key={lvl}
@@ -699,6 +729,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                               />
                             </button>
                           ))}
+                          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginLeft: 3, fontWeight: 600 }}>
+                            {(item.mastery_level || 1) >= 3 ? '已掌握' : (item.mastery_level || 1) === 2 ? '较熟悉' : '待巩固'}
+                          </span>
                         </div>
                         <button
                           type="button"
@@ -1045,7 +1078,14 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     setActivePlotExpr(ex);
                   }
                 }}
-                placeholder="输入想弄懂的题目，或直接粘贴/上传题目配图与手写草稿…"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    setMobilePane('stage');
+                    void handleSolve();
+                  }
+                }}
+                placeholder="输入想弄懂的题目，或直接粘贴/上传题目配图与手写草稿（Ctrl+Enter 快捷解答）…"
                 data-testid="tutor-question-input"
               />
               {draftImages.length > 0 && (
@@ -1118,6 +1158,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   }
                 }}
                 onChange={(e) => setStudentAttempt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    setMobilePane('stage');
+                    void handleSolve();
+                  }
+                }}
                 placeholder="例如：我求导后直接令 f'(x)>0 解出来，但不确定端点 x=0 怎么判断…"
                 data-testid="tutor-attempt-input"
               />
@@ -1160,6 +1207,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       style={{ fontSize: 12 }}
                       value={quickExpr}
                       onChange={(e) => setQuickExpr(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleQuickVerify();
+                          if (!quickExpr.includes('=')) setActivePlotExpr(quickExpr);
+                        }
+                      }}
                       placeholder="如 3*x*(x-2)=0"
                     />
                     <button
@@ -1418,82 +1472,101 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 </div>
               </div>
 
-              {showFullSolution && (
-                <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
-                    三、分步严密推导与依据批注
-                  </h3>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {(solution.steps || []).map((st) => (
-                      <div
-                        key={st.step}
-                        style={{
-                          paddingBottom: 12,
-                          borderBottom: '1px solid var(--border-hairline)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 5 }}>
-                          <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)' }}>
-                            第 {st.step} 步：<MathText inline text={st.title} />
-                          </span>
-                          <span className="stamp-badge stamp-accent">
-                            依据：<MathText inline text={st.theorem_basis} />
-                          </span>
-                        </div>
-                        <MathText text={st.derivation} />
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="callout-verified">
-                    <strong style={{ color: 'var(--success)', fontSize: 13.5 }}>最终结论：</strong>
-                    <MathText text={solution.final_answer} />
-                  </div>
-
-                  {solution.knowledge_graph && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, padding: '12px 14px', background: 'var(--bg-subtle)', borderRadius: 8, fontSize: 12.5 }}>
-                      <div>
-                        <strong>前置基础：</strong>
-                        <MathText inline text={(solution.knowledge_graph.prerequisites || []).join('、')} />
-                      </div>
-                      <div>
-                        <strong>高频陷阱：</strong>
-                        <MathText inline text={(solution.knowledge_graph.common_traps || []).join('；')} />
-                      </div>
-                      <div>
-                        <strong>高阶迁移：</strong>
-                        <MathText inline text={(solution.knowledge_graph.extensions || []).join('、')} />
-                      </div>
-                      {(solution.knowledge_graph.interdisciplinary_bridges || []).length > 0 && (
-                        <div>
-                          <strong>跨学科映射：</strong>
-                          <MathText inline text={(solution.knowledge_graph.interdisciplinary_bridges || []).join('；')} />
-                        </div>
-                      )}
+              <div className={`hk-accordion-wrap ${showFullSolution ? 'open' : ''}`}>
+                <div className="hk-accordion-inner">
+                  <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
+                        三、分步严密推导与依据批注
+                      </h3>
+                      <CopyActionBtn
+                        text={[
+                          `【题目】${question}`,
+                          ...(solution.steps || []).map((st) => `第 ${st.step} 步（${st.title}）：${st.derivation}`),
+                          `【最终结论】${solution.final_answer}`,
+                        ].join('\n\n')}
+                        label="复制解析"
+                        compact
+                      />
                     </div>
-                  )}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {(solution.steps || []).map((st) => (
+                        <div
+                          key={st.step}
+                          style={{
+                            paddingBottom: 12,
+                            borderBottom: '1px solid var(--border-hairline)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 5 }}>
+                            <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)' }}>
+                              第 {st.step} 步：<MathText inline text={st.title} />
+                            </span>
+                            <span className="stamp-badge stamp-accent">
+                              依据：<MathText inline text={st.theorem_basis} />
+                            </span>
+                          </div>
+                          <MathText text={st.derivation} />
+                        </div>
+                      ))}
+                    </div>
 
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <input
-                      className="input"
-                      style={{ flex: 1, minWidth: 220 }}
-                      placeholder="记录出错步骤或原因…"
-                      value={mistakeNote}
-                      onChange={(e) => setMistakeNote(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-surface"
-                      disabled={savingErrorBook}
-                      onClick={handleSaveToErrorBook}
-                      data-testid="btn-save-errorbook"
-                    >
-                      <IconBookmarkPlus size={15} color="var(--accent)" /> {savingErrorBook ? '保存中…' : '收入错题本'}
-                    </button>
-                    {savedToast && <span style={{ fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>{savedToast}</span>}
+                    <div className="callout-verified">
+                      <strong style={{ color: 'var(--success)', fontSize: 13.5 }}>最终结论：</strong>
+                      <MathText text={solution.final_answer} />
+                    </div>
+
+                    {solution.knowledge_graph && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, padding: '12px 14px', background: 'var(--bg-subtle)', borderRadius: 8, fontSize: 12.5 }}>
+                        <div>
+                          <strong>前置基础：</strong>
+                          <MathText inline text={(solution.knowledge_graph.prerequisites || []).join('、')} />
+                        </div>
+                        <div>
+                          <strong>高频陷阱：</strong>
+                          <MathText inline text={(solution.knowledge_graph.common_traps || []).join('；')} />
+                        </div>
+                        <div>
+                          <strong>高阶迁移：</strong>
+                          <MathText inline text={(solution.knowledge_graph.extensions || []).join('、')} />
+                        </div>
+                        {(solution.knowledge_graph.interdisciplinary_bridges || []).length > 0 && (
+                          <div>
+                            <strong>跨学科映射：</strong>
+                            <MathText inline text={(solution.knowledge_graph.interdisciplinary_bridges || []).join('；')} />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1, minWidth: 220 }}
+                        placeholder="记录出错步骤或原因…"
+                        value={mistakeNote}
+                        onChange={(e) => setMistakeNote(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing && !savingErrorBook) {
+                            e.preventDefault();
+                            void handleSaveToErrorBook();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-surface"
+                        disabled={savingErrorBook}
+                        onClick={handleSaveToErrorBook}
+                        data-testid="btn-save-errorbook"
+                      >
+                        <IconBookmarkPlus size={15} color="var(--accent)" /> {savingErrorBook ? '保存中…' : '收入错题本'}
+                      </button>
+                      {savedToast && <span style={{ fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>{savedToast}</span>}
+                    </div>
                   </div>
                 </div>
-              )}
+              </div>
 
               {(solution.variants || []).length > 0 && (
                 <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1518,7 +1591,12 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                                 type="button"
                                 className={`btn btn-sm ${picked === opt ? 'btn-primary' : 'btn-surface'}`}
                                 style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }}
-                                onClick={() => setVariantAnswers((prev) => ({ ...prev, [vIdx]: opt }))}
+                                onClick={() =>
+                                  setVariantAnswers((prev) => ({
+                                    ...prev,
+                                    [vIdx]: prev[vIdx] === opt ? '' : opt,
+                                  }))
+                                }
                               >
                                 <MathText text={opt} />
                               </button>
@@ -1529,9 +1607,14 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             type="button"
                             className="btn btn-surface btn-sm"
                             style={{ marginTop: 8 }}
-                            onClick={() => setVariantAnswers((prev) => ({ ...prev, [vIdx]: v.answer }))}
+                            onClick={() =>
+                              setVariantAnswers((prev) => ({
+                                ...prev,
+                                [vIdx]: prev[vIdx] ? '' : v.answer,
+                              }))
+                            }
                           >
-                            查看参考答案
+                            {picked ? '收起参考答案' : '查看参考答案'}
                           </button>
                         )}
 
@@ -1592,8 +1675,14 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         }}
                       >
                         <MathText inline={f.role === 'user'} text={f.content} />
+                        {f.role !== 'user' && (
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                            <CopyActionBtn text={f.content} compact />
+                          </div>
+                        )}
                       </div>
                     ))}
+                    <div ref={followupEndRef} />
                   </div>
                 )}
 

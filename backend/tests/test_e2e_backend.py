@@ -1013,7 +1013,7 @@ def test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints() -> Non
         get_agent_thread,
     )
 
-    assert SHOWCASE_VERSION in ("v6.0", "v6.5", "v7.0")
+    assert SHOWCASE_VERSION in ("v6.0", "v6.5", "v7.0", "v7.1", "v7.2", "v7.3")
     _ensure_v6_agent_columns()
     _ensure_v6_agent_columns()  # Idempotent repeat check
 
@@ -1242,9 +1242,10 @@ def test_v65_omniedu_dual_core_billing_and_multimodal_tasks() -> None:
     assert isinstance(user_content, list) and user_content[0]["type"] == "image_url"
 
     # 2. Subscription & Credits Billing API + Whiteboard OmniEdu Multimodal Task
+    from core.bootstrap import SHOWCASE_VERSION
     with TestClient(app) as client:
         st_res = client.get("/api/system/status").json()
-        assert st_res["version"] == "v7.0"
+        assert st_res["version"] == SHOWCASE_VERSION
         assert "billing" in st_res and "balance" in st_res["billing"]
 
         b0 = client.get("/api/system/billing").json()["billing"]

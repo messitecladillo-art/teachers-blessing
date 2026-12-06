@@ -22,14 +22,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.0"
+        aria-label="版本更新 · v7.1"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.0</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.0 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.1</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.1 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -50,9 +50,9 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 细腻丝滑过渡、防误触保护与深浅外观</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 编辑防丢保护、干净公式复制与触控丝滑动效</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              全面升级页面切换、滑动分段开关、弹窗抽屉进出场与跟手拖拽体验，支持深色与浅色外观一键切换，并为删除与重置操作配备二次轻确认保护。
+              教案、试卷与课件编辑均支持未保存状态提醒、切换防丢保护与 Ctrl+S 快捷保存；对话与解析支持一键复制干净算式文本；三维曲面与相空间画板支持触控拖拽旋转。
             </div>
           </div>
 

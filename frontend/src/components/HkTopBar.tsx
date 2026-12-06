@@ -46,7 +46,13 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
     if (typeof document !== 'undefined' && document.documentElement.dataset.theme) {
       return document.documentElement.dataset.theme === 'dark';
     }
-    return getSavedThemePreference() === 'dark';
+    const pref = getSavedThemePreference();
+    return (
+      pref === 'dark' ||
+      (pref === 'system' &&
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches))
+    );
   });
 
   const t = UI_LABELS.zh;

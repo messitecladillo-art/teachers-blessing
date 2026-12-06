@@ -3,7 +3,7 @@ import { apiJson, uploadSourceFile } from '../services/api';
 import { SourceChunkHit, SourceDocMeta } from '../types';
 import { HkIcon } from '../components/HkAssets';
 import { MathText } from '../components/MathText';
-import { useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, useAnimatedPresence } from '../utils/motion';
 
 interface HkKnowledgeBaseViewProps {
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
@@ -158,11 +158,14 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
   const [cachedDoc, setCachedDoc] = useState<SourceDocMeta | null>(null);
   const { mounted: docMounted, phase: docPhase } = useAnimatedPresence(Boolean(activeDoc));
   const [chunks, setChunks] = useState<SourceChunkHit[]>([]);
+  const [loadingChunks, setLoadingChunks] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const searchReqRef = useRef(0);
 
   useEffect(() => {
     if (!activeDoc) return;
@@ -202,35 +205,62 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
     }
   };
 
-  const handleSearch = async () => {
-    if (!query.trim()) {
+  const handleSearch = async (overrideQuery?: string) => {
+    const qVal = (overrideQuery ?? query).trim();
+    const reqId = ++searchReqRef.current;
+    if (!qVal) {
       setHits([]);
       setHasSearched(false);
+      setSearching(false);
       return;
     }
     setSearching(true);
     setErrorMsg('');
     try {
       const res = await apiJson<{ results: SourceChunkHit[] }>(
-        `/api/sources/search?q=${encodeURIComponent(query.trim())}&limit=8`
+        `/api/sources/search?q=${encodeURIComponent(qVal)}&limit=8`
       );
+      if (reqId !== searchReqRef.current) return;
       setHits(res.results || []);
       setHasSearched(true);
     } catch (err) {
+      if (reqId !== searchReqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : '检索资料失败，请稍后重试');
     } finally {
-      setSearching(false);
+      if (reqId === searchReqRef.current) {
+        setSearching(false);
+      }
     }
   };
+
+  useEffect(() => {
+    const qVal = query.trim();
+    if (!qVal) {
+      searchReqRef.current += 1;
+      setHits([]);
+      setHasSearched(false);
+      setSearching(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void handleSearch(qVal);
+    }, 260);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   const handleInspectDoc = async (doc: SourceDocMeta) => {
     setActiveDoc(doc);
     setCachedDoc(doc);
+    setChunks([]);
+    setLoadingChunks(true);
     try {
       const res = await apiJson<{ chunks: SourceChunkHit[] }>(`/api/sources/${doc.id}/chunks`);
       setChunks(res.chunks || []);
     } catch {
       setChunks([]);
+    } finally {
+      setLoadingChunks(false);
     }
   };
 
@@ -249,10 +279,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
     void handleInspectDoc(parentDoc);
   };
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
+  const uploadFileObject = async (f: File) => {
     setUploading(true);
     setErrorMsg('');
     try {
@@ -265,8 +292,43 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
     }
   };
 
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    await uploadFileObject(f);
+  };
+
   return (
-    <div className="hk-page-wrap">
+    <div
+      className="hk-page-wrap"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDragOver) setIsDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragOver(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f && !uploading) void uploadFileObject(f);
+      }}
+      style={
+        isDragOver
+          ? {
+              outline: '2px dashed var(--accent)',
+              outlineOffset: -8,
+              borderRadius: 18,
+              background: 'var(--accent-soft)',
+              transition: 'background-color 140ms var(--ease-out-expo)',
+            }
+          : undefined
+      }
+    >
       <input
         ref={fileRef}
         type="file"
@@ -287,6 +349,12 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
         </button>
       </div>
 
+      {isDragOver && (
+        <div className="callout-pedagogy hk-stage-swap" style={{ marginBottom: 16, fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
+          松开鼠标即可导入该讲义文档并自动切分章节
+        </div>
+      )}
+
       {errorMsg && (
         <div className="callout-danger" style={{ marginBottom: 18, fontSize: 13 }}>
           {errorMsg}
@@ -301,54 +369,59 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
           <HkIcon name="kb" size={32} />
           <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)' }}>还没有上传个人讲义或参考资料</div>
           <div style={{ fontSize: 13, color: 'var(--ink-muted)', maxWidth: 420 }}>
-            上传教材、讲义、课件或习题文档后，可随时检索章节并一键生成专属互动课程。
+            点击下方按钮或直接把教材、讲义、课件、习题拖入此页面，即可随时检索章节并一键打造专属课程。
           </div>
           <button type="button" className="btn btn-primary" disabled={uploading} onClick={() => fileRef.current?.click()}>
             {uploading ? '正在解析…' : '+ 上传第一份讲义资料'}
           </button>
         </div>
       ) : (
-        <div style={{ display: 'flex', gap: 10, maxWidth: 640, marginBottom: 24 }}>
-          <input
-            className="input"
-            style={{ borderRadius: 999, height: 42, paddingLeft: 18 }}
-            placeholder="搜索讲义、定义或章节内容（例如：陪集、定义域、德摩根律）..."
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              if (!e.target.value.trim()) {
-                setHits([]);
-                setHasSearched(false);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                void handleSearch();
-              }
-            }}
-          />
-          <button type="button" className="btn btn-surface" disabled={searching} onClick={handleSearch}>
+        <div style={{ display: 'flex', gap: 10, maxWidth: 640, marginBottom: 24, alignItems: 'center' }}>
+          <div className="hk-input-clear-wrap" style={{ flex: 1 }}>
+            <input
+              className="input"
+              style={{ borderRadius: 999, height: 42, paddingLeft: 18, paddingRight: 34 }}
+              placeholder="输入关键词实时检索讲义章节（如：陪集、定义域、德摩根律）..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  setQuery('');
+                } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  void handleSearch();
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="hk-input-clear-btn"
+                aria-label="清空搜索词"
+                onClick={() => setQuery('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <button type="button" className="btn btn-surface" disabled={searching} onClick={() => void handleSearch()}>
             {searching ? '查找中…' : '查找章节'}
           </button>
         </div>
       )}
 
       {hasSearched && !searching && hits.length === 0 && (
-        <div className="paper-folio" style={{ padding: '26px 20px', textAlign: 'center', marginBottom: 24 }}>
-          <div style={{ fontSize: 14.5, fontWeight: 600, color: '#181a1f', marginBottom: 6 }}>
+        <div className="paper-folio hk-stage-swap" style={{ padding: '26px 20px', textAlign: 'center', marginBottom: 24 }}>
+          <div style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink-primary)', marginBottom: 6 }}>
             未检索到与「{query.trim()}」匹配的章节内容
           </div>
-          <div style={{ fontSize: 12.5, color: '#6b7280', marginBottom: 12 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
             可尝试更换关键词，或上传补充讲义后重新检索。
           </div>
           <button
             type="button"
             className="btn btn-surface btn-sm"
-            onClick={() => {
-              setQuery('');
-              setHits([]);
-              setHasSearched(false);
-            }}
+            onClick={() => setQuery('')}
           >
             清除检索条件
           </button>
@@ -356,16 +429,13 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
       )}
 
       {hits.length > 0 && (
-        <div style={{ marginBottom: 24 }}>
+        <div className="hk-stage-swap" style={{ marginBottom: 24 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <strong style={{ fontSize: 15 }}>匹配章节片段 ({hits.length})</strong>
+            <strong className="tabular-nums" style={{ fontSize: 15 }}>匹配章节片段 ({hits.length})</strong>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => {
-                setHits([]);
-                setHasSearched(false);
-              }}
+              onClick={() => setQuery('')}
             >
               清除检索
             </button>
@@ -380,14 +450,14 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
                 onClick={() => handleInspectHit(h)}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: '#3b4f7d' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
                     {h.doc_title} · <MathText text={cleanSnippet(h.chapter_title)} inline />
                   </div>
-                  <span style={{ fontSize: 11.5, color: '#3b4f7d', fontWeight: 600, flexShrink: 0 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}>
                     查看所属文档 →
                   </span>
                 </div>
-                <div style={{ fontSize: 13.5, color: '#374151', marginTop: 6, lineHeight: 1.6 }}>
+                <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.6 }}>
                   <MathText text={truncateMathSafe(cleanSnippet(h.content), 260)} />
                 </div>
               </button>
@@ -397,18 +467,19 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
       )}
 
       {/* Documents List */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 16 }}>
         {docs.map((d) => (
           <div key={d.id} className="paper-folio" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span className="badge badge-info">{d.chunk_count} 个章节段落</span>
-                <span className="mono-num" style={{ fontSize: 11.5, color: '#9ca3af' }}>{d.char_count} 字</span>
+                <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{d.char_count} 字</span>
               </div>
-              <h3 style={{ margin: '10px 0 4px', fontSize: 16.5 }}>{d.title}</h3>
-              <div style={{ fontSize: 12, color: '#6b7280' }}>{d.filename}</div>
+              <h3 style={{ margin: '10px 0 4px', fontSize: 16.5, color: 'var(--ink-primary)' }}>{d.title}</h3>
               {d.quality_note && (
-                <div style={{ fontSize: 12, color: '#166534', marginTop: 6 }}>{d.quality_note}</div>
+                <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 6 }}>
+                  {cleanUserFacingText(d.quality_note)}
+                </div>
               )}
             </div>
 
@@ -471,18 +542,24 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
                 ✕
               </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {chunks.map((ch) => (
-                <div key={ch.id} className="card-compact">
-                  <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)', marginBottom: 6 }}>
-                    <MathText text={cleanSnippet(ch.chapter_title)} inline />
+            {loadingChunks ? (
+              <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                正在加载章节内容…
+              </div>
+            ) : (
+              <div key={cachedDoc.id} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {chunks.map((ch) => (
+                  <div key={ch.id} className="card-compact">
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)', marginBottom: 6 }}>
+                      <MathText text={cleanSnippet(ch.chapter_title)} inline />
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+                      <MathText text={cleanSnippet(ch.content)} />
+                    </div>
                   </div>
-                  <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
-                    <MathText text={cleanSnippet(ch.content)} />
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

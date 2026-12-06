@@ -118,14 +118,34 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
           </div>
         </div>
 
-        <div style={{ marginTop: 16, maxWidth: 460, marginInline: 'auto' }}>
+        <div className="hk-input-clear-wrap" style={{ marginTop: 16, maxWidth: 460, width: '100%', marginInline: 'auto' }}>
           <input
             className="input"
-            style={{ borderRadius: 999, height: 42, paddingLeft: 18, background: 'var(--bg-paper)', boxShadow: 'var(--shadow-paper)' }}
+            style={{ borderRadius: 999, height: 42, paddingLeft: 18, paddingRight: 34, background: 'var(--bg-paper)', boxShadow: 'var(--shadow-paper)' }}
             placeholder="在课程集市中搜索学科、定理或课题..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && query) {
+                e.stopPropagation();
+                setQuery('');
+                setDebouncedQuery('');
+              }
+            }}
           />
+          {query && (
+            <button
+              type="button"
+              className="hk-input-clear-btn"
+              aria-label="清空搜索词"
+              onClick={() => {
+                setQuery('');
+                setDebouncedQuery('');
+              }}
+            >
+              ×
+            </button>
+          )}
         </div>
       </div>
 

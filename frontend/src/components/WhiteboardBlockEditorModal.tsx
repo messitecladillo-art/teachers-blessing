@@ -90,12 +90,38 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
   const canSubmit =
     mode === 'add_page' ? Boolean(roadmapTitle.trim()) : Boolean(heading.trim() || lines.length > 0);
 
+  const handleSubmit = () => {
+    if (!canSubmit || saving) return;
+    onSubmit({
+      op: mode === 'edit_block' ? 'update_block' : mode === 'add_page' ? 'add_page' : 'add_block',
+      page_index: pageIndex,
+      block_id: initialBlock?.id,
+      block_type: blockType,
+      heading: heading.trim(),
+      lines,
+      highlight_note: highlightNote.trim(),
+      narration: narration.trim(),
+      teaching_tip: teachingTip.trim(),
+      visual_expr: visualExpr.trim(),
+      roadmap_title: roadmapTitle.trim(),
+    });
+  };
+
   return (
     <div className={`modal-backdrop ${phase}`} onClick={onClose}>
       <div
         className={`modal-panel ${phase}`}
         style={{ maxWidth: 560, maxHeight: '88vh', overflowY: 'auto' }}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            onClose();
+          } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            handleSubmit();
+          }
+        }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <h3 style={{ margin: 0, fontSize: 18 }}>
@@ -209,21 +235,8 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
               className="btn btn-primary btn-sm"
               disabled={!canSubmit || saving}
               data-testid="wb-editor-submit"
-              onClick={() =>
-                onSubmit({
-                  op: mode === 'edit_block' ? 'update_block' : mode === 'add_page' ? 'add_page' : 'add_block',
-                  page_index: pageIndex,
-                  block_id: initialBlock?.id,
-                  block_type: blockType,
-                  heading: heading.trim(),
-                  lines,
-                  highlight_note: highlightNote.trim(),
-                  narration: narration.trim(),
-                  teaching_tip: teachingTip.trim(),
-                  visual_expr: visualExpr.trim(),
-                  roadmap_title: roadmapTitle.trim(),
-                })
-              }
+              title="快捷键 Ctrl+Enter"
+              onClick={handleSubmit}
             >
               {saving ? '保存中…' : mode === 'edit_block' ? '保存修改' : mode === 'add_page' ? '创建新页' : '写入板书'}
             </button>
