@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v72';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v73';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +80,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v7.2';
+      snapshotCache.system_status.version = 'v7.3';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.2' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.3' };
     }
   }
 
@@ -2816,7 +2816,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const mode = body.mode === 'teaching' ? 'teaching' : 'self_study';
     const allMkt = [...((snap.marketplace_curated.items as Record<string, unknown>[]) || []), ...((snap.marketplace_teaching.items as Record<string, unknown>[]) || [])];
     const spec = allMkt.find((it) => it.market_id === mid) || allMkt[0];
-    const existing = state.courses.find((c) => c.title === spec?.title);
+    const normTitle = (s: unknown) => String(s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
+    const specNorm = normTitle(spec?.title);
+    const existing = state.courses.find((c) => specNorm && normTitle(c.title) === specNorm);
     if (existing) {
       existing.mode = mode;
       persistState();
@@ -3292,7 +3294,22 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     } as T;
   }
   if (path === '/api/agent/threads' && method === 'GET') {
-    return { ok: true, threads: cloneJson(state.threads) } as T;
+    const threadsWithMsgs = state.threads.map((t) => {
+      const det = state.thread_details[String(t.id)];
+      const rawMsgs = Array.isArray(det?.messages)
+        ? (det.messages as Record<string, unknown>[])
+        : Array.isArray(t.messages)
+        ? (t.messages as Record<string, unknown>[])
+        : [];
+      return {
+        ...cloneJson(t),
+        messages: rawMsgs.map((m) => ({
+          role: String(m.role || ''),
+          content: String(m.content || ''),
+        })),
+      };
+    });
+    return { ok: true, threads: threadsWithMsgs } as T;
   }
   if (path === '/api/agent/threads' && method === 'POST') {
     const now = Date.now() / 1000;

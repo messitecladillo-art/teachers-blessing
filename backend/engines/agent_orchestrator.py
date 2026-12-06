@@ -215,11 +215,20 @@ def list_agent_threads() -> list[dict[str, Any]]:
     _ensure_v6_agent_columns()
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM agent_threads ORDER BY updated_at DESC").fetchall()
+        msg_rows = conn.execute(
+            "SELECT thread_id, role, content FROM agent_messages ORDER BY created_at ASC"
+        ).fetchall()
+    msgs_by_tid: dict[str, list[dict[str, str]]] = {}
+    for mr in msg_rows:
+        msgs_by_tid.setdefault(str(mr["thread_id"]), []).append(
+            {"role": str(mr["role"] or ""), "content": str(mr["content"] or "")}
+        )
     out = []
     for r in rows:
         d = dict(r)
         d["plan"] = json.loads(d.pop("plan_json") or "[]")
         d["artifacts"] = json.loads(d.pop("artifacts_json") or "{}")
+        d["messages"] = msgs_by_tid.get(str(d["id"]), [])
         out.append(d)
     return out
 

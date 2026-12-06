@@ -1013,7 +1013,7 @@ def test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints() -> Non
         get_agent_thread,
     )
 
-    assert SHOWCASE_VERSION in ("v6.0", "v6.5", "v7.0", "v7.1", "v7.2", "v7.3")
+    assert SHOWCASE_VERSION.startswith("v") and float(SHOWCASE_VERSION[1:]) >= 6.0
     _ensure_v6_agent_columns()
     _ensure_v6_agent_columns()  # Idempotent repeat check
 

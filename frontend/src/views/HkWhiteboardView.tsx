@@ -960,7 +960,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 : '';
             if (extracted) replyToSpeak = extracted;
           } else if (evt === 'error') {
-            setBoardMutationError(String(data.message || '智能体课堂协同遇到异常'));
+            setBoardMutationError(String(data.message || '课堂助教回复遇到异常'));
           }
         },
         controller.signal
@@ -1980,7 +1980,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               animation: 'hk-pop 150ms var(--ease-out-expo)',
             }}
           >
-            <span style={{ color: '#6b7280', fontWeight: 600 }}>工具:</span>
+            <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>工具:</span>
             {[
               { c: '#facc15' as const, label: '荧光黄' },
               { c: '#ef4444' as const, label: '红笔' },
@@ -1999,7 +1999,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   height: 18,
                   borderRadius: '999px',
                   background: p.c,
-                  border: annotateMode === 'draw' && penColor === p.c ? '2px solid #181a1f' : '1px solid rgba(0,0,0,0.12)',
+                  border: annotateMode === 'draw' && penColor === p.c ? '2px solid var(--ink-primary)' : '1px solid var(--border-strong)',
                   cursor: 'pointer',
                   padding: 0,
                 }}
@@ -2014,7 +2014,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             >
               🔴 激光笔
             </button>
-            <span style={{ width: 1, height: 14, background: '#e5e7eb' }} />
+            <span style={{ width: 1, height: 14, background: 'var(--border-hairline)' }} />
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -2073,7 +2073,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             <div className="hk-wb-split-grid">
               <div>{currentPage ? renderBoardPageContent(true) : null}</div>
               <div style={{ position: 'sticky', top: 8 }}>
-                <Suspense fallback={<div style={{ padding: 24, color: '#6b7280' }}>正在加载函数画板…</div>}>
+                <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在加载函数画板…</div>}>
                   <FunctionPlotCard
                     initialExpr={resolvedPlotExpr}
                     activePreset={activePlotPreset}
@@ -2086,7 +2086,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
           {boardMode === 'visual' && (
             <div style={{ maxWidth: 820, margin: '0 auto' }}>
-              <Suspense fallback={<div style={{ padding: 24, color: '#6b7280' }}>正在加载函数画板…</div>}>
+              <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在加载函数画板…</div>}>
                 <FunctionPlotCard
                   initialExpr={resolvedPlotExpr}
                   activePreset={activePlotPreset}
@@ -2098,14 +2098,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
           {boardMode === 'mindmap' && (
             <div style={{ maxWidth: 920, margin: '0 auto' }}>
-              <Suspense fallback={<div style={{ padding: 24, color: '#6b7280' }}>正在加载结构导图…</div>}>
+              <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在加载结构导图…</div>}>
                 <MindMapDrawioWorkbench compact subject={course.subject} externalMap={linkedMap} />
               </Suspense>
             </div>
           )}
 
           {boardMode === 'quiz' && (
-            <Suspense fallback={<div style={{ padding: 24, color: '#6b7280' }}>正在载入随堂检验…</div>}>
+            <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在载入随堂检验…</div>}>
               <WhiteboardQuizPane
                 courseId={course.id}
                 lecture={foundLecture}
@@ -2246,7 +2246,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 ⏭
               </button>
 
-              <span style={{ width: 1, height: 16, background: '#e5e7eb' }} />
+              <span style={{ width: 1, height: 16, background: 'var(--border-hairline)' }} />
 
               <button
                 type="button"
@@ -2283,7 +2283,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 字幕
               </button>
 
-              <span className="mono-num hk-hide-mobile" style={{ fontSize: 11, color: '#6b7280', padding: '0 4px' }}>
+              <span className="mono-num hk-hide-mobile" style={{ fontSize: 11, color: 'var(--ink-muted)', padding: '0 4px' }}>
                 {fmtTimer(elapsedSec)} / {foundLecture.duration_min}m
               </span>
 
@@ -2394,7 +2394,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
           {drawerTab === 'outline' ? (
             <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 4 }}>
                 <MathText text={foundLecture.summary || '点击下方步骤卡片即可跳转并点亮对应板书模块'} />
               </div>
               {lectureSteps.map((st) => {
@@ -2779,7 +2779,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                           height: 48,
                           borderRadius: 8,
                           overflow: 'hidden',
-                          border: '1px solid #cbd5e1',
+                          border: '1px solid var(--border-strong)',
                         }}
                       >
                         <img src={src} alt="待发送草稿图" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -2879,8 +2879,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       style={{
                         width: 28,
                         height: 28,
-                        color: listeningMic ? '#dc2626' : '#6b7280',
-                        borderColor: listeningMic ? '#fca5a5' : 'transparent',
+                        color: listeningMic ? 'var(--danger)' : 'var(--ink-muted)',
+                        borderColor: listeningMic ? 'var(--danger)' : 'transparent',
                       }}
                       title={listeningMic ? '停止语音输入' : '语音提问'}
                       onClick={handleToggleVoiceMic}

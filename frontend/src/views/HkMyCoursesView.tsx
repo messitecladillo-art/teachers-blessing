@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CourseRecord, WeeklyTracker } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import { useAutoDismiss } from '../utils/motion';
 
 interface HkMyCoursesViewProps {
   courses: CourseRecord[];
@@ -35,6 +36,8 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   const [menuId, setMenuId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  useAutoDismiss(deleteError, () => setDeleteError(''), 4500);
 
   useEffect(() => {
     if (!menuId) return;
@@ -60,13 +63,14 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
 
   const handleConfirmDelete = async (courseId: string) => {
     setDeletingId(courseId);
+    setDeleteError('');
     try {
       await apiJson(`/api/courses/${courseId}`, { method: 'DELETE' });
       setConfirmDeleteId(null);
       setMenuId(null);
       onCourseDeleted?.(courseId);
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : '删除课程失败，请稍后重试');
     } finally {
       setDeletingId(null);
     }
@@ -107,21 +111,21 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             type="button"
-            className={`hk-chip-btn ${filter === 'all' ? 'active' : ''}`}
+            className={`hk-chip-btn tabular-nums ${filter === 'all' ? 'active' : ''}`}
             onClick={() => setFilter('all')}
           >
             全部 ({tabCounts.all})
           </button>
           <button
             type="button"
-            className={`hk-chip-btn ${filter === 'in_progress' ? 'active' : ''}`}
+            className={`hk-chip-btn tabular-nums ${filter === 'in_progress' ? 'active' : ''}`}
             onClick={() => setFilter('in_progress')}
           >
             进行中 ({tabCounts.in_progress})
           </button>
           <button
             type="button"
-            className={`hk-chip-btn ${filter === 'completed' ? 'active' : ''}`}
+            className={`hk-chip-btn tabular-nums ${filter === 'completed' ? 'active' : ''}`}
             onClick={() => setFilter('completed')}
           >
             已完成 ({tabCounts.completed})
@@ -155,15 +159,21 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
         </div>
       </div>
 
+      {deleteError && (
+        <div className="callout-danger hk-stage-swap" style={{ marginBottom: 16, fontSize: 13 }}>
+          {deleteError}
+        </div>
+      )}
+
       {/* 2-Column Perforated Ticket Cards + Weekly Card */}
       <div className="hk-courses-grid">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div key={filter} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {visibleCourses.length === 0 ? (
             <div className="paper-folio" style={{ textAlign: 'center', padding: '42px 24px' }}>
               <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>
                 {hasActiveFilter ? '没有符合当前筛选条件的课程' : '暂无已加入课程'}
               </div>
-              <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 16 }}>
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 16 }}>
                 {hasActiveFilter
                   ? '可一键重置筛选与搜索词查看全部课程，或前往集市加入新专题'
                   : '可以从课程集市加入精品专题，或在首页输入目标创建新课程'}
@@ -198,9 +208,25 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
               const isCompleted = c.status === 'completed' || c.progress_pct >= 100;
               const targetLectureId = c.next_lecture?.id || c.last_lecture_id || c.units?.[0]?.lectures?.[0]?.id || '';
               return (
-                <div key={c.id} className="hk-ticket-card">
+                <div
+                  key={c.id}
+                  className="hk-ticket-card"
+                  style={menuId === c.id ? { zIndex: 30, transform: 'none' } : undefined}
+                >
                   {/* Left main ticket body -> Course Space */}
-                  <div className="hk-ticket-main" onClick={() => onOpenCourseSpace(c.id)}>
+                  <div
+                    className="hk-ticket-main"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenCourseSpace(c.id)}
+                    onKeyDown={(e) => {
+                      if ((e.target as HTMLElement | null)?.closest('[data-course-menu-root="true"]')) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenCourseSpace(c.id);
+                      }
+                    }}
+                  >
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginBottom: 4 }}>课程名称</div>
@@ -257,11 +283,14 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                               <span>打包导出整课</span>
                             </a>
                             {confirmDeleteId === c.id ? (
-                              <div style={{ display: 'flex', gap: 6, padding: '6px 8px', borderTop: '1px solid #eef0f3' }}>
+                              <div
+                                className="hk-inline-confirm"
+                                style={{ display: 'flex', gap: 6, padding: '6px 8px', borderTop: '1px solid var(--border-hairline)' }}
+                              >
                                 <button
                                   type="button"
-                                  className="btn btn-sm"
-                                  style={{ background: '#dc2626', color: '#fff', flex: 1, fontSize: 11.5 }}
+                                  className="btn btn-danger-soft btn-sm"
+                                  style={{ flex: 1, fontSize: 11.5 }}
                                   disabled={deletingId === c.id}
                                   onClick={() => handleConfirmDelete(c.id)}
                                 >
@@ -280,7 +309,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                               <button
                                 type="button"
                                 className="hk-popover-row"
-                                style={{ color: '#b91c1c', borderTop: '1px solid #eef0f3' }}
+                                style={{ color: 'var(--seal)', borderTop: '1px solid var(--border-hairline)' }}
                                 onClick={() => setConfirmDeleteId(c.id)}
                               >
                                 <span>删除课程</span>
@@ -308,7 +337,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                           style={{
                             width: '100%',
                             height: '100%',
-                            background: c.progress_pct >= 95 ? '#16a34a' : 'var(--accent)',
+                            background: c.progress_pct >= 95 ? 'var(--success)' : 'var(--accent)',
                             borderRadius: 999,
                             transformOrigin: 'left center',
                             transform: `scaleX(${Math.min(1, Math.max(0, c.progress_pct / 100))})`,
@@ -316,7 +345,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                           }}
                         />
                       </div>
-                      <span className="mono-num" style={{ fontSize: 12, color: '#6b7280', fontWeight: 600 }}>
+                      <span className="mono-num" style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
                         {c.progress_pct}%
                       </span>
                     </div>
@@ -325,9 +354,18 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                   {/* Right perforated ticket stub -> Direct to Whiteboard */}
                   <div
                     className="hk-ticket-stub"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       if (targetLectureId) onOpenWhiteboard(c.id, targetLectureId);
                       else onOpenCourseSpace(c.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (targetLectureId) onOpenWhiteboard(c.id, targetLectureId);
+                        else onOpenCourseSpace(c.id);
+                      }
                     }}
                   >
                     {isCompleted ? (
@@ -365,13 +403,13 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="paper-folio" style={{ padding: '18px 20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: 12.5, color: '#6b7280', fontWeight: 600 }}>本周</span>
+              <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>本周</span>
               <HkIcon name="calendar" size={16} />
             </div>
             <div className="tabular-nums" style={{ fontSize: 22, fontWeight: 700, color: 'var(--ink-primary)' }}>
               已学 {weeklyTracker?.total_sessions ?? 0} 个学习单元
             </div>
-            <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4, lineHeight: 1.5 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.5 }}>
               完成白板课堂或随堂测验即可累计本周学习节次。
             </div>
 
@@ -399,7 +437,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
 
             {weeklyTracker?.continue_learning && (
               <div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6 }}>从上次学到的地方继续</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 6 }}>从上次学到的地方继续</div>
                 <button
                   type="button"
                   className="hk-continue-card"

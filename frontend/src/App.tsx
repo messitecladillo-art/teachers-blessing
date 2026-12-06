@@ -161,6 +161,7 @@ export const App: React.FC = () => {
   const [externalDeckId, setExternalDeckId] = useState<string | null>(null);
   const [externalExamId, setExternalExamId] = useState<string | null>(null);
   const [externalExamView, setExternalExamView] = useState<'student' | 'teacher' | 'take' | 'edit'>('take');
+  const [externalReportId, setExternalReportId] = useState<string | null>(null);
   const [transferPayload, setTransferPayload] = useState<TeachingTransferPayload | null>(null);
 
   // Modals & Drawers
@@ -549,6 +550,17 @@ export const App: React.FC = () => {
         return;
       }
       if (art.category === 'docx_analytics' || art.module === 'analytics') {
+        let repId = typeof meta.report_id === 'string' ? meta.report_id : '';
+        if (!repId) {
+          try {
+            const repRes = await apiJson<{ reports: { id: string; artifact_id?: string }[] }>('/api/analytics/reports');
+            const matched = (repRes.reports || []).find((r) => r.artifact_id === art.id);
+            if (matched) repId = matched.id;
+          } catch {
+            /* ignore */
+          }
+        }
+        if (repId) setExternalReportId(repId);
         navigateTo('tool_analytics');
         return;
       }
@@ -630,6 +642,10 @@ export const App: React.FC = () => {
                 ? '返回学习动态'
                 : prevRoute === 'kb'
                 ? '返回知识库'
+                : prevRoute === 'history'
+                ? '返回历史记录'
+                : prevRoute === 'marketplace'
+                ? '返回课程集市'
                 : '返回首页'
             }
             onBackFromTool={() => navigateTo(prevRoute === route ? 'home' : prevRoute)}
@@ -893,6 +909,10 @@ export const App: React.FC = () => {
 
           {route === 'marketplace' && (
             <HkMarketplaceView
+              courses={courses}
+              onOpenExistingCourse={(course) => {
+                void openCourseSpace(course.id);
+              }}
               onCourseEnrolled={async (course) => {
                 await refreshCourses();
                 setActiveCourse(course);
@@ -924,8 +944,11 @@ export const App: React.FC = () => {
                   setExternalExamId(itemId);
                   setExternalExamView('take');
                 }
+                if (specRoute === 'tool_analytics' && itemId) {
+                  setExternalReportId(itemId);
+                }
                 if (specRoute === 'tool_tutor') {
-                  setTutorTab('errorbook');
+                  setTutorTab(itemId ? 'errorbook' : 'solve');
                 }
                 setPrevRoute('history');
                 setRoute(specRoute);
@@ -1021,6 +1044,8 @@ export const App: React.FC = () => {
 
             {route === 'tool_analytics' && (
               <AnalyticsWorkspace
+                externalReportId={externalReportId}
+                onConsumeExternalReport={() => setExternalReportId(null)}
                 onArtifactsChanged={refreshSystemAndArtifacts}
                 onOpenLinkedItem={handleOpenLinkedItem}
                 onExportAnalyticsToPpt={(title, subject, grade, material, domain, branch) =>

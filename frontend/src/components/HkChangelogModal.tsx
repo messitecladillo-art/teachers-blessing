@@ -22,14 +22,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.2"
+        aria-label="版本更新 · v7.3"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.2</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.2 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.3</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.3 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -38,21 +38,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 草稿与在线作答防丢失保护，切换刷新不丢进度</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程集市已入库状态直达与历史记录精准联动</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              首页建课、即时提问、题目答疑输入及在线试卷作答记录均自动实时暂存；即使临时切换页面查阅讲义或意外刷新，已写内容与所选答案都会原样保留。
+              课程集市自动识别已在课程库中的专题并显示实时学习进度，一键直达课程空间避免重复加入；历史记录与文件库支持精准打开指定学情报告，对话搜索覆盖会话正文。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 文件库直达编辑、错题本一键组卷与结课综合测评</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 白板随堂检验回看防丢、教案全章节精修与自动存稿</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              文件库与全局 Ctrl+K 搜索支持直接回到对应课件、教案、试卷与导图继续编辑或在线作答；错题本支持按当前筛选范围一键生成巩固卷；课程全部讲次掌握后可直接发起结课测评。
+              随堂检验中途回看对应板书再返回时完整保留已选答案，并提示未答题目数；教案编辑覆盖随堂练习与试讲核验清单全部六大板块，局部重写前自动保存未存修改。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 讲义章节精准定位、全键盘方向键导航与无感焦点归位</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 思维导图全操作撤销防丢与学情多学科自适应讲评</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              知识库检索命中可自动滚动高亮目标章节并一键复制或追问；学习日历支持一键回到今天；全站分段切换支持左右方向键切换，关闭弹窗自动回到原操作按钮。
+              思维导图支持跨分支虚线连线一键移除、未保存切换提醒与快捷键保存撤销；学情看板自动识别成绩单所属学科与学段生成讲评巩固包，深浅色视觉细节全面统一。
             </div>
           </div>
 

@@ -784,11 +784,15 @@ async def enroll_marketplace_course(req: EnrollReq) -> dict[str, Any]:
     else:
         topic = None
 
+    def _norm_t(s: str) -> str:
+        return re.sub(r"[\s的·：:—\-()（）]", "", str(s or "")).lower()
+
     with get_conn() as conn:
         existing_rows = conn.execute("SELECT * FROM courses").fetchall()
         target_title = spec["title"] if spec else (str(topic.get("title", "")).split("：")[0][:36] if topic else "")
+        target_norm = _norm_t(target_title)
         for er in existing_rows:
-            if target_title and er["title"] == target_title:
+            if target_norm and _norm_t(er["title"]) == target_norm:
                 if er["mode"] != desired_mode:
                     conn.execute(
                         "UPDATE courses SET mode = ?, updated_at = ? WHERE id = ?",

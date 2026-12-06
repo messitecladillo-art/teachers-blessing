@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 interface CopyActionBtnProps {
-  text: string;
+  text?: string;
+  getText?: () => string;
   label?: string;
   copiedLabel?: string;
   compact?: boolean;
@@ -11,6 +12,7 @@ interface CopyActionBtnProps {
 
 export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
   text,
+  getText,
   label = '复制',
   copiedLabel = '✓ 已复制',
   compact = false,
@@ -28,7 +30,8 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const clean = (text || '').trim();
+    const resolved = getText ? getText() : text || '';
+    const clean = resolved.trim();
     if (!clean) return;
     try {
       if (navigator.clipboard?.writeText) {

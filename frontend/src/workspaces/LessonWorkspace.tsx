@@ -4,6 +4,7 @@ import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, uploadSource
 import { ArtifactItem, LessonContent, LessonRecord, TeachingTransferPayload } from '../types';
 import { useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
 import {
@@ -109,6 +110,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [saveToast, setSaveToast] = useState('');
   const [pendingSwitchLesson, setPendingSwitchLesson] = useState<LessonRecord | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const hasSelectedLessonRef = useRef(false);
   useAutoDismiss(saveToast, () => setSaveToast(''), 4000);
 
   const isDirty = useMemo(() => {
@@ -120,7 +122,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     try {
       const res = await apiJson<{ lessons: LessonRecord[] }>('/api/lesson/list');
       setLessons(res.lessons);
-      if (!activeLesson && res.lessons.length > 0) {
+      if (!activeLesson && !externalLessonId && !hasSelectedLessonRef.current && res.lessons.length > 0) {
         setActiveLesson(res.lessons[0]);
         setDraft(res.lessons[0].content);
       }
@@ -138,11 +140,13 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
   useEffect(() => {
     if (!externalLessonId) return;
+    hasSelectedLessonRef.current = true;
     apiJson<{ lessons: LessonRecord[] }>('/api/lesson/list')
       .then((res) => {
         setLessons(res.lessons);
         const found = res.lessons.find((l) => l.id === externalLessonId);
         if (found) {
+          hasSelectedLessonRef.current = true;
           setActiveLesson(found);
           setDraft(found.content);
           setLatestArtifact(null);
@@ -211,6 +215,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           onStage: (_, msg) => setStageMsg(msg),
           onThinking: (d) => setThinkingText((p) => p + d),
           onResult: (data) => {
+            hasSelectedLessonRef.current = true;
             setActiveLesson(data.lesson);
             setDraft(data.lesson.content);
             setLatestArtifact(data.artifact);
@@ -276,6 +281,10 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
   const handleRewriteSection = async (sectionKey: string, instruction: string) => {
     if (!activeLesson || !instruction.trim()) return;
+    if (isDirty) {
+      const saved = await handleSaveEdits();
+      if (!saved) return;
+    }
     setRewritingKey(sectionKey);
     setErrorMsg('');
     try {
@@ -285,7 +294,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       );
       setDraft(res.content);
       setLatestArtifact(res.artifact);
-      const updatedLesson = { ...activeLesson, content: res.content, edit_count: res.edit_count };
+      const updatedLesson = { ...activeLesson, title: res.content.title, content: res.content, edit_count: res.edit_count };
       setActiveLesson(updatedLesson);
       setLessons((prev) => prev.map((l) => (l.id === updatedLesson.id ? updatedLesson : l)));
       setRewriteTarget(null);
@@ -303,6 +312,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   }, [activeLesson?.id, viewMode]);
 
   const applySwitchLesson = (target: LessonRecord) => {
+    hasSelectedLessonRef.current = true;
     setActiveLesson(target);
     setDraft(target.content);
     setLatestArtifact(null);
@@ -363,7 +373,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 const pr = DOMAIN_QUICK_PRESETS.find((x) => x.domainId === next.domainId);
                 if (pr && isStillPreset) setTopic(pr.topicTitle);
                 if (next.domainId === 'interdisciplinary') {
-                  setLessonType('跨学科主题学习 (45分钟)');
+                  setLessonType('跨学科项目式学习 (45分钟)');
                 }
               }}
             />
@@ -389,11 +399,19 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             <label className="field-label">课型设定</label>
             <select className="select" value={lessonType} onChange={(e) => setLessonType(e.target.value)}>
               <option value="师范生微格试讲 (15分钟)">师范生微格试讲 (15分钟)</option>
-              <option value="跨学科主题学习 PBL (45分钟)">跨学科主题学习 PBL (45分钟)</option>
+              <option value="跨学科项目式学习 (45分钟)">跨学科项目式学习 (45分钟)</option>
               <option value="新课标大单元教学设计">新课标大单元教学设计</option>
               <option value="45分钟新授课">45分钟新授课</option>
               <option value="专题复习与讲评课">专题复习与讲评课</option>
               <option value="实验探究课">实验探究课</option>
+              {![
+                '师范生微格试讲 (15分钟)',
+                '跨学科项目式学习 (45分钟)',
+                '新课标大单元教学设计',
+                '45分钟新授课',
+                '专题复习与讲评课',
+                '实验探究课',
+              ].includes(lessonType) && <option value={lessonType}>{lessonType}</option>}
             </select>
           </div>
 
@@ -417,11 +435,34 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           )}
 
           <div>
-            <label className="field-label">参考资料（支持 Word、PDF、课件或文稿）</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+              <label className="field-label" style={{ margin: 0 }}>参考资料（支持 Word、PDF、课件或文稿）</label>
+              {uploadedFilename && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '0 6px', fontSize: 11 }}
+                  onClick={() => {
+                    setUploadedFilename('');
+                    setSourceContext('');
+                  }}
+                >
+                  × 移除
+                </button>
+              )}
+            </div>
             <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
               <IconUploadCloud size={14} />
               {uploadedFilename ? `已导入：${uploadedFilename}` : '上传参考资料'}
-              <input type="file" hidden accept=".pdf,.docx,.pptx,.tex,.latex,.html,.zip,.md,.txt" onChange={handleFileUpload} />
+              <input
+                type="file"
+                hidden
+                accept=".pdf,.docx,.pptx,.tex,.latex,.html,.zip,.md,.txt"
+                onClick={(e) => {
+                  (e.currentTarget as HTMLInputElement).value = '';
+                }}
+                onChange={handleFileUpload}
+              />
             </label>
           </div>
 
@@ -556,6 +597,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
                     </button>
                   )}
+                  <CopyActionBtn
+                    label="复制全文"
+                    className="btn btn-surface btn-sm"
+                    getText={() => formatLessonForPpt(draft, domainId, branch)}
+                  />
                   {exportDownloadUrl && (
                     <a
                       href={resolveApiUrl(exportDownloadUrl)}
@@ -928,6 +974,108 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         />
                       </div>
                     </div>
+                  </div>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <label className="field-label" style={{ margin: 0 }}>五、随堂分层练习</label>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            exercises: [
+                              ...(draft.exercises || []),
+                              { tier: '巩固变式', question: '', solution: '' },
+                            ],
+                          })
+                        }
+                      >
+                        + 新增练习题
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {(draft.exercises || []).map((ex, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            padding: 10,
+                            borderRadius: 8,
+                            border: '1px solid var(--border-hairline)',
+                            background: 'var(--bg-subtle)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                            <input
+                              className="input"
+                              style={{ maxWidth: 160, fontSize: 12 }}
+                              value={ex.tier}
+                              placeholder="分层标签（如：基础巩固）"
+                              onChange={(e) => {
+                                const next = [...(draft.exercises || [])];
+                                next[i] = { ...next[i], tier: e.target.value };
+                                setDraft({ ...draft, exercises: next });
+                              }}
+                            />
+                            {(draft.exercises || []).length > 1 && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ fontSize: 11.5, color: 'var(--seal)' }}
+                                onClick={() => {
+                                  const next = (draft.exercises || []).filter((_, idx) => idx !== i);
+                                  setDraft({ ...draft, exercises: next });
+                                }}
+                              >
+                                删除此题
+                              </button>
+                            )}
+                          </div>
+                          <textarea
+                            className="textarea"
+                            rows={2}
+                            style={{ fontSize: 12.5 }}
+                            placeholder="练习题干…"
+                            value={ex.question}
+                            onChange={(e) => {
+                              const next = [...(draft.exercises || [])];
+                              next[i] = { ...next[i], question: e.target.value };
+                              setDraft({ ...draft, exercises: next });
+                            }}
+                          />
+                          <textarea
+                            className="textarea"
+                            rows={2}
+                            style={{ fontSize: 12.5 }}
+                            placeholder="参考解析…"
+                            value={ex.solution}
+                            onChange={(e) => {
+                              const next = [...(draft.exercises || [])];
+                              next[i] = { ...next[i], solution: e.target.value };
+                              setDraft({ ...draft, exercises: next });
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="field-label">六、试讲自查核验清单（每行一条）</label>
+                    <textarea
+                      className="textarea"
+                      rows={4}
+                      value={(draft.verification_checklist || []).join('\n')}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          verification_checklist: e.target.value.split('\n'),
+                        })
+                      }
+                    />
                   </div>
                 </div>
               )}

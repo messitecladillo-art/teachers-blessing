@@ -41,7 +41,28 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
 }) => {
   const quizItems = Array.isArray(lecture?.quiz_items) ? lecture.quiz_items : [];
   const lectureTitle = lecture?.title || '当前讲次';
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const storageKey = `ef_wb_quiz_v1_${courseId}_${lecture?.id || 'default'}`;
+
+  const readStoredAnswers = (key: string): Record<string, string> => {
+    try {
+      const raw = window.sessionStorage.getItem(key);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const clearStoredAnswers = (key: string) => {
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const [answers, setAnswers] = useState<Record<string, string>>(() => readStoredAnswers(storageKey));
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<LectureQuizSubmitResult | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -58,14 +79,27 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
     inFlightErrRef.current.clear();
     batchInFlightRef.current = false;
     savedErrRef.current.clear();
-    setAnswers({});
+    setAnswers(readStoredAnswers(storageKey));
     setResult(null);
     setErrorMsg('');
     setSavedErrIds({});
     setSavingErrIds({});
     setBatchSaving(false);
     setConfirmRetake(false);
-  }, [lecture?.id]);
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (result) return;
+    try {
+      if (Object.keys(answers).length === 0) {
+        window.sessionStorage.removeItem(storageKey);
+      } else {
+        window.sessionStorage.setItem(storageKey, JSON.stringify(answers));
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [answers, result, storageKey]);
 
   useEffect(() => {
     if (!result) return;
@@ -202,6 +236,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
         }
       );
       setResult(res);
+      clearStoredAnswers(storageKey);
       savedErrRef.current.clear();
       setSavedErrIds({});
       if (res.course) onCourseUpdated(res.course);
@@ -228,6 +263,23 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
       setSubmitting(false);
     }
   };
+
+  const answeredCount = quizItems.filter((q) => Boolean(answers[q.id])).length;
+  const unansweredCount = Math.max(0, quizItems.length - answeredCount);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (!result && !submitting && answeredCount > 0) {
+          e.preventDefault();
+          void handleSubmit();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, submitting, answeredCount, answers, lecture?.id]);
 
   return (
     <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -306,19 +358,15 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {wrongPairs.length > 0 && (
+            {unsavedWrongPairs.length > 0 && (
               <button
                 type="button"
-                className={`btn btn-sm ${unsavedWrongPairs.length === 0 ? 'btn-surface' : 'btn-primary'}`}
-                disabled={batchSaving || anySingleSaving || unsavedWrongPairs.length === 0}
+                className="btn btn-primary btn-sm"
+                disabled={batchSaving || anySingleSaving}
                 onClick={handleBatchSaveWrong}
                 data-testid="wb-save-all-err-btn"
               >
-                {unsavedWrongPairs.length === 0
-                  ? '✓ 已入错题本'
-                  : batchSaving
-                  ? '正在收录错题…'
-                  : '一键收录错题'}
+                {batchSaving ? '正在收录错题…' : '一键补录错题'}
               </button>
             )}
             {confirmRetake ? (
@@ -328,6 +376,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                   className="btn btn-danger-soft btn-sm"
                   onClick={() => {
                     savedErrRef.current.clear();
+                    clearStoredAnswers(storageKey);
                     setConfirmRetake(false);
                     setResult(null);
                     setAnswers({});
@@ -524,11 +573,16 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
           })}
 
           {!result && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <span className="tabular-nums" style={{ fontSize: 12.5, color: unansweredCount > 0 && answeredCount > 0 ? 'var(--warn)' : 'var(--ink-muted)' }}>
+                已答 {answeredCount} / {quizItems.length} 题
+                {unansweredCount > 0 && answeredCount > 0 ? `（尚有 ${unansweredCount} 题未选）` : ''}
+              </span>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={submitting || Object.keys(answers).length === 0}
+                disabled={submitting || answeredCount === 0}
+                title="快捷键 Ctrl+Enter"
                 onClick={handleSubmit}
                 data-testid="wb-submit-quiz-btn"
               >

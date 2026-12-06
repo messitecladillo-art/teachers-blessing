@@ -130,6 +130,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   const [maps, setMaps] = useState<MindMapRecord[]>([]);
   const [activeMap, setActiveMap] = useState<MindMapRecord | null>(null);
   const [draftGraph, setDraftGraph] = useState<MindMapGraph | null>(null);
+  const [savedGraphBaseline, setSavedGraphBaseline] = useState<MindMapGraph | null>(null);
+  const [pendingSwitchMap, setPendingSwitchMap] = useState<MindMapRecord | null>(null);
   const [selectedId, setSelectedId] = useState<string>('n_root');
   const [linkTargetId, setLinkTargetId] = useState<string>('');
   const [genTopic, setGenTopic] = useState('导数的跨学科应用与极值边界');
@@ -137,20 +139,9 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
+  const editUndoKeyRef = useRef<string>('');
   useAutoDismiss(toast, () => setToast(''), 3800);
-
-  // Engine mode: built-in fast vector SVG vs embedded external editor
-  const [engineMode, setEngineMode] = useState<'local' | 'drawio'>('local');
-  const [drawioReady, setDrawioReady] = useState(false);
-  const [drawioOfflineWarn, setDrawioOfflineWarn] = useState(false);
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const activeMapRef = useRef<MindMapRecord | null>(activeMap);
-  const drawioReadyRef = useRef<boolean>(drawioReady);
-  const loadedDrawioMapIdRef = useRef<string>('');
-  const onArtifactsChangedRef = useRef(onArtifactsChanged);
-  activeMapRef.current = activeMap;
-  drawioReadyRef.current = drawioReady;
-  onArtifactsChangedRef.current = onArtifactsChanged;
 
   const rawSvgUid = useId();
   const cleanSvgUid = rawSvgUid.replace(/:/g, '');
@@ -169,15 +160,31 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   const [undoStack, setUndoStack] = useState<MindMapGraph[]>([]);
   const [confirmDeleteNodeId, setConfirmDeleteNodeId] = useState<string | null>(null);
 
+  const isDirty = useMemo(() => {
+    if (!activeMap || !draftGraph || !savedGraphBaseline) return false;
+    return JSON.stringify(draftGraph) !== JSON.stringify(savedGraphBaseline);
+  }, [activeMap, draftGraph, savedGraphBaseline]);
+
+  const applyActiveMap = (target: MindMapRecord, toastText = '') => {
+    const laidOut = computeClientLayout(target.graph);
+    setActiveMap(target);
+    setDraftGraph(laidOut);
+    setSavedGraphBaseline(laidOut);
+    setSelectedId(target.graph.nodes?.[0]?.id || 'n_root');
+    setPendingSwitchMap(null);
+    setUndoStack([]);
+    setConfirmDeleteNodeId(null);
+    editUndoKeyRef.current = '';
+    setErrMsg('');
+    setToast(toastText);
+  };
+
   const loadMaps = async () => {
     try {
       const res = await apiJson<{ mindmaps: MindMapRecord[] }>('/api/mindmap/list');
       setMaps(res.mindmaps || []);
       if (!activeMap && res.mindmaps?.length) {
-        const first = res.mindmaps[0];
-        setActiveMap(first);
-        setDraftGraph(computeClientLayout(first.graph));
-        setSelectedId(first.graph.nodes[0]?.id || 'n_root');
+        applyActiveMap(res.mindmaps[0]);
       }
     } catch {
       /* ignore */
@@ -185,100 +192,16 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   };
 
   useEffect(() => {
-    loadMaps();
+    void loadMaps();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!externalMap) return;
-    setActiveMap(externalMap);
-    setDraftGraph(computeClientLayout(externalMap.graph));
-    setSelectedId(externalMap.graph.nodes?.[0]?.id || 'n_root');
+    applyActiveMap(externalMap, `已载入导图《${externalMap.title}》`);
     setMaps((prev) => [externalMap, ...prev.filter((m) => m.id !== externalMap.id)]);
-    setToast(`已载入导图《${externalMap.title}》`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalMap]);
-
-  // External diagram iframe postMessage bridge (stabilized via refs so autosave doesn't reset listener)
-  useEffect(() => {
-    if (engineMode !== 'drawio') {
-      drawioReadyRef.current = false;
-      loadedDrawioMapIdRef.current = '';
-      setDrawioReady(false);
-      setDrawioOfflineWarn(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      if (!drawioReadyRef.current) {
-        setDrawioOfflineWarn(true);
-      }
-    }, 6500);
-
-    const onMsg = async (evt: MessageEvent) => {
-      if (!iframeRef.current || evt.source !== iframeRef.current.contentWindow) return;
-      let msg: { event?: string; xml?: string; exit?: boolean } | null = null;
-      try {
-        msg = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
-      } catch {
-        return;
-      }
-      if (!msg?.event) return;
-
-      const curMap = activeMapRef.current;
-      if (msg.event === 'init') {
-        drawioReadyRef.current = true;
-        setDrawioReady(true);
-        setDrawioOfflineWarn(false);
-        loadedDrawioMapIdRef.current = curMap?.id || '';
-        iframeRef.current.contentWindow?.postMessage(
-          JSON.stringify({
-            action: 'load',
-            autosave: 1,
-            xml: curMap?.drawio_xml || '',
-          }),
-          '*'
-        );
-      } else if ((msg.event === 'save' || msg.event === 'autosave') && msg.xml && curMap) {
-        try {
-          const res = await apiJson<{ mindmap: MindMapRecord }>(`/api/mindmap/${curMap.id}`, {
-            method: 'PUT',
-            body: JSON.stringify({ drawio_xml: msg.xml }),
-          });
-          activeMapRef.current = res.mindmap;
-          loadedDrawioMapIdRef.current = res.mindmap.id;
-          setActiveMap(res.mindmap);
-          setMaps((prev) => prev.map((m) => (m.id === res.mindmap.id ? res.mindmap : m)));
-          setDraftGraph(computeClientLayout(res.mindmap.graph));
-          setToast('画布修改已同步保存');
-          onArtifactsChangedRef.current?.();
-        } catch (err) {
-          if (msg.event === 'save') {
-            setErrMsg(err instanceof Error ? err.message : '保存画布失败');
-          }
-        }
-        if (msg.exit) setEngineMode('local');
-      } else if (msg.event === 'exit') {
-        setEngineMode('local');
-      }
-    };
-    window.addEventListener('message', onMsg);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('message', onMsg);
-    };
-  }, [engineMode]);
-
-  useEffect(() => {
-    if (engineMode !== 'drawio' || !drawioReadyRef.current || !activeMap) return;
-    if (loadedDrawioMapIdRef.current === activeMap.id) return;
-    loadedDrawioMapIdRef.current = activeMap.id;
-    iframeRef.current?.contentWindow?.postMessage(
-      JSON.stringify({
-        action: 'load',
-        autosave: 1,
-        xml: activeMap.drawio_xml || '',
-      }),
-      '*'
-    );
-  }, [engineMode, activeMap]);
 
   const hiddenIds = useMemo(() => {
     const hidden = new Set<string>();
@@ -331,11 +254,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
         {
           onStage: (_, m) => setToast(m),
           onResult: (data) => {
-            setActiveMap(data.mindmap);
-            setDraftGraph(computeClientLayout(data.mindmap.graph));
+            applyActiveMap(data.mindmap, `已生成导图《${data.mindmap.title}》`);
             setMaps((prev) => [data.mindmap, ...prev.filter((m) => m.id !== data.mindmap.id)]);
-            setSelectedId(data.mindmap.graph.nodes[0]?.id || 'n_root');
-            setToast(`已生成导图《${data.mindmap.title}》`);
             onArtifactsChanged?.();
           },
           onError: (m) => setErrMsg(m),
@@ -348,8 +268,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     }
   };
 
-  const handleSaveMap = async () => {
-    if (!activeMap || !draftGraph) return;
+  const handleSaveMap = async (): Promise<boolean> => {
+    if (!activeMap || !draftGraph) return false;
     setSaving(true);
     setErrMsg('');
     try {
@@ -358,18 +278,23 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
         body: JSON.stringify({ graph: draftGraph }),
       });
       setActiveMap(res.mindmap);
+      setSavedGraphBaseline(draftGraph);
+      editUndoKeyRef.current = '';
       setMaps((prev) => prev.map((m) => (m.id === res.mindmap.id ? res.mindmap : m)));
       setToast('导图修改已保存');
       onArtifactsChanged?.();
+      return true;
     } catch (e) {
       setErrMsg(e instanceof Error ? e.message : '保存失败');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleImportDrawio = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     try {
       const xml = await file.text();
@@ -377,13 +302,13 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
         method: 'POST',
         body: JSON.stringify({ filename: file.name, xml_content: xml, subject }),
       });
-      setActiveMap(res.mindmap);
-      setDraftGraph(computeClientLayout(res.mindmap.graph));
+      applyActiveMap(res.mindmap, `已导入文件《${file.name}》`);
       setMaps((prev) => [res.mindmap, ...prev]);
-      setToast(`已导入文件《${file.name}》`);
       onArtifactsChanged?.();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : '导入失败');
+    } finally {
+      inputEl.value = '';
     }
   };
 
@@ -400,7 +325,10 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
 
   const handleDownloadSvg = () => {
     if (!svgRef.current || !activeMap) return;
-    const xml = new XMLSerializer().serializeToString(svgRef.current);
+    const rawXml = new XMLSerializer().serializeToString(svgRef.current);
+    const xml = rawXml
+      .replace(/var\(--border-strong\)/g, '#D5CEC0')
+      .replace(/var\(--bg-elevated\)/g, '#FDFCF9');
     const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -410,8 +338,53 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const mutateNode = (id: string, patch: Partial<MindMapNode>) => {
+  const pushUndo = (prevGraph: MindMapGraph) => {
+    setUndoStack((prev) => [...prev.slice(-14), prevGraph]);
+  };
+
+  const handleUndo = () => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      if (last) {
+        setDraftGraph(last);
+        editUndoKeyRef.current = '';
+      }
+      return prev.slice(0, -1);
+    });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (activeMap && draftGraph && isDirty && !saving) {
+          e.preventDefault();
+          void handleSaveMap();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const tag = (document.activeElement?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMap, draftGraph, isDirty, saving, undoStack.length]);
+
+  const mutateNode = (id: string, patch: Partial<MindMapNode>, snapshotKey?: string) => {
     if (!draftGraph) return;
+    if (snapshotKey && editUndoKeyRef.current !== `${id}:${snapshotKey}`) {
+      pushUndo(draftGraph);
+      editUndoKeyRef.current = `${id}:${snapshotKey}`;
+    } else if (!snapshotKey) {
+      pushUndo(draftGraph);
+    }
     const updated: MindMapGraph = {
       ...draftGraph,
       nodes: draftGraph.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
@@ -424,6 +397,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
 
   const handleAddChild = (asSibling = false) => {
     if (!draftGraph || !selectedNode) return;
+    pushUndo(draftGraph);
+    editUndoKeyRef.current = '';
     const parentId = asSibling ? (selectedNode.parent_id || selectedNode.id) : selectedNode.id;
     const parent = draftGraph.nodes.find((n) => n.id === parentId) || draftGraph.nodes[0];
     const nid = `n_${Date.now().toString(36).slice(-5)}`;
@@ -450,7 +425,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     if (!draftGraph) return;
     const target = draftGraph.nodes.find((n) => n.id === id);
     if (!target || target.level === 0 || !target.parent_id) return;
-    setUndoStack((prev) => [...prev.slice(-14), draftGraph]);
+    pushUndo(draftGraph);
+    editUndoKeyRef.current = '';
     const toRemove = new Set<string>([id]);
     let changed = true;
     while (changed) {
@@ -473,6 +449,17 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
 
   const handleAddCrossLink = () => {
     if (!draftGraph || !selectedNode || !linkTargetId || linkTargetId === selectedNode.id) return;
+    const exists = (draftGraph.cross_links || []).some(
+      (c) =>
+        (c.source === selectedNode.id && c.target === linkTargetId) ||
+        (c.source === linkTargetId && c.target === selectedNode.id)
+    );
+    if (exists) {
+      setLinkTargetId('');
+      return;
+    }
+    pushUndo(draftGraph);
+    editUndoKeyRef.current = '';
     const cid = `cl_${Date.now().toString(36).slice(-4)}`;
     setDraftGraph({
       ...draftGraph,
@@ -482,6 +469,16 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
       ],
     });
     setLinkTargetId('');
+  };
+
+  const handleRemoveCrossLink = (linkId: string) => {
+    if (!draftGraph) return;
+    pushUndo(draftGraph);
+    editUndoKeyRef.current = '';
+    setDraftGraph({
+      ...draftGraph,
+      cross_links: (draftGraph.cross_links || []).filter((c) => c.id !== linkId),
+    });
   };
 
   const svgHeight = compact ? 370 : 500;
@@ -497,12 +494,12 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             value={activeMap?.id || ''}
             onChange={(e) => {
               const found = maps.find((m) => m.id === e.target.value);
-              if (found) {
-                setActiveMap(found);
-                setDraftGraph(computeClientLayout(found.graph));
-                setSelectedId(found.graph.nodes[0]?.id || 'n_root');
-                setErrMsg('');
-                setToast('');
+              if (found && found.id !== activeMap?.id) {
+                if (isDirty) {
+                  setPendingSwitchMap(found);
+                  return;
+                }
+                applyActiveMap(found);
               }
             }}
             data-testid="mindmap-selector"
@@ -513,6 +510,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               </option>
             ))}
           </select>
+          {isDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
 
         </div>
 
@@ -521,13 +519,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => {
-                const last = undoStack[undoStack.length - 1];
-                if (last) {
-                  setDraftGraph(last);
-                  setUndoStack((prev) => prev.slice(0, -1));
-                }
-              }}
+              title="快捷键 Ctrl+Z"
+              onClick={handleUndo}
             >
               ↶ 撤销
             </button>
@@ -536,14 +529,15 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             <>
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className={`btn btn-sm ${isDirty ? 'btn-primary' : 'btn-surface'}`}
                 disabled={saving}
-                onClick={handleSaveMap}
+                title="快捷键 Ctrl+S"
+                onClick={() => void handleSaveMap()}
                 data-testid="btn-save-mindmap"
               >
                 <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存'}
               </button>
-              {engineMode === 'local' && draftGraph && (
+              {draftGraph && (
                 <button type="button" className="btn btn-surface btn-sm" onClick={handleDownloadSvg}>
                   <IconDownloadBox size={13} /> 导出图片
                 </button>
@@ -565,6 +559,40 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
         </div>
       </div>
 
+      {pendingSwitchMap && (
+        <div className="callout-warn hk-stage-swap" style={{ padding: '8px 12px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <span style={{ fontWeight: 700 }}>当前导图有未保存修改，切换前如何处理？</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={saving}
+              onClick={async () => {
+                const target = pendingSwitchMap;
+                const ok = await handleSaveMap();
+                if (ok && target) applyActiveMap(target);
+              }}
+            >
+              保存并切换
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-soft btn-sm"
+              onClick={() => applyActiveMap(pendingSwitchMap)}
+            >
+              放弃修改
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setPendingSwitchMap(null)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Mindmap Generator Row */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <input
@@ -572,7 +600,13 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
           style={{ flex: 1, minWidth: 220, padding: '6px 10px', fontSize: 12.5 }}
           value={genTopic}
           onChange={(e) => setGenTopic(e.target.value)}
-          placeholder="输入主题或知识点，一键生成思维导图…"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && genTopic.trim() && !generating) {
+              e.preventDefault();
+              void handleGenerateAiMap();
+            }
+          }}
+          placeholder="输入主题或知识点，按回车一键生成思维导图…"
           data-testid="mindmap-ai-topic-input"
         />
         <button
@@ -586,14 +620,19 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
           {generating ? '生成中…' : '生成导图'}
         </button>
 
-        {engineMode === 'local' && draftGraph && (
+        {draftGraph && (
           <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             {(['mindmap_lr', 'tree_right', 'free'] as const).map((ly) => (
               <button
                 key={ly}
                 type="button"
                 className={`btn btn-sm ${draftGraph.layout === ly ? 'btn-primary' : 'btn-surface'}`}
-                onClick={() => setDraftGraph(computeClientLayout({ ...draftGraph, layout: ly }))}
+                onClick={() => {
+                  if (draftGraph.layout === ly) return;
+                  pushUndo(draftGraph);
+                  editUndoKeyRef.current = '';
+                  setDraftGraph(computeClientLayout({ ...draftGraph, layout: ly }));
+                }}
               >
                 {ly === 'mindmap_lr' ? '双向发散' : ly === 'tree_right' ? '向右逻辑树' : '自由拖拽'}
               </button>
@@ -651,6 +690,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 touchAction: 'none',
               }}
               onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
                 if ((e.target as SVGElement).tagName.toLowerCase() === 'svg' || (e.target as SVGElement).dataset.bg === '1') {
                   e.currentTarget.setPointerCapture?.(e.pointerId);
                   setDragState({ kind: 'pan', startX: e.clientX, startY: e.clientY, origPanX: pan.x, origPanY: pan.y });
@@ -680,12 +720,22 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                   });
                 }
               }}
-              onPointerUp={() => setDragState(null)}
-              onPointerCancel={() => setDragState(null)}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setDragState(null);
+              }}
+              onPointerCancel={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setDragState(null);
+              }}
             >
               <defs>
                 <pattern id={gridPatternId} width="24" height="24" patternUnits="userSpaceOnUse">
-                  <circle cx="12" cy="12" r="0.9" fill="#D5CEC0" />
+                  <circle cx="12" cy="12" r="0.9" fill="var(--border-strong)" />
                 </pattern>
                 <marker id={arrowMarkerId} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#B43B2A" />
@@ -770,10 +820,20 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                         transition: dragState ? 'none' : 'transform 200ms var(--ease-out-expo)',
                       }}
                       onPointerDown={(e) => {
+                        if (e.pointerType === 'mouse' && e.button !== 0) return;
                         e.stopPropagation();
+                        svgRef.current?.setPointerCapture?.(e.pointerId);
                         setSelectedId(n.id);
                         setConfirmDeleteNodeId(null);
                         setDragState({ kind: 'node', nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: nx, origY: ny, moved: false });
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedId(n.id);
+                        window.requestAnimationFrame(() => {
+                          labelInputRef.current?.focus();
+                          labelInputRef.current?.select();
+                        });
                       }}
                     >
                       {isSel && (
@@ -818,7 +878,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                             mutateNode(n.id, { collapsed: !n.collapsed });
                           }}
                         >
-                          <circle r="8.5" fill="#FDFCF9" stroke={st.stroke} strokeWidth="1.2" />
+                          <circle r="8.5" fill="var(--bg-elevated)" stroke={st.stroke} strokeWidth="1.2" />
                           <text x="0" y="3.5" fontSize="10" fontWeight="700" fill={st.stroke} textAnchor="middle">
                             {n.collapsed ? `+${cCount}` : '−'}
                           </text>
@@ -894,10 +954,11 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
 
               <div className="hk-mindmap-inspector-grid">
                 <input
+                  ref={labelInputRef}
                   className="input"
                   style={{ padding: '5px 9px', fontSize: 12.5 }}
                   value={selectedNode.label}
-                  onChange={(e) => mutateNode(selectedNode.id, { label: e.target.value })}
+                  onChange={(e) => mutateNode(selectedNode.id, { label: e.target.value }, 'label')}
                   placeholder="节点标题"
                   data-testid="mindmap-node-label-input"
                 />
@@ -936,11 +997,40 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 </div>
               </div>
 
+              {(() => {
+                const nodeLinks = (draftGraph?.cross_links || []).filter(
+                  (lk) => lk.source === selectedNode.id || lk.target === selectedNode.id
+                );
+                if (nodeLinks.length === 0) return null;
+                return (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>已建立虚线关联：</span>
+                    {nodeLinks.map((lk) => {
+                      const otherId = lk.source === selectedNode.id ? lk.target : lk.source;
+                      const otherNode = draftGraph?.nodes.find((n) => n.id === otherId);
+                      return (
+                        <button
+                          key={lk.id}
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          style={{ padding: '2px 8px', fontSize: 11.5, gap: 4 }}
+                          title="点击断开此跨分支虚线关联"
+                          onClick={() => handleRemoveCrossLink(lk.id)}
+                        >
+                          <span>⇄ {(otherNode?.label || '关联节点').slice(0, 14)}</span>
+                          <span style={{ color: 'var(--seal)', fontWeight: 700 }}>×</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
               <input
                 className="input"
                 style={{ padding: '5px 9px', fontSize: 12 }}
                 value={selectedNode.note || ''}
-                onChange={(e) => mutateNode(selectedNode.id, { note: e.target.value })}
+                onChange={(e) => mutateNode(selectedNode.id, { note: e.target.value }, 'note')}
                 placeholder="补充节点公式或文字说明…"
               />
             </div>

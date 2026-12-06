@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
 import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { cleanUserFacingText, useAutoDismiss } from '../utils/motion';
 import {
@@ -18,6 +19,8 @@ import {
 } from '../components/EduIcons';
 
 interface AnalyticsWorkspaceProps {
+  externalReportId?: string | null;
+  onConsumeExternalReport?: () => void;
   onArtifactsChanged: () => void;
   onExportAnalyticsToPpt: (
     title: string,
@@ -29,6 +32,47 @@ interface AnalyticsWorkspaceProps {
   ) => void;
   onCreateRemediationQuiz?: (weakTopics: string[]) => void | Promise<void>;
   onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+}
+
+function inferReportSubjectAndGrade(reportTitle: string, datasetName = ''): {
+  subject: string;
+  gradeLevel: string;
+  domain: string;
+  branch: string;
+} {
+  const hay = `${reportTitle || ''} ${datasetName || ''}`;
+  let gradeLevel = '通用年级';
+  const gradeMatch = hay.match(/(高[一二三]|初[一二三]|[一二三四五六七八九]年级|大[一二三四]|大学|研究生)/);
+  if (gradeMatch) {
+    const g = gradeMatch[1];
+    gradeLevel = g.endsWith('年级') || g === '大学' || g === '研究生' ? g : `${g}年级`;
+  }
+  const prefix = gradeLevel.startsWith('高') ? '高中' : gradeLevel.startsWith('初') ? '初中' : '';
+  if (/数学|导数|函数|几何|数列|微积分|概率|代数/.test(hay)) {
+    return { subject: `${prefix || '学科'}数学`, gradeLevel, domain: 'math', branch: '初等与高中数学' };
+  }
+  if (/物理|力学|电磁|动量|光学|天体/.test(hay)) {
+    return { subject: `${prefix || '学科'}物理`, gradeLevel, domain: 'physics', branch: '经典力学与运动学' };
+  }
+  if (/化学|反应|有机|电化学|溶液/.test(hay)) {
+    return { subject: `${prefix || '学科'}化学`, gradeLevel, domain: 'chemistry', branch: '化学反应原理与平衡' };
+  }
+  if (/生物|遗传|细胞|生态/.test(hay)) {
+    return { subject: `${prefix || '学科'}生物`, gradeLevel, domain: 'biology', branch: '细胞与分子生物学' };
+  }
+  if (/算法|编程|Python|信息|计算机|数据/.test(hay)) {
+    return { subject: '信息科技与算法', gradeLevel, domain: 'cs_ai', branch: '算法设计与数据结构' };
+  }
+  if (/语文|古诗|文言|阅读|写作|英语|词汇|语法|历史|地理|政治/.test(hay)) {
+    const subMatch = hay.match(/(语文|英语|历史|地理|政治)/);
+    return {
+      subject: subMatch ? `${prefix}${subMatch[1]}` : '人文社科',
+      gradeLevel,
+      domain: 'humanities',
+      branch: '汉语言文学与古诗文',
+    };
+  }
+  return { subject: '学科教学分析', gradeLevel: gradeLevel === '通用年级' ? '班级讲评' : gradeLevel, domain: 'pedagogy', branch: '教育测量与学情增值评价' };
 }
 
 function getDiagActionLabel(kind: AgentLinkedItem['kind']): string {
@@ -57,7 +101,7 @@ function formatAnalyticsForPpt(report: AnalyticsReport): string {
   const n = report.ai_narrative;
   const lines: string[] = [
     `# ${report.title}`,
-    `- 样本人数：N = ${s.student_count}｜满分：${s.full_score} 分`,
+    `- 样本人数：共 ${s.student_count} 人｜满分：${s.full_score} 分`,
     `- 平均分：${s.summary.mean}｜中位数：${s.summary.median}｜标准差：${s.summary.std}`,
     `- 及格率：${s.summary.pass_rate}%｜优秀率：${s.summary.excellent_rate}%`,
     '',
@@ -66,7 +110,7 @@ function formatAnalyticsForPpt(report: AnalyticsReport): string {
     '',
     '## 二、各题知识点掌握度与区分度',
     ...(s.item_metrics || []).map(
-      (m) => `- ${m.item}：均分 ${m.mean_score}/${m.full_score}，掌握率 ${m.mastery_pct}%，区分度 D=${m.discrimination}`
+      (m) => `- ${m.item}：均分 ${m.mean_score}/${m.full_score}，掌握率 ${m.mastery_pct}%，区分度 ${m.discrimination}`
     ),
     '',
     '## 三、学情整体判断与薄弱归因',
@@ -89,6 +133,8 @@ interface DesensPreview {
 }
 
 export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
+  externalReportId,
+  onConsumeExternalReport,
   onArtifactsChanged,
   onExportAnalyticsToPpt,
   onCreateRemediationQuiz,
@@ -97,6 +143,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [reports, setReports] = useState<AnalyticsReport[]>([]);
   const [activeReport, setActiveReport] = useState<AnalyticsReport | null>(null);
   const [loadingReports, setLoadingReports] = useState(true);
+  const hasSelectedReportRef = useRef(false);
 
   const [title, setTitle] = useState('高二数学《导数与极值》单元测验学情诊断');
   const [datasetName, setDatasetName] = useState('高二导数单元测验_48人明细');
@@ -112,6 +159,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [teacherNote, setTeacherNote] = useState('');
   const [savingReview, setSavingReview] = useState(false);
   const [creatingRemediation, setCreatingRemediation] = useState(false);
+  const [pendingSwitchReport, setPendingSwitchReport] = useState<AnalyticsReport | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
@@ -135,7 +183,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         apiJson<{ dataset_name: string; csv_text: string }>('/api/analytics/sample-csv'),
       ]);
       setReports(repRes.reports);
-      if (!activeReport && repRes.reports.length > 0) {
+      if (!activeReport && !externalReportId && !hasSelectedReportRef.current && repRes.reports.length > 0) {
         const first = repRes.reports[0];
         setActiveReport(first);
         setReviewChecked(first.teacher_reviewed);
@@ -159,6 +207,35 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     void loadInitial();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!externalReportId) return;
+    hasSelectedReportRef.current = true;
+    apiJson<{ reports: AnalyticsReport[] }>('/api/analytics/reports')
+      .then((res) => {
+        const list = res.reports || [];
+        setReports(list);
+        const found = list.find((r) => r.id === externalReportId) || list[0];
+        if (found) {
+          diagAbortRef.current?.abort();
+          setPendingSwitchReport(null);
+          setActiveReport(found);
+          setReviewChecked(found.teacher_reviewed);
+          setTeacherNote(found.teacher_note || '');
+          setDiagLoopStage('');
+          setDiagLoopTraces([]);
+          setDiagLoopItems([]);
+          setErrorMsg('');
+          setToastMsg('');
+        }
+      })
+      .catch((err) => {
+        setErrorMsg(err instanceof Error ? err.message : '加载指定学情档案失败');
+      })
+      .finally(() => {
+        onConsumeExternalReport?.();
+      });
+  }, [externalReportId, onConsumeExternalReport]);
 
   const handleLoadSample = async () => {
     setErrorMsg('');
@@ -191,20 +268,6 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       setPreview(pv);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '读取成绩表格并执行脱敏预览失败');
-    }
-  };
-
-  const handlePreviewDesens = async () => {
-    if (!csvText.trim()) return;
-    setErrorMsg('');
-    try {
-      const pv = await apiJson<DesensPreview>('/api/analytics/desensitize-preview', {
-        method: 'POST',
-        body: JSON.stringify({ csv_text: csvText }),
-      });
-      setPreview(pv);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '脱敏预览检验失败');
     }
   };
 
@@ -249,6 +312,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           onStage: (_, msg) => setStageMsg(msg),
           onThinking: (d) => setThinkingText((p) => p + d),
           onResult: (data) => {
+            hasSelectedReportRef.current = true;
+            setPendingSwitchReport(null);
             setActiveReport(data.report);
             setReviewChecked(data.report.teacher_reviewed);
             setTeacherNote(data.report.teacher_note || '');
@@ -284,8 +349,10 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setToastMsg('教师复核签章已更新至 Word 报告。');
       onArtifactsChanged();
+      return true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存复核签章失败');
+      return false;
     } finally {
       setSavingReview(false);
     }
@@ -342,13 +409,14 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     setToastMsg('');
 
     try {
+      const inferred = inferReportSubjectAndGrade(activeReport.title, activeReport.dataset_name || datasetName);
       await postEventStream(
         '/api/agent/diagnostic-loop',
         {
           source_type: 'analytics',
           title: activeReport.title,
-          subject: '高中数学',
-          grade_level: '高二年级',
+          subject: inferred.subject,
+          grade_level: inferred.gradeLevel,
           weak_topics: targetTopics,
           summary_context: activeReport.ai_narrative.overall_diagnosis,
           daily_minutes: 35,
@@ -372,16 +440,16 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
             setDiagLoopStage(String(data.summary || '✓ 已完成巩固卷、讲评课件与7日计划全闭环生成'));
             onArtifactsChanged();
           } else if (evt === 'error') {
-            setErrorMsg(String(data.message || '智能体闭环生成遇到异常'));
+            setErrorMsg(String(data.message || '考后巩固包生成遇到异常'));
           }
         },
         controller.signal
       );
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
-        setDiagLoopStage('已停止本次智能体闭环任务');
+        setDiagLoopStage('已停止生成');
       } else {
-        setErrorMsg(err instanceof Error ? err.message : '智能体闭环执行失败');
+        setErrorMsg(err instanceof Error ? err.message : '考后巩固包生成失败');
       }
     } finally {
       if (diagAbortRef.current === controller) {
@@ -395,6 +463,38 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     ? Math.max(1, ...activeReport.stats.distribution.map((d) => d.count))
     : 1;
   const totalStudents = activeReport?.stats.student_count || 1;
+  const isReviewDirty = Boolean(
+    activeReport &&
+      (reviewChecked !== activeReport.teacher_reviewed || teacherNote !== (activeReport.teacher_note || ''))
+  );
+
+  const applySwitchReport = (rep: AnalyticsReport) => {
+    hasSelectedReportRef.current = true;
+    diagAbortRef.current?.abort();
+    setPendingSwitchReport(null);
+    setActiveReport(rep);
+    setReviewChecked(rep.teacher_reviewed);
+    setTeacherNote(rep.teacher_note || '');
+    setDiagLoopStage('');
+    setDiagLoopTraces([]);
+    setDiagLoopItems([]);
+    setErrorMsg('');
+    setToastMsg('');
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (activeReport && isReviewDirty && !savingReview) {
+          e.preventDefault();
+          void handleSaveReview();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeReport, isReviewDirty, savingReview, reviewChecked, teacherNote]);
 
   return (
     <div className="desk-split">
@@ -470,9 +570,42 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           )}
 
           <div className="pane-section-div">
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
+            <div className="tabular-nums" style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
               历史学情档案 ({reports.length})
             </div>
+            {pendingSwitchReport && (
+              <div className="callout-warn hk-stage-swap" style={{ marginBottom: 8, fontSize: 12, padding: '8px 10px' }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>当前报告有未保存复核批注，如何处理？</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingReview}
+                    onClick={async () => {
+                      const target = pendingSwitchReport;
+                      const ok = await handleSaveReview();
+                      if (ok && target) applySwitchReport(target);
+                    }}
+                  >
+                    保存并切换
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => applySwitchReport(pendingSwitchReport)}
+                  >
+                    放弃批注
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setPendingSwitchReport(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               {reports.map((rep) => (
                 <button
@@ -481,15 +614,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   className={`spine-item ${activeReport?.id === rep.id ? 'active' : ''}`}
                   style={{ padding: '7px 10px' }}
                   onClick={() => {
-                    diagAbortRef.current?.abort();
-                    setActiveReport(rep);
-                    setReviewChecked(rep.teacher_reviewed);
-                    setTeacherNote(rep.teacher_note || '');
-                    setDiagLoopStage('');
-                    setDiagLoopTraces([]);
-                    setDiagLoopItems([]);
-                    setErrorMsg('');
-                    setToastMsg('');
+                    if (activeReport?.id === rep.id) return;
+                    if (isReviewDirty) {
+                      setPendingSwitchReport(rep);
+                      return;
+                    }
+                    applySwitchReport(rep);
                   }}
                 >
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{rep.title}</span>
@@ -544,7 +674,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   </h2>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <CopyActionBtn
+                    label="复制诊断摘要"
+                    className="btn btn-surface btn-sm"
+                    getText={() => formatAnalyticsForPpt(activeReport)}
+                  />
                   {activeReport.artifact_id && (
                     <a
                       href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download`)}
@@ -581,16 +716,20 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   <button
                     type="button"
                     className="btn btn-surface btn-sm"
-                    onClick={() =>
+                    onClick={() => {
+                      const inferred = inferReportSubjectAndGrade(
+                        activeReport.title,
+                        activeReport.dataset_name || datasetName
+                      );
                       onExportAnalyticsToPpt(
                         `${activeReport.title}·讲评课件`,
-                        '学科教学分析',
-                        '班级讲评',
+                        inferred.subject,
+                        inferred.gradeLevel,
                         formatAnalyticsForPpt(activeReport),
-                        'pedagogy',
-                        '教育测量与学情增值评价'
-                      )
-                    }
+                        inferred.domain,
+                        inferred.branch
+                      );
+                    }}
                   >
                     <IconSlideDeck size={13} color="var(--accent)" /> 生成讲评课件
                   </button>
@@ -727,7 +866,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 <div style={{ padding: '14px 16px', border: '1px solid var(--border-hairline)', borderRadius: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                     <span style={{ fontWeight: 700, fontSize: 13.5 }}>各题知识点掌握率</span>
-                    <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>D ≥ 0.30 为优良</span>
+                    <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>区分度 ≥ 0.30 代表能拉开梯度</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {activeReport.stats.item_metrics.map((m) => (
@@ -735,7 +874,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
                           <span style={{ fontWeight: 600 }}><MathText inline text={m.item} /></span>
                           <span className="mono-num" style={{ fontWeight: 700, color: m.mastery_pct < 70 ? 'var(--seal)' : 'var(--success)' }}>
-                            {m.mastery_pct}% (D={m.discrimination})
+                            {m.mastery_pct}% · 区分度 {m.discrimination}
                           </span>
                         </div>
                         <div style={{ height: 7, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden' }}>
@@ -797,15 +936,19 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     />
                     我已核对统计指标与脱敏代号，确认归因结论符合教学实际
                   </label>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={handleSaveReview}
-                    disabled={savingReview}
-                    data-testid="btn-save-analytics-review"
-                  >
-                    {savingReview ? '保存中…' : '保存复核签章'}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {isReviewDirty && <span className="hk-dirty-pill">● 未保存批注</span>}
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${isReviewDirty ? 'btn-primary' : 'btn-surface'}`}
+                      onClick={handleSaveReview}
+                      disabled={savingReview}
+                      title="快捷键 Ctrl+S"
+                      data-testid="btn-save-analytics-review"
+                    >
+                      {savingReview ? '保存中…' : isReviewDirty ? '保存复核签章' : '✓ 签章已同步'}
+                    </button>
+                  </div>
                 </div>
                 <input
                   className="input"

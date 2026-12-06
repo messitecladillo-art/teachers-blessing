@@ -27,8 +27,12 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const [exams, setExams] = useState<ExamRecord[]>([]);
   const [errors, setErrors] = useState<ErrorBookEntry[]>([]);
   const [reports, setReports] = useState<AnalyticsReport[]>([]);
+  const [loadingRecords, setLoadingRecords] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
+  const fetchAllRecords = () => {
+    setLoadingRecords(true);
+    setLoadError('');
     Promise.all([
       apiJson<{ lessons: LessonRecord[] }>('/api/lesson/list'),
       apiJson<{ decks: PptDeck[] }>('/api/ppt/decks'),
@@ -43,13 +47,28 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
         setErrors(err.items || []);
         setReports(r.reports || []);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : '加载归档记录失败，请稍后重试');
+      })
+      .finally(() => {
+        setLoadingRecords(false);
+      });
+  };
+
+  useEffect(() => {
+    fetchAllRecords();
   }, []);
 
   const qLow = q.trim().toLowerCase();
 
   const filteredThreads = useMemo(
-    () => threads.filter((t) => !qLow || t.title.toLowerCase().includes(qLow)),
+    () =>
+      threads.filter(
+        (t) =>
+          !qLow ||
+          t.title.toLowerCase().includes(qLow) ||
+          (t.messages || []).some((m) => (m.content || '').toLowerCase().includes(qLow))
+      ),
     [threads, qLow]
   );
   const filteredCourses = useMemo(
@@ -199,19 +218,28 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
-        <button type="button" className={`hk-chip-btn ${subTab === 'chat' ? 'active' : ''}`} onClick={() => setSubTab('chat')}>
+        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'chat' ? 'active' : ''}`} onClick={() => setSubTab('chat')}>
           对话 ({filteredThreads.length})
         </button>
-        <button type="button" className={`hk-chip-btn ${subTab === 'courses' ? 'active' : ''}`} onClick={() => setSubTab('courses')}>
+        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'courses' ? 'active' : ''}`} onClick={() => setSubTab('courses')}>
           白板课堂 ({filteredCourses.length})
         </button>
-        <button type="button" className={`hk-chip-btn ${subTab === 'teach' ? 'active' : ''}`} onClick={() => setSubTab('teach')}>
-          教案与课件 ({filteredLessons.length + filteredDecks.length})
+        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'teach' ? 'active' : ''}`} onClick={() => setSubTab('teach')}>
+          教案与课件 ({loadingRecords && decks.length + lessons.length === 0 ? '…' : filteredLessons.length + filteredDecks.length})
         </button>
-        <button type="button" className={`hk-chip-btn ${subTab === 'exams' ? 'active' : ''}`} onClick={() => setSubTab('exams')}>
-          试卷与学情 ({filteredExams.length + filteredErrors.length + filteredReports.length})
+        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'exams' ? 'active' : ''}`} onClick={() => setSubTab('exams')}>
+          试卷与学情 ({loadingRecords && exams.length + errors.length + reports.length === 0 ? '…' : filteredExams.length + filteredErrors.length + filteredReports.length})
         </button>
       </div>
+
+      {loadError && (
+        <div className="callout-danger" style={{ marginBottom: 16, fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <span>{loadError}</span>
+          <button type="button" className="btn btn-surface btn-sm" onClick={fetchAllRecords}>
+            重新加载
+          </button>
+        </div>
+      )}
 
       <div key={subTab} className="hk-stage-swap">
 
@@ -266,7 +294,17 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
         ))}
 
       {subTab === 'teach' &&
-        (filteredDecks.length + filteredLessons.length === 0 ? (
+        (loadingRecords && decks.length + lessons.length === 0 ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
+            {[0, 1, 2].map((k) => (
+              <div key={k} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ width: 92, height: 18, borderRadius: 999, background: 'var(--bg-subtle)' }} />
+                <div style={{ width: '72%', height: 20, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+                <div style={{ width: '48%', height: 14, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+              </div>
+            ))}
+          </div>
+        ) : filteredDecks.length + filteredLessons.length === 0 ? (
           renderEmptyState('暂无教案与演示课件记录')
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
@@ -294,7 +332,17 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
         ))}
 
       {subTab === 'exams' &&
-        (filteredExams.length + filteredReports.length + filteredErrors.length === 0 ? (
+        (loadingRecords && exams.length + reports.length + errors.length === 0 ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
+            {[0, 1, 2].map((k) => (
+              <div key={k} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ width: 92, height: 18, borderRadius: 999, background: 'var(--bg-subtle)' }} />
+                <div style={{ width: '72%', height: 20, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+                <div style={{ width: '48%', height: 14, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+              </div>
+            ))}
+          </div>
+        ) : filteredExams.length + filteredReports.length + filteredErrors.length === 0 ? (
           renderEmptyState('暂无试卷、错题与学情诊断记录')
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>

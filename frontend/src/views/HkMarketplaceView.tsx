@@ -1,14 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson } from '../services/api';
 import { CourseRecord, MarketplaceCourse } from '../types';
 import { assetUrl } from '../utils/assets';
 import { useAnimatedPresence } from '../utils/motion';
 
+function normCourseTitle(s: string): string {
+  return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
+}
+
 interface HkMarketplaceViewProps {
+  courses?: CourseRecord[];
+  onOpenExistingCourse?: (course: CourseRecord) => void;
   onCourseEnrolled: (course: CourseRecord) => void;
 }
 
-export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEnrolled }) => {
+export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
+  courses = [],
+  onOpenExistingCourse,
+  onCourseEnrolled,
+}) => {
   const [tabMode, setTabMode] = useState<'curated' | 'teaching'>('curated');
   const [category, setCategory] = useState('全部');
   const [categories, setCategories] = useState<string[]>(['全部']);
@@ -22,6 +33,19 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
   const [previewItem, setPreviewItem] = useState<MarketplaceCourse | null>(null);
   const [cachedPreview, setCachedPreview] = useState<MarketplaceCourse | null>(null);
   const { mounted: previewMounted, phase: previewPhase } = useAnimatedPresence(Boolean(previewItem));
+  const desiredMode = tabMode === 'teaching' ? 'teaching' : 'self_study';
+
+  const findEnrolled = useCallback(
+    (title: string): CourseRecord | undefined => {
+      const target = normCourseTitle(title);
+      if (!target) return undefined;
+      return (
+        courses.find((c) => normCourseTitle(c.title) === target && (c.mode || 'self_study') === desiredMode) ||
+        courses.find((c) => normCourseTitle(c.title) === target)
+      );
+    },
+    [courses, desiredMode]
+  );
 
   useEffect(() => {
     if (previewItem) setCachedPreview(previewItem);
@@ -164,30 +188,34 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
           </div>
 
           <div className="hk-bento-grid">
-            {bento.slice(0, 6).map((b) => (
-              <button
-                key={b.market_id}
-                type="button"
-                className={`hk-bento-card size-${b.size || 'medium'}`}
-                onClick={() => setPreviewItem(b)}
-              >
-                <img src={assetUrl(b.cover_image)} alt={b.title} />
-                <div className="hk-bento-overlay">
-                  <div className="hk-bento-meta-row">
-                    <span className="hk-frosted-tag">{b.level}</span>
-                    <span className="hk-frosted-tag">{b.hours}</span>
-                  </div>
-                  <div style={{ fontSize: b.size === 'hero' ? 22 : 15, fontWeight: 700, lineHeight: 1.3 }}>
-                    {b.title}
-                  </div>
-                  {b.size === 'hero' && (
-                    <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.88)', marginTop: 6, lineHeight: 1.5 }}>
-                      {b.description}
+            {bento.slice(0, 6).map((b) => {
+              const enrolledBento = findEnrolled(b.title);
+              return (
+                <button
+                  key={b.market_id}
+                  type="button"
+                  className={`hk-bento-card size-${b.size || 'medium'}`}
+                  onClick={() => setPreviewItem(b)}
+                >
+                  <img src={assetUrl(b.cover_image)} alt={b.title} />
+                  <div className="hk-bento-overlay">
+                    <div className="hk-bento-meta-row">
+                      <span className="hk-frosted-tag">{b.level}</span>
+                      <span className="hk-frosted-tag">{b.hours}</span>
+                      {enrolledBento && <span className="hk-frosted-tag">✓ 已加入</span>}
                     </div>
-                  )}
-                </div>
-              </button>
-            ))}
+                    <div style={{ fontSize: b.size === 'hero' ? 22 : 15, fontWeight: 700, lineHeight: 1.3 }}>
+                      {b.title}
+                    </div>
+                    {b.size === 'hero' && (
+                      <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.88)', marginTop: 6, lineHeight: 1.5 }}>
+                        {b.description}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -199,7 +227,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
           alignItems: 'center',
           gap: 16,
           overflowX: 'auto',
-          borderBottom: '1px solid #eef0f3',
+          borderBottom: '1px solid var(--border-hairline)',
           paddingBottom: 10,
           marginBottom: 20,
         }}
@@ -232,8 +260,30 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
       </div>
 
       {/* Course Cards Grid */}
-      {!loading && items.length === 0 ? (
-        <div className="paper-folio" style={{ textAlign: 'center', padding: '44px 24px' }}>
+      {loading && items.length === 0 ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 18 }}>
+          {[0, 1, 2].map((sk) => (
+            <div
+              key={sk}
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border-hairline)',
+                borderRadius: 16,
+                overflow: 'hidden',
+                paddingBottom: 16,
+              }}
+            >
+              <div style={{ height: 148, background: 'var(--bg-subtle)' }} />
+              <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ width: '40%', height: 12, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+                <div style={{ width: '76%', height: 18, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+                <div style={{ width: '92%', height: 14, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : !loading && items.length === 0 ? (
+        <div className="paper-folio hk-stage-swap" style={{ textAlign: 'center', padding: '44px 24px' }}>
           <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 6 }}>
             未找到符合条件的集市课程
           </div>
@@ -253,9 +303,24 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
           </button>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 18 }}>
+        <div
+          key={`${tabMode}-${category}-${debouncedQuery}`}
+          className="hk-stage-swap"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
+            gap: 18,
+            opacity: loading ? 0.56 : 1,
+            transition: 'opacity 160ms var(--ease-out-expo)',
+          }}
+        >
           {items.slice(0, 24).map((it) => {
-            const isCompleted = (it as unknown as { status?: string; progress_pct?: number }).status === 'completed' || ((it as unknown as { progress_pct?: number }).progress_pct ?? 0) >= 100;
+            const enrolled = findEnrolled(it.title);
+            const canDirectOpen = Boolean(enrolled && enrolled.mode === desiredMode && onOpenExistingCourse);
+            const isCompleted =
+              (enrolled && (enrolled.status === 'completed' || enrolled.progress_pct >= 100)) ||
+              (it as unknown as { status?: string; progress_pct?: number }).status === 'completed' ||
+              ((it as unknown as { progress_pct?: number }).progress_pct ?? 0) >= 100;
             return (
               <div
                 key={it.market_id}
@@ -281,9 +346,12 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
                   <div style={{ padding: '14px 16px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
                       <span>{it.subject}</span>
-                      <span>
-                        {isCompleted ? '已完成 · ' : ''}
-                        {it.level} · {it.hours}
+                      <span className="tabular-nums" style={{ color: enrolled ? 'var(--success)' : undefined }}>
+                        {enrolled
+                          ? isCompleted
+                            ? '✓ 已完成'
+                            : `✓ 已加入 · ${enrolled.progress_pct}%`
+                          : `${isCompleted ? '已完成 · ' : ''}${it.level} · ${it.hours}`}
                       </span>
                     </div>
                     <div className="serif-heading" style={{ fontSize: 17, fontWeight: 700, marginTop: 6, color: 'var(--ink-primary)' }}>
@@ -298,13 +366,23 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
                 <div style={{ padding: '0 16px 14px', display: 'flex', gap: 8 }}>
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
+                    className={`btn btn-sm ${canDirectOpen ? 'btn-surface' : 'btn-primary'}`}
                     style={{ flex: 1 }}
                     disabled={enrollingId === it.market_id}
-                    onClick={() => handleEnroll(it.market_id)}
+                    onClick={() => {
+                      if (canDirectOpen && enrolled && onOpenExistingCourse) {
+                        onOpenExistingCourse(enrolled);
+                      } else {
+                        void handleEnroll(it.market_id);
+                      }
+                    }}
                   >
                     {enrollingId === it.market_id
                       ? '加入中…'
+                      : canDirectOpen
+                      ? tabMode === 'teaching'
+                        ? '✓ 已采用 · 进入课程'
+                        : '✓ 已在课程库 · 进入学习'
                       : tabMode === 'teaching'
                       ? '采用此模板备课'
                       : '加入我的课程'}
@@ -319,49 +397,87 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({ onCourseEn
         </div>
       )}
 
-      {/* Course Preview Modal */}
-      {previewMounted && cachedPreview && (
-        <div className={`modal-backdrop ${previewPhase}`} onClick={() => setPreviewItem(null)}>
-          <div
-            className={`modal-panel ${previewPhase}`}
-            role="dialog"
-            aria-modal="true"
-            aria-label={cachedPreview.title}
-            style={{ maxWidth: 580 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ height: 190, borderRadius: 12, overflow: 'hidden', marginBottom: 16 }}>
-              <img
-                src={assetUrl(cachedPreview.cover_image)}
-                alt={cachedPreview.title}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-              <span className="badge badge-info">{cachedPreview.subject}</span>
-              <span className="badge badge-neutral">{cachedPreview.level}</span>
-              <span className="badge badge-neutral">{cachedPreview.hours}</span>
-            </div>
-            <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>{cachedPreview.title}</h2>
-            <p style={{ margin: '0 0 18px', fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
-              {cachedPreview.description}
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-surface btn-sm" onClick={() => setPreviewItem(null)}>
-                关闭
-              </button>
+      {/* Course Preview Modal (portaled to body for true viewport fixed positioning) */}
+      {previewMounted && cachedPreview && typeof document !== 'undefined' && createPortal((() => {
+        const previewEnrolled = findEnrolled(cachedPreview.title);
+        const previewDirectOpen = Boolean(previewEnrolled && previewEnrolled.mode === desiredMode && onOpenExistingCourse);
+        return (
+          <div className={`modal-backdrop ${previewPhase}`} onClick={() => setPreviewItem(null)}>
+            <div
+              className={`modal-panel ${previewPhase}`}
+              role="dialog"
+              aria-modal="true"
+              aria-label={cachedPreview.title}
+              style={{ maxWidth: 580, position: 'relative' }}
+              onClick={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
-                disabled={enrollingId === cachedPreview.market_id}
-                onClick={() => handleEnroll(cachedPreview.market_id)}
+                className="hk-circle-btn"
+                aria-label="关闭预览"
+                onClick={() => setPreviewItem(null)}
+                style={{
+                  position: 'absolute',
+                  top: 14,
+                  right: 14,
+                  zIndex: 2,
+                  width: 30,
+                  height: 30,
+                  background: 'var(--bg-elevated)',
+                  boxShadow: 'var(--shadow-paper)',
+                }}
               >
-                {enrollingId === cachedPreview.market_id ? '加入中…' : '加入并进入课程空间'}
+                ✕
               </button>
+              <div style={{ height: 190, borderRadius: 12, overflow: 'hidden', marginBottom: 16 }}>
+                <img
+                  src={assetUrl(cachedPreview.cover_image)}
+                  alt={cachedPreview.title}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                <span className="badge badge-info">{cachedPreview.subject}</span>
+                <span className="badge badge-neutral">{cachedPreview.level}</span>
+                <span className="badge badge-neutral">{cachedPreview.hours}</span>
+                {previewEnrolled && (
+                  <span className="badge badge-verified tabular-nums">
+                    ✓ 已在课程库（进度 {previewEnrolled.progress_pct}%）
+                  </span>
+                )}
+              </div>
+              <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>{cachedPreview.title}</h2>
+              <p style={{ margin: '0 0 18px', fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
+                {cachedPreview.description}
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-surface btn-sm" onClick={() => setPreviewItem(null)}>
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={enrollingId === cachedPreview.market_id}
+                  onClick={() => {
+                    if (previewDirectOpen && previewEnrolled && onOpenExistingCourse) {
+                      setPreviewItem(null);
+                      onOpenExistingCourse(previewEnrolled);
+                    } else {
+                      void handleEnroll(cachedPreview.market_id);
+                    }
+                  }}
+                >
+                  {enrollingId === cachedPreview.market_id
+                    ? '加入中…'
+                    : previewDirectOpen
+                    ? '进入课程空间 →'
+                    : '加入并进入课程空间'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })(), document.body)}
     </div>
   );
 };
