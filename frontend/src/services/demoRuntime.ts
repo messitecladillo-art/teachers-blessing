@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v73';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v74';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +80,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v7.3';
+      snapshotCache.system_status.version = 'v7.4';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.3' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.4' };
     }
   }
 
@@ -1742,7 +1742,28 @@ function desensitizeCsvInBrowser(csvText: string): Record<string, unknown> {
   };
 }
 
-const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+function assertNotAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('已停止当前任务', 'AbortError');
+  }
+}
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('已停止当前任务', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('已停止当前任务', 'AbortError'));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function buildCourseFromTemplate(item: Record<string, unknown>, mode: 'self_study' | 'teaching'): Record<string, unknown> {
   const cid = makeId('crs');
@@ -2818,10 +2839,10 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const spec = allMkt.find((it) => it.market_id === mid) || allMkt[0];
     const normTitle = (s: unknown) => String(s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
     const specNorm = normTitle(spec?.title);
-    const existing = state.courses.find((c) => specNorm && normTitle(c.title) === specNorm);
+    const existing = state.courses.find(
+      (c) => specNorm && normTitle(c.title) === specNorm && (c.mode || 'self_study') === mode
+    );
     if (existing) {
-      existing.mode = mode;
-      persistState();
       return { ok: true, course: recomputeCourseProgress(existing), reused: true } as T;
     }
     const created = buildCourseFromTemplate(spec || { title: '新课程专题' }, mode);
@@ -4505,9 +4526,12 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
 export async function demoEventStream(
   url: string,
   body: Record<string, unknown>,
-  onEvent: EventCallback
+  onEvent: EventCallback,
+  signal?: AbortSignal
 ): Promise<void> {
+  assertNotAborted(signal);
   const { snap, state } = await ensureDemoLoaded();
+  assertNotAborted(signal);
   const parsedUrl = new URL(url, 'http://demo.local');
   const path = parsedUrl.pathname;
 
@@ -4516,9 +4540,10 @@ export async function demoEventStream(
     const prompt = String(body.prompt || '学科专题课程').trim();
     const mode = body.mode === 'teaching' ? 'teaching' : 'self_study';
     onEvent('stage', { stage: 'analyze', message: '正在解析课程目标与讲义结构…' });
-    await pause(180);
+    await pause(180, signal);
     onEvent('stage', { stage: 'outline', message: '正在编排单元大纲、白板路线与速查表…' });
-    await pause(220);
+    await pause(220, signal);
+    assertNotAborted(signal);
     const created = buildCourseFromTemplate({ title: prompt.slice(0, 20), subject: '学科专题', grade_level: '高二年级', description: `围绕「${prompt}」构建的体系化课程。` }, mode);
     state.courses.unshift(created);
     persistState();
@@ -4567,7 +4592,7 @@ export async function demoEventStream(
       .replace(/^[一二三四五六七八九十]+、\s*/, '')
       .slice(0, 14);
     onEvent('stage', { stage: 'thinking', message: '正在构思交互讲解并同步左侧白板…' });
-    await pause(160);
+    await pause(160, signal);
 
     const now = Date.now() / 1000;
     const msgs = (targetLec.messages as Record<string, unknown>[]) || [];
@@ -4586,14 +4611,15 @@ export async function demoEventStream(
         explanation: `针对「${shortFocus}」，优先界定前提与定义域并用典型特例复核临界边界，是严谨解题的核心保证。`,
         related_block_id: String(focusBlk?.id || ''),
       };
-      const qList = (targetLec.quiz_items as Record<string, unknown>[]) || [];
-      qList.push(qItem);
-      targetLec.quiz_items = qList;
       const replyText = `我结合「${shortFocus}」为你出了一道即时诊断检验题，已同步至「随堂检验」面板。`;
       for (let i = 0; i < replyText.length; i += 12) {
         onEvent('delta', { text: replyText.slice(i, i + 12) });
-        await pause(30);
+        await pause(30, signal);
       }
+      assertNotAborted(signal);
+      const qList = (targetLec.quiz_items as Record<string, unknown>[]) || [];
+      qList.push(qItem);
+      targetLec.quiz_items = qList;
       const aMsg = { id: makeId('wmsg'), role: 'assistant', content: replyText, board_anchor_id: String(focusBlk?.id || ''), created_at: now };
       msgs.push(aMsg);
       targetLec.messages = msgs;
@@ -4680,8 +4706,9 @@ export async function demoEventStream(
 
     for (let i = 0; i < replyText.length; i += 12) {
       onEvent('delta', { text: replyText.slice(i, i + 12) });
-      await pause(30);
+      await pause(30, signal);
     }
+    assertNotAborted(signal);
 
     if (!pages.length || pages[pages.length - 1].blocks.length >= 4) {
       pages.push({ page_index: pages.length + 1, roadmap_title: `课堂互动板书 · 第 ${pages.length + 1} 页`, blocks: [newBlk] });
@@ -4760,11 +4787,11 @@ export async function demoEventStream(
             : `围绕《${lecTitle}》协同生成配套学习资源`);
 
     onEvent('stage', { stage: 'planning', message: `正在读取《${lecTitle}》板书脉络与学习记录，同步准备配套资料…` });
-    await pause(120);
+    await pause(120, signal);
 
     const thoughtText = `已结合《${lecTitle}》板书要点与学习记录，同步生成配套内容。`;
     onEvent('thought', { round: 1, thought: thoughtText });
-    await pause(100);
+    await pause(100, signal);
 
     const linkedIds = { ...((course.linked_ids as Record<string, unknown>) || {}) };
     let steps: { tool: string; step_label: string; args: Record<string, unknown>; parallel_group: number }[] = [];
@@ -4791,7 +4818,8 @@ export async function demoEventStream(
       steps.forEach((st, idx) => {
         onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
       });
-      await pause(160);
+      await pause(160, signal);
+      assertNotAborted(signal);
 
       const lesRes = createOfflineLessonRecord(state, snap, {
         title: `${lecTitle} · 同步教学设计`,
@@ -4861,7 +4889,8 @@ export async function demoEventStream(
       steps.forEach((st, idx) => {
         onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
       });
-      await pause(160);
+      await pause(160, signal);
+      assertNotAborted(signal);
 
       const examRes = createOfflineRemediationExam(state, snap, {
         title: `${lecTitle} · 靶向巩固小测`,
@@ -4918,7 +4947,8 @@ export async function demoEventStream(
       steps.forEach((st, idx) => {
         onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
       });
-      await pause(160);
+      await pause(160, signal);
+      assertNotAborted(signal);
 
       const csResp = await demoApiJson<{ cheatsheet: Record<string, unknown> }>('/api/courses/cheatsheet-custom', {
         method: 'POST',
@@ -4986,7 +5016,8 @@ export async function demoEventStream(
       steps.forEach((st, idx) => {
         onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
       });
-      await pause(160);
+      await pause(160, signal);
+      assertNotAborted(signal);
 
       const csResp = await demoApiJson<{ cheatsheet: Record<string, unknown> }>('/api/courses/cheatsheet-custom', {
         method: 'POST',
@@ -5038,8 +5069,9 @@ export async function demoEventStream(
 
     for (let i = 0; i < replyText.length; i += 16) {
       onEvent('delta', { text: replyText.slice(i, i + 16) });
-      await pause(20);
+      await pause(20, signal);
     }
+    assertNotAborted(signal);
 
     course.linked_ids = linkedIds;
     const nowSec = Date.now() / 1000;
@@ -5101,7 +5133,7 @@ export async function demoEventStream(
     }
 
     onEvent('stage', { stage: 'thinking', message: '正在结合当前白板板书梳理推演过程…' });
-    await pause(150);
+    await pause(150, signal);
 
     const hasEquation = /=|\^|x\b/i.test(msg);
     let replyText = '';
@@ -5125,8 +5157,9 @@ export async function demoEventStream(
 
     for (let i = 0; i < replyText.length; i += 12) {
       onEvent('delta', { text: replyText.slice(i, i + 12) });
-      await pause(35);
+      await pause(35, signal);
     }
+    assertNotAborted(signal);
 
     const blkId = makeId('blk');
     const newBlk: Record<string, unknown> = {
@@ -5230,14 +5263,15 @@ export async function demoEventStream(
     }
 
     onEvent('stage', { stage: 'planning', message: '正在查阅相关讲义与学习记录，安排处理步骤…' });
-    await pause(140);
+    await pause(140, signal);
 
     const thought1 =
       `读取学科设置「${prefSubj} · ${prefGrade}」与资料库讲义 ${state.sources.length} 份` +
       (weakTags.length ? `，结合待复习薄弱点「${weakTags.join('、')}」` : '') +
       `，正在处理「${goal.slice(0, 22)}」。`;
     onEvent('thought', { round: 1, thought: thought1 });
-    await pause(110);
+    await pause(110, signal);
+    assertNotAborted(signal);
 
     if (requireConf) {
       th.status = 'awaiting_confirmation';
@@ -5277,12 +5311,14 @@ export async function demoEventStream(
         parallel: isParallel,
       });
     }
-    await pause(160);
+    await pause(160, signal);
+    assertNotAborted(signal);
 
     const csResp = await demoApiJson<{ cheatsheet: unknown }>('/api/courses/cheatsheet-custom', {
       method: 'POST',
       body: JSON.stringify({ topic: goal.slice(0, 18), subject: prefSubj, grade_level: prefGrade }),
     });
+    assertNotAborted(signal);
     const csItem: Record<string, unknown> = {
       kind: 'cheatsheet',
       id: makeId('cs'),
@@ -5405,11 +5441,11 @@ export async function demoEventStream(
 
     const tid = makeId('thr');
     onEvent('stage', { stage: 'planning', message: `正在围绕薄弱点「${topicLabel}」编排三路并行干预闭环…` });
-    await pause(120);
+    await pause(120, signal);
 
     const thought1 = `定位《${rawTitle}》（${subject} · ${gradeLevel}）薄弱知识点「${effectiveTopics.join('、')}」，同步准备巩固卷、讲评课件与7日复习计划。`;
     onEvent('thought', { round: 1, thought: thought1 });
-    await pause(100);
+    await pause(100, signal);
 
     const steps = [
       {
@@ -5445,7 +5481,8 @@ export async function demoEventStream(
         parallel: true,
       });
     });
-    await pause(180);
+    await pause(180, signal);
+    assertNotAborted(signal);
 
     const examRes = createOfflineRemediationExam(state, snap, {
       title: `靶向巩固卷：${topicLabel.slice(0, 18)}`,
@@ -5570,12 +5607,16 @@ export async function demoEventStream(
 export async function demoSseStream(
   url: string,
   body: Record<string, unknown>,
-  callbacks: StreamHandlers
+  callbacks: StreamHandlers,
+  signal?: AbortSignal
 ): Promise<void> {
+  assertNotAborted(signal);
   const { snap, state } = await ensureDemoLoaded();
+  assertNotAborted(signal);
   const path = new URL(url, 'http://demo.local').pathname;
   callbacks.onStage?.('demo', '正在快速整理分析结果…');
-  await pause(220);
+  await pause(220, signal);
+  assertNotAborted(signal);
 
   if (path === '/api/tutor/solve') {
     const rawQ = String(body.question || '').trim();
@@ -5591,7 +5632,8 @@ export async function demoSseStream(
       mathfish_multirelation: '【核心考点】利用导数研究函数的单调性与极值；【前置基础】二次不等式因式分解与函数定义域；【易混辨析】驻点与极值点的充要条件辨析（如 $x^3$）；【延伸应用】含参函数恒成立与零点个数讨论。',
     };
     callbacks.onText?.('分步推演已就绪');
-    await pause(160);
+    await pause(160, signal);
+    assertNotAborted(signal);
     callbacks.onResult({
       session_id: makeId('tut'),
       question: q,

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useAnimatedPresence } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
 
@@ -14,22 +15,22 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose}>
       <div
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.3"
+        aria-label="版本更新 · v7.4"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.3</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.3 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.4</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.4 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -38,21 +39,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程集市已入库状态直达与历史记录精准联动</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 函数与三维几何画板深色模式适配与双击视角复位</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课程集市自动识别已在课程库中的专题并显示实时学习进度，一键直达课程空间避免重复加入；历史记录与文件库支持精准打开指定学情报告，对话搜索覆盖会话正文。
+              平面函数、循环群、三维曲面及动力系统画布全面跟随深浅色主题无缝切换，告别深色下的刺眼白底；三维画布支持双击一键复位视角，条件概率与立体构型表达更直观。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 白板随堂检验回看防丢、教案全章节精修与自动存稿</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 首页拖拽传讲义、随时停止建课与全局快捷键速查</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              随堂检验中途回看对应板书再返回时完整保留已选答案，并提示未答题目数；教案编辑覆盖随堂练习与试讲核验清单全部六大板块，局部重写前自动保存未存修改。
+              首页打造课程与即时协助输入框均支持直接拖入文档导入，建课过程中可随时停止并保留输入草稿；按下 <kbd className="mono-num">?</kbd> 或在 <kbd className="mono-num">Ctrl+K</kbd> 底部可随时打开全局快捷键指南。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 思维导图全操作撤销防丢与学情多学科自适应讲评</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 课件窄屏横向缩略图条、试卷选项原地精修与自动存稿</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              思维导图支持跨分支虚线连线一键移除、未保存切换提醒与快捷键保存撤销；学情看板自动识别成绩单所属学科与学段生成讲评巩固包，深浅色视觉细节全面统一。
+              课件工坊在平板与窄窗口下自动切换为紧凑横向缩略图胶片条，换肤或重写单页前自动保存未存文字；试卷编辑支持逐项修改选择题选项，学科专题弹窗支持一键复制核心要点。
             </div>
           </div>
 
@@ -89,6 +90,7 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

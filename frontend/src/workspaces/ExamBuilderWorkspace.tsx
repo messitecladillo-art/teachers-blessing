@@ -635,6 +635,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
   const handleReplaceQuestion = async (qIdx: number) => {
     if (!activeExam || !replaceInstruction.trim()) return;
+    if (isExamDirty) {
+      const saved = await handleSaveExam();
+      if (!saved) return;
+    }
     setReplacingIdx(qIdx);
     setErrorMsg('');
     setToastMsg('');
@@ -664,6 +668,15 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     if (!activeExam) return;
     const questions = [...activeExam.exam.questions];
     questions[idx] = { ...questions[idx], [field]: value };
+    setActiveExam({ ...activeExam, exam: { ...activeExam.exam, questions } });
+  };
+
+  const updateQuestionOption = (qIdx: number, optIdx: number, value: string) => {
+    if (!activeExam) return;
+    const questions = [...activeExam.exam.questions];
+    const nextOpts = [...(questions[qIdx].options || [])];
+    nextOpts[optIdx] = value;
+    questions[qIdx] = { ...questions[qIdx], options: nextOpts };
     setActiveExam({ ...activeExam, exam: { ...activeExam.exam, questions } });
   };
 
@@ -755,7 +768,29 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
               {currentChapter && (
                 <div>
-                  <label className="field-label">知识点</label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label className="field-label" style={{ margin: 0 }}>知识点</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '0 6px', fontSize: 11 }}
+                        onClick={() => setSelectedTopics(currentChapter.topics.map((tp) => tp.id))}
+                      >
+                        全选
+                      </button>
+                      {selectedTopics.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '0 6px', fontSize: 11 }}
+                          onClick={() => setSelectedTopics([])}
+                        >
+                          清空
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                     {currentChapter.topics.map((tp) => {
                       const checked = selectedTopics.includes(tp.id);
@@ -1241,26 +1276,28 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       班级：_____________ &nbsp;&nbsp; 姓名：_____________ &nbsp;&nbsp; 学号：_____________
                     </div>
 
-                    <table className="data-table" style={{ maxWidth: 680, margin: '0 auto', fontSize: 12 }}>
-                      <thead>
-                        <tr>
-                          <th>题号</th>
-                          {activeExam.exam.questions.map((qq, qi) => (
-                            <th key={qi} className="mono-num">第{qi + 1}题 ({qq.score}分)</th>
-                          ))}
-                          <th className="mono-num">总分 ({activeExam.exam.total_score} 分)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td style={{ fontWeight: 700 }}>得分</td>
-                          {activeExam.exam.questions.map((_, qi) => (
-                            <td key={qi} style={{ height: 28 }}></td>
-                          ))}
-                          <td></td>
-                        </tr>
-                      </tbody>
-                    </table>
+                    <div style={{ overflowX: 'auto' }}>
+                      <table className="data-table" style={{ maxWidth: 680, margin: '0 auto', fontSize: 12 }}>
+                        <thead>
+                          <tr>
+                            <th>题号</th>
+                            {activeExam.exam.questions.map((qq, qi) => (
+                              <th key={qi} className="mono-num">第{qi + 1}题 ({qq.score}分)</th>
+                            ))}
+                            <th className="mono-num">总分 ({activeExam.exam.total_score} 分)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td style={{ fontWeight: 700 }}>得分</td>
+                            {activeExam.exam.questions.map((_, qi) => (
+                              <td key={qi} style={{ height: 28 }}></td>
+                            ))}
+                            <td></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -1318,7 +1355,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       </span>
                       {submissionResult && (
                         confirmRetake ? (
-                          <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          <span className="hk-inline-confirm">
                             <button
                               type="button"
                               className="btn btn-danger-soft btn-sm"
@@ -1351,7 +1388,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         )
                       )}
                       {confirmUnansweredSubmit && !submissionResult ? (
-                        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                        <span className="hk-inline-confirm">
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
@@ -1830,6 +1867,22 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         <label className="field-label">题干</label>
                         <textarea className="textarea" rows={2} value={q.stem} onChange={(e) => updateQuestionField(idx, 'stem', e.target.value)} />
                       </div>
+                      {q.options && q.options.length > 0 && (
+                        <div>
+                          <label className="field-label">选择项（逐项编辑）</label>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 6 }}>
+                            {q.options.map((opt, oi) => (
+                              <input
+                                key={oi}
+                                className="input"
+                                style={{ fontSize: 12.5 }}
+                                value={opt}
+                                onChange={(e) => updateQuestionOption(idx, oi, e.target.value)}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {q.parts && q.parts.length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                           {q.parts.map((pt, pi) => (

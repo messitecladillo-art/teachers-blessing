@@ -207,11 +207,18 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
 
       {/* Topics Manuscript Grid */}
       {displayedTopics.length === 0 ? (
-        <div style={{ padding: '26px 12px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
-          该细分分支暂可切换至「全部分支」浏览同大类专题，或直接在左上角选择该分支触发 AI 专属推导与生成。
+        <div className="hk-stage-swap" style={{ padding: '26px 12px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+          <div style={{ marginBottom: 10 }}>
+            当前细分分支暂无示范卡片，可切换查看同分类下的全部专题。
+          </div>
+          {activeBranch !== '全部' && (
+            <button type="button" className="btn btn-surface btn-sm" onClick={() => setActiveBranch('全部')}>
+              查看全部分支专题
+            </button>
+          )}
         </div>
       ) : (
-        <div className="pedagogy-grid-2x2">
+        <div key={`${activeDomainId}-${activeBranch}-${Boolean(searchQ.trim())}`} className="pedagogy-grid-2x2 hk-stage-swap">
           {displayedTopics.map((ft) => {
             const isExpanded = Boolean(expandedIds[ft.id]);
             const links = ft.interdisciplinary_links || [];
@@ -295,6 +302,16 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                             {links.map((lk, i) => (
                               <div key={i} style={{ color: 'var(--ink-secondary)', marginBottom: 2 }}>
                                 • <strong>{lk.domain}（{lk.title}）：</strong><MathText text={lk.mechanism} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {(ft.pitfalls_and_counterexamples || []).length > 0 && (
+                          <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 5 }}>
+                            <div style={{ fontWeight: 700, color: 'var(--seal)', marginBottom: 3 }}>常见易错点与反例：</div>
+                            {ft.pitfalls_and_counterexamples.map((pf, i) => (
+                              <div key={i} style={{ color: 'var(--ink-secondary)', marginBottom: 2, lineHeight: 1.5 }}>
+                                • <MathText text={pf} />
                               </div>
                             ))}
                           </div>

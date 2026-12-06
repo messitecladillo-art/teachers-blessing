@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
 import { ArtifactItem, PptDeck, PptTheme, TeachingTransferPayload } from '../types';
-import { useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -35,7 +36,7 @@ const PPT_PRESETS = [
   { label: '高二数学·导数几何意义', domainId: 'math', branch: '初等与高中数学', subject: '高中数学', grade: '高二年级', title: '导数的几何意义与切线求解策略' },
   { label: '概率论·全概率与贝叶斯', domainId: 'math', branch: '概率论与数理统计', subject: '概率论', grade: '大学数学', title: '全概率公式与贝叶斯逆概率思维' },
   { label: '高中物理·动量守恒定律', domainId: 'physics', branch: '经典力学与运动学', subject: '高中物理', grade: '高二年级', title: '动量守恒定律实验验证与碰撞模型' },
-  { label: '跨学科PBL·传染病Logistic防控', domainId: 'interdisciplinary', branch: '数学×生态×公卫（动力学建模）', subject: '跨学科主题学习 (PBL)', grade: '高中/大学通识', title: 'Logistic种群动力学与公共卫生干预阈值' },
+  { label: '跨学科项目·传染病增长防控', domainId: 'interdisciplinary', branch: '数学×生态×公卫（动力学建模）', subject: '跨学科项目式学习', grade: '高中/大学通识', title: '受限增长动力学与公共卫生干预阈值' },
 ];
 
 const EDITORIAL_THEME_IDS = new Set(['porcelain_daylight', 'emerald_chalkboard', 'warm_academy']);
@@ -125,6 +126,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [pendingSwitchDeck, setPendingSwitchDeck] = useState<PptDeck | null>(null);
   const [pendingSlideIdx, setPendingSlideIdx] = useState<number | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const thumbRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const hasSelectedDeckRef = useRef(false);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4000);
 
   const loadInitial = async () => {
@@ -136,7 +139,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       setThemes(thRes.themes);
       setVoices(thRes.voices);
       setDecks(dkRes.decks);
-      if (!activeDeck && dkRes.decks.length > 0) {
+      if (!activeDeck && !externalDeckId && !hasSelectedDeckRef.current && dkRes.decks.length > 0) {
         setActiveDeck(dkRes.decks[0]);
         setSelectedTheme(dkRes.decks[0].theme_id || 'porcelain_daylight');
         setActiveSlideIdx(0);
@@ -155,11 +158,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   useEffect(() => {
     if (!externalDeckId) return;
+    hasSelectedDeckRef.current = true;
     apiJson<{ decks: PptDeck[] }>('/api/ppt/decks')
       .then((dkRes) => {
         setDecks(dkRes.decks);
         const found = dkRes.decks.find((d) => d.id === externalDeckId);
         if (found) {
+          hasSelectedDeckRef.current = true;
           setActiveDeck(found);
           setSelectedTheme(found.theme_id || 'porcelain_daylight');
           setActiveSlideIdx(0);
@@ -213,6 +218,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   };
 
   const applySwitchDeck = (d: PptDeck) => {
+    hasSelectedDeckRef.current = true;
     setActiveDeck(d);
     setSelectedTheme(d.theme_id || 'porcelain_daylight');
     setActiveSlideIdx(0);
@@ -240,11 +246,35 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   }, [activeDeck?.id, activeSlideIdx, currentSlide]);
 
   useEffect(() => {
+    thumbRefs.current[activeSlideIdx]?.scrollIntoView({
+      behavior: smoothScrollBehavior(),
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }, [activeSlideIdx]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setBrowserSpeaking(false);
+  }, [activeSlideIdx, presenterMode, activeDeck?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!presenterMode || !activeDeck) return;
     const timer = window.setInterval(() => {
       if (!timerPaused) setElapsedSec((s) => s + 1);
     }, 1000);
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[data-testid="command-palette-modal"]')) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase() || '';
       const isTypingField =
@@ -299,6 +329,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     if (presenterMode || !activeDeck) return;
     const onStageKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase() || '';
       if (
@@ -384,6 +415,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           onStage: (_, msg) => setStageMsg(msg),
           onThinking: (d) => setThinkingText((p) => p + d),
           onResult: (data) => {
+            hasSelectedDeckRef.current = true;
             setActiveDeck(data.deck);
             setActiveSlideIdx(0);
             setPendingSwitchDeck(null);
@@ -469,6 +501,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   const handleSwitchTheme = async (themeId: string) => {
     if (!activeDeck || switchingTheme) return;
+    if (isSlideDirty) {
+      const saved = await handleSaveInlineEdit();
+      if (!saved) return;
+    }
     setSwitchingTheme(true);
     setToastMsg('');
     setErrorMsg('');
@@ -478,9 +514,18 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         { method: 'POST', body: JSON.stringify({ theme_id: themeId }) }
       );
       setSelectedTheme(res.theme_id);
-      const updated = { ...activeDeck, theme_id: res.theme_id, slides: res.slides, pptx_audit: res.pptx_audit };
-      setActiveDeck(updated);
-      setDecks((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      setActiveDeck((prev) =>
+        prev
+          ? { ...prev, theme_id: res.theme_id, slides: res.slides, pptx_audit: res.pptx_audit }
+          : prev
+      );
+      setDecks((prev) =>
+        prev.map((d) =>
+          d.id === activeDeck.id
+            ? { ...d, theme_id: res.theme_id, slides: res.slides, pptx_audit: res.pptx_audit }
+            : d
+        )
+      );
       setToastMsg('主题已切换并更新课件文件。');
       onArtifactsChanged();
     } catch (err) {
@@ -492,6 +537,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   const handleRegenerateSlide = async () => {
     if (!activeDeck || !currentSlide || !regenInstruction.trim()) return;
+    if (isSlideDirty) {
+      const saved = await handleSaveInlineEdit();
+      if (!saved) return;
+    }
     setRegenerating(true);
     setToastMsg('');
     setErrorMsg('');
@@ -500,9 +549,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         `/api/ppt/decks/${activeDeck.id}/slides/${currentSlide.slide_number}/regenerate`,
         { method: 'POST', body: JSON.stringify({ instruction: regenInstruction }) }
       );
-      const updated = { ...activeDeck, slides: res.slides, pptx_audit: res.pptx_audit };
-      setActiveDeck(updated);
-      setDecks((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      setActiveDeck((prev) =>
+        prev ? { ...prev, slides: res.slides, pptx_audit: res.pptx_audit } : prev
+      );
+      setDecks((prev) =>
+        prev.map((d) =>
+          d.id === activeDeck.id ? { ...d, slides: res.slides, pptx_audit: res.pptx_audit } : d
+        )
+      );
       setToastMsg(`第 ${currentSlide.slide_number} 页已更新。`);
       onArtifactsChanged();
     } catch (err) {
@@ -833,6 +887,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   {activeDeck.slides.map((sl, idx) => (
                     <button
                       key={sl.slide_number}
+                      ref={(el) => {
+                        thumbRefs.current[idx] = el;
+                      }}
                       type="button"
                       className={`slide-thumb ${idx === activeSlideIdx ? 'active' : ''}`}
                       onClick={() => requestSwitchSlide(idx)}
@@ -1137,10 +1194,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       </div>
 
       {/* Immersive Presenter Mode */}
-      {presenterMounted && activeDeck && currentSlide && (
+      {presenterMounted && activeDeck && currentSlide && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${presenterPhase}`} onClick={() => setPresenterMode(false)} data-testid="presenter-modal">
           <div
             className={`modal-panel ${presenterPhase}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="试讲计时视图"
             style={{ width: 'min(1380px, 97vw)', background: '#111916', color: '#F4F1EA', borderColor: '#253831' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1166,9 +1226,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             </div>
 
             <div className="presenter-grid">
-              <div className="slide-stage-frame" dangerouslySetInnerHTML={{ __html: currentSlide.svg_code }} />
+              <div key={`pres-slide-${activeSlideIdx}`} className="slide-stage-frame hk-stage-swap" dangerouslySetInnerHTML={{ __html: currentSlide.svg_code }} />
               <div style={{ background: '#192622', padding: 20, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14, border: '1px solid #2A3F38' }}>
-                <div>
+                <div key={`pres-notes-${activeSlideIdx}`} className="hk-stage-swap">
                   <div style={{ fontSize: 11.5, color: '#8FD3B8', marginBottom: 8, fontWeight: 700 }}>试讲提词器 / 演讲者备注</div>
                   <div style={{ fontSize: 15.5, lineHeight: 1.82, color: '#F4F1EA', whiteSpace: 'pre-wrap' }}>
                     <MathText text={currentSlide.speaker_notes} />
@@ -1195,7 +1255,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson, uploadSourceFile } from '../services/api';
 import { SourceChunkHit, SourceDocMeta } from '../types';
 import { HkIcon } from '../components/HkAssets';
@@ -539,7 +540,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       </div>
 
       {/* Document Chunks Modal */}
-      {docMounted && cachedDoc && (
+      {docMounted && cachedDoc && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${docPhase}`} onClick={() => setActiveDoc(null)}>
           <div
             className={`modal-panel ${docPhase}`}
@@ -619,7 +620,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

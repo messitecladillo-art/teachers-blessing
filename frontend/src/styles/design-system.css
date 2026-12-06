@@ -941,7 +941,7 @@ body,
 .hk-feed-row {
   width: 100%;
   border: none;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--border-hairline);
   background: transparent;
   padding: 13px 6px;
   display: flex;
@@ -2120,7 +2120,7 @@ body,
   border-radius: 10px;
   border: 2px solid var(--border-hairline);
   overflow: hidden;
-  background: #ffffff;
+  background: var(--bg-elevated);
   cursor: pointer;
   text-align: left;
   padding: 0;
@@ -2831,6 +2831,18 @@ body,
     height: auto;
     overflow: visible;
   }
+  .slide-filmstrip-vertical {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    padding-right: 0;
+    padding-bottom: 6px;
+  }
+  .slide-filmstrip-vertical .slide-thumb {
+    width: 136px;
+    flex: 0 0 136px;
+  }
   .hk-whiteboard-shell {
     flex-direction: column;
     height: auto;
@@ -2939,6 +2951,9 @@ body,
   .hk-pedagogy-vault-grid,
   .hk-mindmap-inspector-grid {
     grid-template-columns: 1fr;
+  }
+  .hk-pedagogy-vault-list {
+    max-height: 210px !important;
   }
 }
 

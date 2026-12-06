@@ -39,9 +39,8 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
     (title: string): CourseRecord | undefined => {
       const target = normCourseTitle(title);
       if (!target) return undefined;
-      return (
-        courses.find((c) => normCourseTitle(c.title) === target && (c.mode || 'self_study') === desiredMode) ||
-        courses.find((c) => normCourseTitle(c.title) === target)
+      return courses.find(
+        (c) => normCourseTitle(c.title) === target && (c.mode || 'self_study') === desiredMode
       );
     },
     [courses, desiredMode]

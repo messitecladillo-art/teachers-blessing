@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BoardBlock } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
@@ -80,7 +81,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     }
   }, [open, mode, initialBlock, pageIndex, totalPages]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
   const lines = linesText
     .split(/\r?\n/)
@@ -107,7 +108,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     });
   };
 
-  return (
+  return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose}>
       <div
         className={`modal-panel ${phase}`}
@@ -243,6 +244,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

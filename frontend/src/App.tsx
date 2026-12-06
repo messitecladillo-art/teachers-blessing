@@ -172,6 +172,7 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<'general' | 'memory' | 'model'>('general');
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [cmdkShortcutsNonce, setCmdkShortcutsNonce] = useState(0);
   const cheatsheetCourseSeqRef = useRef(0);
 
   const navigateTo = useCallback(
@@ -229,8 +230,36 @@ export const App: React.FC = () => {
       if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setCmdkShortcutsNonce(0);
         setCmdkOpen((v) => !v);
         return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault();
+        const shortcutsShowing = Boolean(document.querySelector('[data-testid="cmdk-shortcuts-panel"]'));
+        if (shortcutsShowing) {
+          setCmdkShortcutsNonce(0);
+          setCmdkOpen(false);
+        } else {
+          setCmdkShortcutsNonce((n) => n + 1);
+          setCmdkOpen(true);
+        }
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() || '';
+        const isTyping =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(target?.isContentEditable);
+        if (!isTyping && !document.querySelector('.modal-backdrop, .drawer-backdrop')) {
+          e.preventDefault();
+          setCmdkShortcutsNonce((n) => n + 1);
+          setCmdkOpen(true);
+          return;
+        }
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const target = e.target;
@@ -1182,7 +1211,12 @@ export const App: React.FC = () => {
 
       <CommandPaletteModal
         open={cmdkOpen}
-        onClose={() => setCmdkOpen(false)}
+        initialShowShortcuts={cmdkShortcutsNonce > 0}
+        shortcutsNonce={cmdkShortcutsNonce}
+        onClose={() => {
+          setCmdkOpen(false);
+          setCmdkShortcutsNonce(0);
+        }}
         artifacts={artifacts}
         courses={courses}
         threads={threads}

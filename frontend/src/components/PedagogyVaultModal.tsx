@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { DISCIPLINE_TAXONOMY } from '../data/disciplineTaxonomy';
 import { apiJson } from '../services/api';
 import { DisciplineDomain, PedagogyTopic } from '../types';
-import { useAnimatedPresence } from '../utils/motion';
+import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
+import { CopyActionBtn } from './CopyActionBtn';
 import {
   IconAlertWarn,
   IconCloseX,
@@ -39,6 +41,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<PedagogyTopic | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   useEffect(() => {
     if (!open) return;
@@ -53,10 +57,18 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
       .catch(() => {});
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (queryRef.current) {
+          setQuery('');
+        } else {
+          onClose();
+        }
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
 
   const activeDomObj = domains.find((d) => d.id === activeDomainId) || null;
@@ -94,11 +106,18 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
     detailRef.current?.scrollTo({ top: 0 });
   }, [selected?.id]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="pedagogy-vault-modal">
-      <div className={`modal-panel ${phase}`} style={{ width: 'min(1120px, 96vw)' }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`modal-panel ${phase}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="学科专题知识库"
+        style={{ width: 'min(1120px, 96vw)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--border-hairline)' }}>
           <div>
             <h2 className="serif-heading" style={{ margin: 0, fontSize: 20, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -214,14 +233,21 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
           </div>
         ) : (
           <div className="hk-pedagogy-vault-grid">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}>
+            <div className="hk-pedagogy-vault-list" style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}>
               {filtered.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   className={`spine-item ${selected?.id === t.id ? 'active' : ''}`}
                   style={{ padding: '9px 11px', flexDirection: 'column', alignItems: 'flex-start', gap: 3, height: 'auto' }}
-                  onClick={() => setSelected(t)}
+                  onClick={() => {
+                    setSelected(t);
+                    if (typeof window !== 'undefined' && window.innerWidth <= 900) {
+                      window.requestAnimationFrame(() => {
+                        detailRef.current?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'nearest' });
+                      });
+                    }
+                  }}
                 >
                   <div style={{ fontWeight: 600, fontSize: 12.5, lineHeight: 1.4, textAlign: 'left' }}>
                     <MathText inline text={t.title} />
@@ -261,7 +287,23 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                       <MathText inline text={selected.title} />
                     </h3>
                   </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <CopyActionBtn
+                      label="复制要点"
+                      className="btn btn-surface btn-sm"
+                      getText={() =>
+                        [
+                          `# ${selected.title}（${selected.subject} · ${selected.grade_level}）`,
+                          selected.core_formula_latex ? `核心公式：${selected.core_formula_latex}` : '',
+                          `课堂导入：${selected.micro_teaching_hook}`,
+                          `讲解步骤：${(selected.teaching_flow || []).join(' → ')}`,
+                          `常见易错点：${(selected.pitfalls_and_counterexamples || []).join('；')}`,
+                          `板书金句：${selected.board_punchline}`,
+                        ]
+                          .filter(Boolean)
+                          .join('\n')
+                      }
+                    />
                     {onCreateMindmap && (
                       <button
                         type="button"
@@ -396,6 +438,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

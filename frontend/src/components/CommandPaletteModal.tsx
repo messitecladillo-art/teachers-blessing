@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { AgentThread, ArtifactItem, CourseRecord, HkRoute, HomeTab, PedagogyTopic, SourceDocMeta, TeachTab, TutorSubTab } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
@@ -15,6 +16,8 @@ import {
 
 interface CommandPaletteModalProps {
   open: boolean;
+  initialShowShortcuts?: boolean;
+  shortcutsNonce?: number;
   onClose: () => void;
   artifacts: ArtifactItem[];
   courses?: CourseRecord[];
@@ -69,8 +72,40 @@ interface CourseLectureMatch {
   sub: string;
 }
 
+const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: string }[] }[] = [
+  {
+    title: '全局导航与搜索',
+    items: [
+      { keys: ['Ctrl', 'K'], desc: '打开全局搜索与快速跳转' },
+      { keys: ['?'], desc: '查看全局键盘快捷键说明' },
+      { keys: ['←', '→'], desc: '在分段切换栏中左右切换选项' },
+      { keys: ['Esc'], desc: '清空当前搜索词或关闭浮层面板' },
+    ],
+  },
+  {
+    title: '编辑、防丢与保存',
+    items: [
+      { keys: ['Ctrl', 'S'], desc: '保存教案、课件页、试卷、学情备注或导图' },
+      { keys: ['Ctrl', 'Z'], desc: '撤销思维导图画布上一步操作' },
+      { keys: ['Ctrl', 'Enter'], desc: '提交在线答卷、随堂检验或保存当前段落' },
+      { keys: ['双击节点'], desc: '原地选中并修改思维导图节点标题' },
+    ],
+  },
+  {
+    title: '白板课堂与课件试讲',
+    items: [
+      { keys: ['Space'], desc: '白板课堂播放/暂停讲解，试讲视图翻下一页' },
+      { keys: ['←', '→'], desc: '白板课堂上下步骤切换，课件画布前后翻页' },
+      { keys: ['P'], desc: '课件全屏试讲视图中暂停或继续计时' },
+      { keys: ['双击三维图'], desc: '将三维曲面或混沌吸引子视角一键复位' },
+    ],
+  },
+];
+
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   open,
+  initialShowShortcuts = false,
+  shortcutsNonce = 0,
   onClose,
   artifacts,
   courses = [],
@@ -88,6 +123,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onApplyPedagogyToPpt,
 }) => {
   const [query, setQuery] = useState('');
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const { mounted, phase } = useAnimatedPresence(open);
   const [topics, setTopics] = useState<PedagogyTopic[]>([]);
   const [docs, setDocs] = useState<SourceDocMeta[]>([]);
@@ -99,13 +135,24 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
+    setShowShortcuts(Boolean(initialShowShortcuts || shortcutsNonce > 0));
     apiJson<{ topics: PedagogyTopic[] }>('/api/pedagogy/topics')
       .then((res) => setTopics(res.topics || []))
       .catch(() => {});
     apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list')
       .then((res) => setDocs(res.documents || []))
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (shortcutsNonce > 0) {
+      setShowShortcuts(true);
+    } else if (!initialShowShortcuts) {
+      setShowShortcuts(false);
+    }
+  }, [open, shortcutsNonce, initialShowShortcuts]);
 
   useEffect(() => {
     if (!open) return;
@@ -117,6 +164,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         if (query) {
           setQuery('');
           setActiveIndex(0);
+        } else if (showShortcuts && !initialShowShortcuts) {
+          setShowShortcuts(false);
         } else {
           onClose();
         }
@@ -124,7 +173,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose, query]);
+  }, [open, onClose, query, showShortcuts, initialShowShortcuts]);
 
   const q = query.trim().toLowerCase();
 
@@ -339,7 +388,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
   }, [safeIndex]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
   const cmdOffset = 0;
   const courseOffset = cmdOffset + matchedCmds.length;
@@ -350,6 +399,28 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
+    if (showShortcuts) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (initialShowShortcuts) {
+          onClose();
+        } else {
+          setShowShortcuts(false);
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (query) {
+          setQuery('');
+          setActiveIndex(0);
+        } else if (!initialShowShortcuts) {
+          setShowShortcuts(false);
+        } else {
+          onClose();
+        }
+      }
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (totalCount > 0) {
@@ -377,7 +448,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="command-palette-modal">
       <div
         className={`modal-panel ${phase}`}
@@ -406,6 +477,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             onChange={(e) => {
               setQuery(e.target.value);
               setActiveIndex(0);
+              if (showShortcuts && e.target.value.trim()) {
+                setShowShortcuts(false);
+              }
             }}
             onKeyDown={handleInputKeyDown}
             data-testid="cmdk-input"
@@ -430,7 +504,73 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         </div>
 
         <div style={{ position: 'relative' }}>
-          <div style={{ maxHeight: '58vh', overflowY: 'auto', padding: '12px 14px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {showShortcuts ? (
+            <div
+              key="shortcuts-panel"
+              className="hk-stage-swap"
+              data-testid="cmdk-shortcuts-panel"
+              style={{ maxHeight: '58vh', overflowY: 'auto', padding: '14px 16px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>键盘快捷键一览</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    在上方输入框直接打字即可随时切回全局搜索
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  onClick={() => setShowShortcuts(false)}
+                >
+                  ← 返回搜索列表
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+                {KEYBOARD_SHORTCUT_GROUPS.map((grp) => (
+                  <div
+                    key={grp.title}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border-hairline)',
+                      background: 'var(--bg-subtle)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>{grp.title}</div>
+                    {grp.items.map((it, idx) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                        <span style={{ color: 'var(--ink-secondary)' }}>{it.desc}</span>
+                        <span style={{ display: 'inline-flex', gap: 4, flexShrink: 0 }}>
+                          {it.keys.map((k) => (
+                            <kbd
+                              key={k}
+                              className="mono-num"
+                              style={{
+                                padding: '2px 6px',
+                                borderRadius: 5,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                background: 'var(--bg-elevated)',
+                                border: '1px solid var(--border-strong)',
+                                color: 'var(--ink-primary)',
+                              }}
+                            >
+                              {k}
+                            </kbd>
+                          ))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+          <div key="search-results-panel" className="hk-stage-swap" style={{ maxHeight: '58vh', overflowY: 'auto', padding: '12px 14px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
             {totalCount === 0 && (
               <div
                 data-testid="cmdk-empty-state"
@@ -795,6 +935,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               </div>
             )}
           </div>
+          )}
           <div
             style={{
               padding: '8px 16px',
@@ -812,10 +953,26 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             <span className="tabular-nums">
               {WORKBENCH_COMMANDS.length} 个功能 · {courses.length} 门课程 · {docs.length} 份讲义 · {artifacts.length} 份文件
             </span>
-            <span className="mono-num">↑↓ 移动 · Enter 打开 · Esc {query ? '清空' : '关闭'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '2px 8px', fontSize: 11.5, height: 24 }}
+                onClick={() => setShowShortcuts((v) => !v)}
+                data-testid="cmdk-shortcuts-toggle"
+              >
+                {showShortcuts ? '返回搜索' : '快捷键 (?)'}
+              </button>
+              <span className="mono-num">
+                {showShortcuts
+                  ? `直接打字搜索 · Esc ${!initialShowShortcuts ? '返回' : '关闭'}`
+                  : `↑↓ 移动 · Enter 打开 · Esc ${query ? '清空' : '关闭'}`}
+              </span>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

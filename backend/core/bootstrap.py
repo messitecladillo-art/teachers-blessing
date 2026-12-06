@@ -21,7 +21,7 @@ from engines.ppt_bridge import compile_ppt_project
 from engines.question_bank_engine import assemble_from_bank
 from engines.source_ingestor import convert_uploaded_source_to_markdown
 
-SHOWCASE_VERSION = "v7.3"
+SHOWCASE_VERSION = "v7.4"
 
 
 def ensure_showcase_data() -> None:
@@ -30,7 +30,13 @@ def ensure_showcase_data() -> None:
     version_file = STORAGE_DIR / "showcase_version.txt"
     with get_conn() as conn:
         cnt = conn.execute("SELECT COUNT(*) FROM ppt_decks").fetchone()[0]
-        if cnt > 0 and version_file.is_file() and version_file.read_text(encoding="utf-8").strip() == SHOWCASE_VERSION:
+        crs1_ok = conn.execute("SELECT 1 FROM courses WHERE id = 'crs_showcase_01'").fetchone() is not None
+        if (
+            cnt > 0
+            and crs1_ok
+            and version_file.is_file()
+            and version_file.read_text(encoding="utf-8").strip() == SHOWCASE_VERSION
+        ):
             c_row = conn.execute("SELECT units_json FROM courses WHERE id = 'crs_showcase_01'").fetchone()
             if c_row and c_row["units_json"]:
                 try:
@@ -493,10 +499,10 @@ def ensure_showcase_data() -> None:
     les_pbl_id = "les_showcase_pbl_02"
     les_pbl_data = {
         "id": les_pbl_id,
-        "title": "跨学科PBL：从 Logistic 方程看生态种群容纳量与公卫防控阈值",
+        "title": "跨学科项目：从受限增长方程看生态种群容纳量与公卫防控阈值",
         "subject": "跨学科主题学习 (数学×生物×公共卫生)",
         "grade_level": "高二/大学通识",
-        "lesson_type": "跨学科主题学习 PBL (45分钟)",
+        "lesson_type": "跨学科项目式学习 (45分钟)",
         "duration": "45 分钟（跨学科项目研讨）",
         "objectives": [
             "数学建模素养：将逻辑斯谛增长微分方程 $N'(t)=rN(1-N/K)$ 转化为二次函数极值判别，精准锁定最大增长速率拐点 $N=K/2$。",
@@ -529,11 +535,11 @@ def ensure_showcase_data() -> None:
                 "design_intent": "落实新课标跨学科综合评价中的证据论证与社会责任维度。",
             },
             {
-                "phase": "四、总结与四维 Rubric 互评（10分钟）",
+                "phase": "四、总结与四维量规互评（10分钟）",
                 "duration": "10 分钟",
-                "teacher_activity": "引导用思维导图梳理“微分—生态—公卫—博弈”四维耦合节点并对照 Rubric 自查。",
+                "teacher_activity": "引导用思维导图梳理“微分—生态—公卫—博弈”四维耦合节点并对照评价量规自查。",
                 "student_activity": "导出导图与报告草案，识别模型假设中的环境噪声限制。",
-                "design_intent": "形成“建模—实验—反思—迁移”完整 PBL 闭环。",
+                "design_intent": "形成“建模—实验—反思—迁移”完整项目闭环。",
             },
         ],
         "blackboard_design": "【主板书】跨学科同构模型：Logistic × SIR\n1. 生态增长律：$N'(t) = rN(1 - N/K)$\n2. 最速拐点：$N = K/2$ 处 $N''(t)=0$（导数峰值）\n3. 免疫阈值：$R_0(1-p_c) < 1 \\Rightarrow p_c = 1 - 1/R_0$\n【副板书】两类相反决策应用\n1. 可持续渔业：捕捞后回落至 $K/2$ 保持最大再生\n2. 害虫防治：必须在抵达 $K/2$ 拐点前提前干预灭杀\n3. 压扁峰值：降接触率 $\\beta$ 保医疗床位不挤兑",
@@ -678,10 +684,10 @@ def ensure_showcase_data() -> None:
     slides_pbl = [
         {
             "layout": "cover",
-            "kicker": "跨学科主题学习 PBL · 数学 × 生物 × 公卫",
-            "title": "Logistic 生态增长与公卫防控阈值",
+            "kicker": "跨学科主题学习 · 数学 × 生物 × 公卫",
+            "title": "生态受限增长与公卫防控阈值",
             "subtitle": "从一根 S 型曲线洞察可持续发展拐点与社会决策权衡",
-            "cards": [{"heading": "微分拐点定量"}, {"heading": "生态与公卫同构"}, {"heading": "Rubric 循证决策"}],
+            "cards": [{"heading": "微分拐点定量"}, {"heading": "生态与公卫同构"}, {"heading": "量规循证决策"}],
             "speaker_notes": "今天我们把高中数学的导数极值、生态学逻辑斯谛增长与公共卫生群体免疫放进同一根 S 型曲线里统一推演。",
         },
         {
@@ -701,7 +707,7 @@ def ensure_showcase_data() -> None:
         {
             "layout": "visual_graph",
             "kicker": "跨学科核心动态曲线",
-            "title": "Logistic S 型累积曲线与增长峰拐点",
+            "title": "受限增长 S 型累积曲线与增长峰拐点",
             "subtitle": "以 K = 8 展示 N(t) 递增及单日速率 N'(t) 的拱形极值高峰",
             "plot_expr": "8/(1 + 7*exp(-1.5*x))",
             "plot_x_min": -0.6,
@@ -775,13 +781,13 @@ def ensure_showcase_data() -> None:
     ]
     ppt_pbl_res = compile_ppt_project(
         deck_id=deck_pbl_id,
-        title="Logistic生态增长与公卫防控PBL课件",
+        title="生态受限增长与公卫防控跨学科课件",
         slides=slides_pbl,
         theme_id="emerald_chalkboard",
     )
     ppt_pbl_art = upsert_artifact(
         "art_showcase_pptx_pbl",
-        title="跨学科：Logistic生态与公卫阈值（演示课件）",
+        title="跨学科项目：生态受限增长与公卫阈值（演示课件）",
         category="pptx",
         module="ppt",
         filename=ppt_pbl_res["pptx_filename"],
@@ -799,8 +805,8 @@ def ensure_showcase_data() -> None:
             """,
             (
                 deck_pbl_id,
-                "跨学科PBL：Logistic生态与公卫防控阈值（7页示范）",
-                "跨学科主题学习 (PBL)",
+                "跨学科项目：生态受限增长与公卫防控阈值（7页示范）",
+                "跨学科项目式学习",
                 "高二/大学通识",
                 "emerald_chalkboard",
                 ppt_pbl_res["project_dir"],

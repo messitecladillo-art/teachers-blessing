@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, resolveApiUrl, uploadSourceFile } from '../services/api';
 import { CourseLecture, CourseRecord, LectureMastery, SourceDocMeta } from '../types';
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
@@ -857,7 +858,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       </section>
 
       {/* Inline Quick Quiz Modal */}
-      {quizMounted && cachedQuizLecture && (
+      {quizMounted && cachedQuizLecture && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${quizPhase}`} onClick={() => setQuizLecture(null)}>
           <div className={`modal-panel ${quizPhase}`} style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
@@ -932,7 +933,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

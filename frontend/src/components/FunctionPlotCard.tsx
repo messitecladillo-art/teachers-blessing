@@ -196,7 +196,7 @@ function buildDynamic2DModel(
     }
     const tInflect = Math.max(0.1, Math.log(Math.max(1.1, K - 1)) / Math.max(0.2, r));
     return {
-      title: `生态/公卫 Logistic 增长：K = ${K.toFixed(1)}, r = ${r.toFixed(2)}`,
+      title: `生态与公卫受限增长曲线：K = ${K.toFixed(1)}, r = ${r.toFixed(2)}`,
       formulaLabel: `最大增速拐点严格发生在半容量 N = K/2 = ${(K / 2).toFixed(2)} 处`,
       paramALabel: `增长率 r = ${r.toFixed(2)}`,
       paramAMin: 0.5,
@@ -297,8 +297,8 @@ function buildDynamic2DModel(
     const p1 = 0.01;
     const ppv1 = (se * p1) / (se * p1 + (1 - sp) * (1 - p1));
     return {
-      title: `医学/AI 贝叶斯阳性预测：Se = ${(se * 100).toFixed(0)}%, Sp = ${(sp * 100).toFixed(0)}%`,
-      formulaLabel: `当先验患病率 p=1% 时，阳性者真患病后验 PPV 仅 ${(ppv1 * 100).toFixed(1)}%！`,
+      title: `医学筛查条件概率模型：灵敏度 Se = ${(se * 100).toFixed(0)}%, 特异度 Sp = ${(sp * 100).toFixed(0)}%`,
+      formulaLabel: `当先验患病率 p=1% 时，检测阳性者的真实患病概率仅 ${(ppv1 * 100).toFixed(1)}%！`,
       paramALabel: `灵敏度 Se = ${(se * 100).toFixed(0)}%`,
       paramAMin: 0.7,
       paramAMax: 0.99,
@@ -311,8 +311,8 @@ function buildDynamic2DModel(
       yDomain: [0, 1.05],
       fPts,
       dfPts,
-      highlights: [{ x: 0.01, y: ppv1, label: `p=1% → PPV=${(ppv1 * 100).toFixed(1)}%` }],
-      fLegend: 'PPV(p) 真阳性置信度',
+      highlights: [{ x: 0.01, y: ppv1, label: `p=1% → 阳性预测值 ${(ppv1 * 100).toFixed(1)}%` }],
+      fLegend: '阳性预测值曲线',
       dfLegend: 'y=p 无检测基准线',
     };
   }
@@ -365,6 +365,64 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   onArtifactsChanged,
 }) => {
   const [dimension, setDimension] = useState<WorkbenchDimension>('2d');
+  const [isDark, setIsDark] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const syncTheme = () => {
+      setIsDark(document.documentElement.getAttribute('data-theme') === 'dark');
+    };
+    syncTheme();
+    const obs = new MutationObserver(syncTheme);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const pal = useMemo(
+    () =>
+      isDark
+        ? {
+            bg: '#161A23',
+            bgPanel: '#1E2430',
+            grid: '#28303E',
+            gridFloor: '#242B38',
+            axis: '#8B95A5',
+            triad: '#5A6577',
+            textPrimary: '#EDEFF4',
+            textSecondary: '#B3BDCB',
+            textMuted: '#8B95A5',
+            border: '#2E3748',
+            curveF: '#5EEAD4',
+            curveDf: '#F87171',
+            tangent: '#FBBF24',
+            quadStroke: 'rgba(22, 26, 35, 0.52)',
+            quiver: 'rgba(94, 234, 212, 0.34)',
+            hinge: '#EDEFF4',
+            atomHFill: '#242D3C',
+          }
+        : {
+            bg: '#FDFCF9',
+            bgPanel: '#FAF8F4',
+            grid: '#E8E3D9',
+            gridFloor: '#EDE8DD',
+            axis: '#717A84',
+            triad: '#C6BEB0',
+            textPrimary: '#14191F',
+            textSecondary: '#424B54',
+            textMuted: '#6E7781',
+            border: '#E5DFD3',
+            curveF: '#1B4D3E',
+            curveDf: '#B43B2A',
+            tangent: '#9A5B13',
+            quadStroke: 'rgba(253, 252, 249, 0.45)',
+            quiver: 'rgba(27, 77, 62, 0.34)',
+            hinge: '#14191F',
+            atomHFill: '#FDFCF9',
+          },
+    [isDark]
+  );
 
   // === Dimension 1: 2D State ===
   const [sandbox2D, setSandbox2D] = useState<Sandbox2DId>('sympy');
@@ -463,7 +521,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           visualCaption = '法向量夹角与二面角平面角互补/相等判定示意';
         } else if (model3D === 'vsepr') {
           activeExpr = 'x^2 - 1';
-          visualTitle = `VSEPR 分子空间构型 (${vseprMolecule})`;
+          visualTitle = `分子空间构型 (${vseprMolecule})`;
           visualCaption = '孤对电子排斥效应对键角的压缩机制示意';
         } else if (model3D === 'peaks') {
           activeExpr = '1.4*exp(-(x-0.7)^2) - 1.2*exp(-(x+0.8)^2) + 0.35*cos(1.4*x)';
@@ -488,7 +546,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         } else if (phaseModel === 'lotka') {
           activeExpr = '1.5 + 0.8*cos(2*x)';
           visualTitle = `捕食-猎物相空间轨线 (α=${lotkaAlpha.toFixed(1)})`;
-          visualCaption = 'Lotka-Volterra 周期振荡闭合相轨线与不动平衡中心';
+          visualCaption = '捕食-猎物周期振荡闭合相轨线与不动平衡中心';
         } else {
           activeExpr = '1/(x^2 + 0.5) - 1/((x-1.5)^2 + 0.5)';
           visualTitle = '电偶极子电场线与等势面分布';
@@ -798,8 +856,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     const cw = cvs.width;
     const ch = cvs.height;
     ctx.clearRect(0, 0, cw, ch);
-    ctx.fillStyle = '#FDFCF9';
-    ctx.fillRect(0, 0, cw, ch);
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, cw > 0 ? 0 : 0, cw, ch);
 
     const cx = cw * 0.5;
     const cy = ch * 0.53;
@@ -819,7 +877,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       ctx.restore();
     };
 
-    const drawLabel3 = (p: [number, number, number], txt: string, color = '#424B54', font = 'bold 12px sans-serif') => {
+    const drawLabel3 = (p: [number, number, number], txt: string, color = pal.textSecondary, font = 'bold 12px sans-serif') => {
       const pr = project3D(p[0], p[1], p[2], yaw, pitch, cx, cy, scale);
       ctx.fillStyle = color;
       ctx.font = font;
@@ -827,12 +885,12 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     };
 
     // Draw reference XYZ triad axes
-    drawLine3([-2.4, 0, 0], [2.4, 0, 0], '#C6BEB0', 1.1);
-    drawLine3([0, -2.4, 0], [0, 2.4, 0], '#C6BEB0', 1.1);
-    drawLine3([0, 0, -2.0], [0, 0, 2.1], '#C6BEB0', 1.1);
-    drawLabel3([2.45, 0, 0], 'X', '#6E7781');
-    drawLabel3([0, 2.45, 0], 'Y', '#6E7781');
-    drawLabel3([0, 0, 2.15], 'Z', '#6E7781');
+    drawLine3([-2.4, 0, 0], [2.4, 0, 0], pal.triad, 1.1);
+    drawLine3([0, -2.4, 0], [0, 2.4, 0], pal.triad, 1.1);
+    drawLine3([0, 0, -2.0], [0, 0, 2.1], pal.triad, 1.1);
+    drawLabel3([2.45, 0, 0], 'X', pal.textMuted);
+    drawLabel3([0, 2.45, 0], 'Y', pal.textMuted);
+    drawLabel3([0, 0, 2.15], 'Z', pal.textMuted);
 
     if (model3D === 'dihedral') {
       const rad = (dihedralDeg * Math.PI) / 180;
@@ -853,24 +911,24 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         ctx.restore();
       };
       // Plane Alpha (horizontal reference)
-      drawPoly([[0, -1.9, 0], [2.2, -1.9, 0], [2.2, 1.9, 0], [0, 1.9, 0]], 'rgba(27, 77, 62, 0.14)', '#1B4D3E');
+      drawPoly([[0, -1.9, 0], [2.2, -1.9, 0], [2.2, 1.9, 0], [0, 1.9, 0]], isDark ? 'rgba(94, 234, 212, 0.16)' : 'rgba(27, 77, 62, 0.14)', pal.curveF);
       // Plane Beta rotated around Y-axis by dihedralDeg
       const bx = 2.2 * Math.cos(rad);
       const bz = 2.2 * Math.sin(rad);
-      drawPoly([[0, -1.9, 0], [bx, -1.9, bz], [bx, 1.9, bz], [0, 1.9, 0]], 'rgba(180, 59, 42, 0.14)', '#B43B2A');
+      drawPoly([[0, -1.9, 0], [bx, -1.9, bz], [bx, 1.9, bz], [0, 1.9, 0]], isDark ? 'rgba(248, 113, 113, 0.18)' : 'rgba(180, 59, 42, 0.14)', pal.curveDf);
       // Hinge Spine Edge l
-      drawLine3([0, -2.1, 0], [0, 2.1, 0], '#14191F', 2.8);
-      drawLabel3([0, 2.15, 0], '棱 l', '#14191F');
+      drawLine3([0, -2.1, 0], [0, 2.1, 0], pal.hinge, 2.8);
+      drawLabel3([0, 2.15, 0], '棱 l', pal.hinge);
       // Perpendicular rays in alpha & beta at y=0
-      drawLine3([0, 0, 0], [1.6, 0, 0], '#1B4D3E', 2.4);
-      drawLine3([0, 0, 0], [1.6 * Math.cos(rad), 0, 1.6 * Math.sin(rad)], '#B43B2A', 2.4);
+      drawLine3([0, 0, 0], [1.6, 0, 0], pal.curveF, 2.4);
+      drawLine3([0, 0, 0], [1.6 * Math.cos(rad), 0, 1.6 * Math.sin(rad)], pal.curveDf, 2.4);
       // Normals n1 (straight up), n2 (perpendicular to rotated plane)
-      drawLine3([1.1, 0, 0], [1.1, 0, 1.2], '#1B4D3E', 2.0, [4, 3]);
-      drawLabel3([1.1, 0, 1.25], 'n₁', '#1B4D3E');
+      drawLine3([1.1, 0, 0], [1.1, 0, 1.2], pal.curveF, 2.0, [4, 3]);
+      drawLabel3([1.1, 0, 1.25], 'n₁', pal.curveF);
       const nx2 = Math.sin(rad);
       const nz2 = -Math.cos(rad);
-      drawLine3([bx * 0.5, 0, bz * 0.5], [bx * 0.5 - 1.1 * nx2, 0, bz * 0.5 - 1.1 * nz2], '#B43B2A', 2.0, [4, 3]);
-      drawLabel3([bx * 0.5 - 1.15 * nx2, 0, bz * 0.5 - 1.15 * nz2], 'n₂', '#B43B2A');
+      drawLine3([bx * 0.5, 0, bz * 0.5], [bx * 0.5 - 1.1 * nx2, 0, bz * 0.5 - 1.1 * nz2], pal.curveDf, 2.0, [4, 3]);
+      drawLabel3([bx * 0.5 - 1.15 * nx2, 0, bz * 0.5 - 1.15 * nz2], 'n₂', pal.curveDf);
       return;
     }
 
@@ -921,7 +979,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
 
       // Draw bonds
       bonds.forEach(([a, b]) => {
-        drawLine3(a.pos, b.pos, b.isLone ? '#9A5B13' : '#424B54', b.isLone ? 1.8 : 4.0, b.isLone ? [4, 4] : undefined);
+        drawLine3(a.pos, b.pos, b.isLone ? pal.tangent : pal.axis, b.isLone ? 1.8 : 4.0, b.isLone ? [4, 4] : undefined);
       });
       // Sort atoms back-to-front by depth
       const projected = atoms
@@ -932,14 +990,21 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         ctx.save();
         ctx.beginPath();
         ctx.arc(pr.sx, pr.sy, a.r, 0, Math.PI * 2);
-        ctx.fillStyle = a.fill;
+        ctx.fillStyle = a.fill === '#FDFCF9' ? pal.atomHFill : a.fill;
         ctx.fill();
-        ctx.strokeStyle = a.stroke;
+        ctx.strokeStyle = a.stroke === '#1B4D3E' ? pal.curveF : a.stroke;
         ctx.lineWidth = a.isLone ? 1.4 : 2;
         if (a.isLone) ctx.setLineDash([4, 3]);
         ctx.stroke();
         ctx.restore();
-        ctx.fillStyle = a.fill === '#1B4D3E' || a.fill === '#B43B2A' || a.fill === '#2B3138' ? '#FFFFFF' : '#14191F';
+        ctx.fillStyle =
+          a.fill === '#1B4D3E' || a.fill === '#B43B2A' || a.fill === '#2B3138'
+            ? '#FFFFFF'
+            : a.isLone
+            ? pal.textPrimary
+            : a.fill === '#E6EFEA'
+            ? '#14191F'
+            : pal.textPrimary;
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(a.label, pr.sx, pr.sy + (a.isLone ? 3 : 4));
@@ -1002,8 +1067,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     // Optional base contour / grid floor at z = -1.35
     if (showContour3D) {
       for (let k = -2; k <= 2; k++) {
-        drawLine3([-2, k * 0.9, -1.35], [2, k * 0.9, -1.35], '#EDE8DD', 0.8);
-        drawLine3([k * 0.9, -2, -1.35], [k * 0.9, 2, -1.35], '#EDE8DD', 0.8);
+        drawLine3([-2, k * 0.9, -1.35], [2, k * 0.9, -1.35], pal.gridFloor, 0.8);
+        drawLine3([k * 0.9, -2, -1.35], [k * 0.9, 2, -1.35], pal.gridFloor, 0.8);
       }
     }
 
@@ -1032,12 +1097,18 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
 
     quads.sort((a, b) => b.depth - a.depth);
     for (const q of quads) {
-      // Smooth Editorial Palette Gradient: Vermilion Deep Valley -> Warm Linen -> Pine Green Peak
-      const rCol = Math.round(180 * (1 - q.zNorm) + 27 * q.zNorm);
-      const gCol = Math.round(59 * (1 - q.zNorm) + 77 * q.zNorm);
-      const bCol = Math.round(42 * (1 - q.zNorm) + 62 * q.zNorm);
-      ctx.fillStyle = `rgba(${rCol}, ${gCol}, ${bCol}, 0.78)`;
-      ctx.strokeStyle = 'rgba(253, 252, 249, 0.45)';
+      // Smooth Editorial Palette Gradient
+      const rCol = isDark
+        ? Math.round(239 * (1 - q.zNorm) + 45 * q.zNorm)
+        : Math.round(180 * (1 - q.zNorm) + 27 * q.zNorm);
+      const gCol = isDark
+        ? Math.round(104 * (1 - q.zNorm) + 212 * q.zNorm)
+        : Math.round(59 * (1 - q.zNorm) + 77 * q.zNorm);
+      const bCol = isDark
+        ? Math.round(92 * (1 - q.zNorm) + 191 * q.zNorm)
+        : Math.round(42 * (1 - q.zNorm) + 62 * q.zNorm);
+      ctx.fillStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${isDark ? 0.82 : 0.78})`;
+      ctx.strokeStyle = pal.quadStroke;
       ctx.lineWidth = 0.7;
       ctx.beginPath();
       q.pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.sx, pt.sy) : ctx.lineTo(pt.sx, pt.sy)));
@@ -1045,7 +1116,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       ctx.fill();
       ctx.stroke();
     }
-  }, [dimension, model3D, yaw, pitch, dihedralDeg, vseprMolecule, showContour3D, surfaceData]);
+  }, [dimension, model3D, yaw, pitch, dihedralDeg, vseprMolecule, showContour3D, surfaceData, isDark, pal]);
 
   // === Render Dimension 3: Dynamical Phase Space & Vector Field Canvas ===
   useEffect(() => {
@@ -1064,7 +1135,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     const drawFrame = () => {
       const cw = cvs.width;
       const ch = cvs.height;
-      ctx.fillStyle = '#FDFCF9';
+      ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, cw, ch);
 
       if (phaseModel === 'lorenz') {
@@ -1096,11 +1167,11 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           });
           ctx.stroke();
         };
-        renderTrail(tr1, '#1B4D3E');
-        renderTrail(tr2, 'rgba(180, 59, 42, 0.78)');
-        ctx.fillStyle = '#424B54';
+        renderTrail(tr1, pal.curveF);
+        renderTrail(tr2, isDark ? 'rgba(248, 113, 113, 0.85)' : 'rgba(180, 59, 42, 0.78)');
+        ctx.fillStyle = pal.textSecondary;
         ctx.font = '12px sans-serif';
-        ctx.fillText(`双初值相差 0.001 (绿线 vs 朱砂红) ｜ Rayleigh ρ = ${rho}`, 14, 22);
+        ctx.fillText(`双初值微扰 0.001（双轨对比）｜ 对流参数 ρ = ${rho}`, 14, 22);
       } else if (phaseModel === 'lotka') {
         const a = lotkaAlpha;
         const b = 0.6;
@@ -1114,7 +1185,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         const toPY = (y: number) => padY + gh - (y / 4.8) * gh;
 
         // Axes & Vector quiver field
-        ctx.strokeStyle = '#8C959F';
+        ctx.strokeStyle = pal.axis;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(padX, padY);
@@ -1131,7 +1202,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             const uy = (vy / mag) * 14;
             const sx = toPX(ix);
             const sy = toPY(iy);
-            ctx.strokeStyle = 'rgba(27, 77, 62, 0.32)';
+            ctx.strokeStyle = pal.quiver;
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(sx, sy);
@@ -1141,8 +1212,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         }
         // Closed phase orbits
         [
-          { x0: 2.2, y0: 2.2, col: '#1B4D3E' },
-          { x0: 3.1, y0: 2.8, col: '#B43B2A' },
+          { x0: 2.2, y0: 2.2, col: pal.curveF },
+          { x0: 3.1, y0: 2.8, col: pal.curveDf },
         ].forEach((seed) => {
           let x = seed.x0;
           let y = seed.y0;
@@ -1164,14 +1235,14 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         // Equilibrium point
         const eqX = c / d;
         const eqY = a / b;
-        ctx.fillStyle = '#9A5B13';
+        ctx.fillStyle = pal.tangent;
         ctx.beginPath();
         ctx.arc(toPX(eqX), toPY(eqY), 5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#14191F';
+        ctx.fillStyle = pal.textPrimary;
         ctx.font = 'bold 12px sans-serif';
         ctx.fillText(`不动平衡中心 (${eqX.toFixed(2)}, ${eqY.toFixed(2)})`, toPX(eqX) + 8, toPY(eqY) - 6);
-        ctx.fillStyle = '#424B54';
+        ctx.fillStyle = pal.textSecondary;
         ctx.fillText('纵轴: 捕食者 (狼)  ｜  横轴: 被捕食者 (羊)', padX, ch - 10);
       } else {
         // Electromagnetic Dipole field lines & equipotentials
@@ -1193,7 +1264,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             const ex = dx1 / r1 ** 3 - dx2 / r2 ** 3;
             const ey = dy1 / r1 ** 3 - dy2 / r2 ** 3;
             const em = Math.hypot(ex, ey) || 1;
-            ctx.strokeStyle = 'rgba(27, 77, 62, 0.35)';
+            ctx.strokeStyle = pal.quiver;
             ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.moveTo(gx, gy);
@@ -1207,7 +1278,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           let x = pxPos + Math.cos(ang) * 16;
           let y = cy + Math.sin(ang) * 16;
           ctx.beginPath();
-          ctx.strokeStyle = '#1B4D3E';
+          ctx.strokeStyle = pal.curveF;
           ctx.lineWidth = 1.6;
           for (let s = 0; s < 140; s++) {
             if (s === 0) ctx.moveTo(x, y);
@@ -1233,7 +1304,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         ctx.beginPath(); ctx.arc(pxPos, cy, 13, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
         ctx.fillText('+q', pxPos, cy + 4);
-        ctx.fillStyle = '#1B4D3E';
+        ctx.fillStyle = isDark ? '#0D9488' : '#1B4D3E';
         ctx.beginPath(); ctx.arc(nxPos, cy, 13, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#FFFFFF';
         ctx.fillText('-q', nxPos, cy + 4);
@@ -1249,7 +1320,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     return () => {
       if (animId) window.cancelAnimationFrame(animId);
     };
-  }, [dimension, phaseModel, phasePlaying, lorenzRho, lotkaAlpha, phaseYaw]);
+  }, [dimension, phaseModel, phasePlaying, lorenzRho, lotkaAlpha, phaseYaw, isDark, pal]);
 
   return (
     <div className="paper-folio" style={{ padding: '14px 18px' }} data-testid="function-plot-card">
@@ -1346,7 +1417,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         </div>
       )}
 
-      {/* ================== DIMENSION 1: 2D FUNCTION & CYCLIC GROUP SANDBOX ================== */}
+      {/* ================== DIMENSION STAGE ================== */}
+      <div key={dimension} className="hk-stage-swap">
       {dimension === '2d' && (
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
@@ -1389,7 +1461,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                   value={exprInput}
                   onChange={(e) => setExprInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void loadPlot(exprInput);
                     }
@@ -1478,9 +1550,9 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               return { x: cxG + Math.cos(ang) * rad, y: cyG + Math.sin(ang) * rad, lx: cxG + Math.cos(ang) * (rad + 18), ly: cyG + Math.sin(ang) * (rad + 18) };
             };
             return (
-              <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: '#FFFFFF', padding: '6px 8px' }} data-testid="cyclic-group-diagram">
+              <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: isDark ? pal.bg : '#FFFFFF', padding: '6px 8px' }} data-testid="cyclic-group-diagram">
                 <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
-                  <circle cx={cxG} cy={cyG} r={rad} fill="none" stroke="#E5DFD3" strokeWidth="1.4" strokeDasharray="4,3" />
+                  <circle cx={cxG} cy={cyG} r={rad} fill="none" stroke={pal.border} strokeWidth="1.4" strokeDasharray="4,3" />
                   {orbit.slice(0, -1).map((u, idx) => {
                     const v = orbit[idx + 1];
                     const p1 = ptPos(u);
@@ -1492,7 +1564,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                         y1={p1.y}
                         x2={p2.x}
                         y2={p2.y}
-                        stroke={isGen ? '#B43B2A' : '#1B4D3E'}
+                        stroke={isGen ? pal.curveDf : pal.curveF}
                         strokeWidth={isGen ? '1.8' : '2.2'}
                         strokeOpacity="0.82"
                       />
@@ -1508,32 +1580,32 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                           cx={pt.x}
                           cy={pt.y}
                           r={k === 0 ? 7.5 : inOrbit ? 6.2 : 4.5}
-                          fill={k === 0 ? '#14191F' : inOrbit ? (isGen ? '#B43B2A' : '#1B4D3E') : '#FDFCF9'}
-                          stroke={isCoprime ? '#9A5B13' : '#717A84'}
+                          fill={k === 0 ? pal.textPrimary : inOrbit ? (isGen ? pal.curveDf : pal.curveF) : pal.bg}
+                          stroke={isCoprime ? pal.tangent : pal.axis}
                           strokeWidth={isCoprime ? '2' : '1.2'}
                         />
-                        <text x={pt.lx} y={pt.ly + 4} fontSize="11" fontWeight={inOrbit ? '700' : '400'} fill="#14191F" textAnchor="middle">
+                        <text x={pt.lx} y={pt.ly + 4} fontSize="11" fontWeight={inOrbit ? '700' : '400'} fill={pal.textPrimary} textAnchor="middle">
                           {k}
                         </text>
                       </g>
                     );
                   })}
                   <g transform="translate(382, 34)">
-                    <rect x="0" y="0" width="234" height="196" rx="6" fill="#FAF8F4" stroke="#E5DFD3" strokeWidth="1" />
-                    <text x="14" y="26" fontSize="13" fontWeight="700" fill="#14191F">循环群 Z_{n} 阶与子群统计</text>
-                    <text x="14" y="52" fontSize="12" fill="#424B54">群的阶：|G| = {n}</text>
-                    <text x="14" y="76" fontSize="12" fill={isGen ? '#B43B2A' : '#1B4D3E'} fontWeight="700">当前步长 g = {g} → 子群阶 ord(g) = {ord}</text>
-                    <text x="14" y="100" fontSize="12" fill="#424B54">结论：{isGen ? `gcd(${n}, ${g})=1，可遍历全部节点` : `生成 ${ord} 阶真子群`}</text>
-                    <text x="14" y="124" fontSize="12" fill="#9A5B13">全群生成元个数：φ({n}) = {phi}</text>
-                    <text x="14" y="152" fontSize="11.5" fill="#6E7781">子群元素：{`{${Array.from(visited).sort((a, b) => a - b).join(', ')}}`}</text>
-                    <text x="14" y="176" fontSize="11" fill="#6E7781">浅褐环圈为满足 gcd(n, k)=1 的生成元</text>
+                    <rect x="0" y="0" width="234" height="196" rx="6" fill={pal.bgPanel} stroke={pal.border} strokeWidth="1" />
+                    <text x="14" y="26" fontSize="13" fontWeight="700" fill={pal.textPrimary}>循环群 Z_{n} 阶与子群统计</text>
+                    <text x="14" y="52" fontSize="12" fill={pal.textSecondary}>群的阶：|G| = {n}</text>
+                    <text x="14" y="76" fontSize="12" fill={isGen ? pal.curveDf : pal.curveF} fontWeight="700">当前步长 g = {g} → 子群阶 ord(g) = {ord}</text>
+                    <text x="14" y="100" fontSize="12" fill={pal.textSecondary}>结论：{isGen ? `gcd(${n}, ${g})=1，可遍历全部节点` : `生成 ${ord} 阶真子群`}</text>
+                    <text x="14" y="124" fontSize="12" fill={pal.tangent}>全群生成元个数：φ({n}) = {phi}</text>
+                    <text x="14" y="152" fontSize="11.5" fill={pal.textMuted}>子群元素：{`{${Array.from(visited).sort((a, b) => a - b).join(', ')}}`}</text>
+                    <text x="14" y="176" fontSize="11" fill={pal.textMuted}>高亮外环为满足 gcd(n, k)=1 的生成元</text>
                   </g>
                 </svg>
               </div>
             );
           })() : dynamic2D || plot?.ok ? (
             <>
-              <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: '#FFFFFF', padding: '6px 8px' }}>
+              <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: isDark ? pal.bg : '#FFFFFF', padding: '6px 8px' }}>
                 <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
                   <defs>
                     <clipPath id={plotClipId}>
@@ -1541,41 +1613,41 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     </clipPath>
                   </defs>
                   {yTicks.map((yt) => (
-                    <line key={`gy-${yt}`} x1={px0} y1={toY(yt)} x2={px0 + pw} y2={toY(yt)} stroke="#E8E3D9" strokeWidth="1" strokeDasharray="3,3" />
+                    <line key={`gy-${yt}`} x1={px0} y1={toY(yt)} x2={px0 + pw} y2={toY(yt)} stroke={pal.grid} strokeWidth="1" strokeDasharray="3,3" />
                   ))}
                   {xTicks.map((xt) => (
-                    <line key={`gx-${xt}`} x1={toX(xt)} y1={py0} x2={toX(xt)} y2={py0 + ph} stroke="#E8E3D9" strokeWidth="1" strokeDasharray="3,3" />
+                    <line key={`gx-${xt}`} x1={toX(xt)} y1={py0} x2={toX(xt)} y2={py0 + ph} stroke={pal.grid} strokeWidth="1" strokeDasharray="3,3" />
                   ))}
                   {yLo <= 0 && yHi >= 0 && (
                     <>
-                      <line x1={px0} y1={toY(0)} x2={px0 + pw} y2={toY(0)} stroke="#717A84" strokeWidth="1.4" />
-                      <polygon points={`${px0 + pw + 7},${toY(0)} ${px0 + pw - 1},${toY(0) - 3.5} ${px0 + pw - 1},${toY(0) + 3.5}`} fill="#717A84" />
+                      <line x1={px0} y1={toY(0)} x2={px0 + pw} y2={toY(0)} stroke={pal.axis} strokeWidth="1.4" />
+                      <polygon points={`${px0 + pw + 7},${toY(0)} ${px0 + pw - 1},${toY(0) - 3.5} ${px0 + pw - 1},${toY(0) + 3.5}`} fill={pal.axis} />
                     </>
                   )}
                   {xLo <= 0 && xHi >= 0 && (
                     <>
-                      <line x1={toX(0)} y1={py0 + ph} x2={toX(0)} y2={py0} stroke="#717A84" strokeWidth="1.4" />
-                      <polygon points={`${toX(0)},${py0 - 7} ${toX(0) - 3.5},${py0 + 1} ${toX(0) + 3.5},${py0 + 1}`} fill="#717A84" />
+                      <line x1={toX(0)} y1={py0 + ph} x2={toX(0)} y2={py0} stroke={pal.axis} strokeWidth="1.4" />
+                      <polygon points={`${toX(0)},${py0 - 7} ${toX(0) - 3.5},${py0 + 1} ${toX(0) + 3.5},${py0 + 1}`} fill={pal.axis} />
                     </>
                   )}
                   {xLo <= 0 && xHi >= 0 && yLo <= 0 && yHi >= 0 && (
-                    <text x={toX(0) - 8} y={Math.min(py0 + ph - 4, toY(0) + 14)} fontSize="11" fontWeight="700" fill="#6E7781" textAnchor="end">
+                    <text x={toX(0) - 8} y={Math.min(py0 + ph - 4, toY(0) + 14)} fontSize="11" fontWeight="700" fill={pal.textMuted} textAnchor="end">
                       O
                     </text>
                   )}
 
                   {yTicks.map((yt) => (
-                    <text key={`yt-${yt}`} x={px0 - 7} y={toY(yt) + 3.5} fontSize="10.5" fill="#6E7781" textAnchor="end">
+                    <text key={`yt-${yt}`} x={px0 - 7} y={toY(yt) + 3.5} fontSize="10.5" fill={pal.textMuted} textAnchor="end">
                       {fmtTick(yt)}
                     </text>
                   ))}
 
                   <g transform={`translate(${px0 + pw - 210}, ${py0 - 12})`}>
-                    <rect x="0" y="-6" width="208" height="20" rx="4" fill="#FDFCF9" fillOpacity="0.94" stroke="#E5DFD3" strokeWidth="1" />
-                    <line x1="8" y1="4" x2="22" y2="4" stroke="#1B4D3E" strokeWidth="2.4" />
-                    <text x="26" y="7.5" fontSize="10" fontWeight="600" fill="#14191F">{dynamic2D ? dynamic2D.fLegend : 'f(x)'}</text>
-                    <line x1="108" y1="4" x2="122" y2="4" stroke="#B43B2A" strokeWidth="1.8" strokeDasharray="4,3" />
-                    <text x="126" y="7.5" fontSize="10" fontWeight="600" fill="#B43B2A">{dynamic2D ? dynamic2D.dfLegend : "f'(x)"}</text>
+                    <rect x="0" y="-6" width="208" height="20" rx="4" fill={pal.bg} fillOpacity="0.94" stroke={pal.border} strokeWidth="1" />
+                    <line x1="8" y1="4" x2="22" y2="4" stroke={pal.curveF} strokeWidth="2.4" />
+                    <text x="26" y="7.5" fontSize="10" fontWeight="600" fill={pal.textPrimary}>{dynamic2D ? dynamic2D.fLegend : 'f(x)'}</text>
+                    <line x1="108" y1="4" x2="122" y2="4" stroke={pal.curveDf} strokeWidth="1.8" strokeDasharray="4,3" />
+                    <text x="126" y="7.5" fontSize="10" fontWeight="600" fill={pal.curveDf}>{dynamic2D ? dynamic2D.dfLegend : "f'(x)"}</text>
                   </g>
 
                   <g clipPath={`url(#${plotClipId})`}>
@@ -1584,8 +1656,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                         {showDeriv && (
                           <polyline
                             fill="none"
-                            stroke="#B43B2A"
-                            strokeOpacity="0.72"
+                            stroke={pal.curveDf}
+                            strokeOpacity="0.78"
                             strokeWidth="1.8"
                             strokeDasharray="5,4"
                             points={dynamic2D.dfPts.map((pt) => `${toX(pt[0]).toFixed(1)},${toY(pt[1]).toFixed(1)}`).join(' ')}
@@ -1593,7 +1665,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                         )}
                         <polyline
                           fill="none"
-                          stroke="#1B4D3E"
+                          stroke={pal.curveF}
                           strokeWidth="2.8"
                           points={dynamic2D.fPts.map((pt) => `${toX(pt[0]).toFixed(1)},${toY(pt[1]).toFixed(1)}`).join(' ')}
                         />
@@ -1605,8 +1677,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                             <polyline
                               key={`df-${idx}`}
                               fill="none"
-                              stroke="#B43B2A"
-                              strokeOpacity="0.72"
+                              stroke={pal.curveDf}
+                              strokeOpacity="0.78"
                               strokeWidth="1.8"
                               strokeDasharray="5,4"
                               points={seg.map((pt) => `${toX(pt[0]).toFixed(1)},${toY(pt[1]).toFixed(1)}`).join(' ')}
@@ -1616,7 +1688,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                           <polyline
                             key={`f-${idx}`}
                             fill="none"
-                            stroke="#1B4D3E"
+                            stroke={pal.curveF}
                             strokeWidth="2.8"
                             points={seg.map((pt) => `${toX(pt[0]).toFixed(1)},${toY(pt[1]).toFixed(1)}`).join(' ')}
                           />
@@ -1632,10 +1704,10 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     const lblY = idx % 2 === 1 ? Math.min(py0 + ph - 10, cyp + 22) : Math.max(py0 + 18, cyp - 16);
                     return (
                       <g key={`hl-${idx}`}>
-                        <line x1={cxp} y1={cyp} x2={lblX} y2={lblY - 4} stroke="#B43B2A" strokeOpacity="0.45" strokeWidth="1" />
-                        <rect x={lblX - 4} y={lblY - 13} width={Math.max(96, hl.label.length * 7.5)} height="17" rx="3" fill="#FDFCF9" fillOpacity="0.93" />
-                        <circle cx={cxp} cy={cyp} r="4.5" fill="#FDFCF9" stroke="#B43B2A" strokeWidth="2.2" />
-                        <text x={lblX} y={lblY - 1} fontSize="10.2" fontWeight="700" fill="#B43B2A">
+                        <line x1={cxp} y1={cyp} x2={lblX} y2={lblY - 4} stroke={pal.curveDf} strokeOpacity="0.55" strokeWidth="1" />
+                        <rect x={lblX - 4} y={lblY - 13} width={Math.max(96, hl.label.length * 7.5)} height="17" rx="3" fill={pal.bg} fillOpacity="0.93" />
+                        <circle cx={cxp} cy={cyp} r="4.5" fill={pal.bg} stroke={pal.curveDf} strokeWidth="2.2" />
+                        <text x={lblX} y={lblY - 1} fontSize="10.2" fontWeight="700" fill={pal.curveDf}>
                           {hl.label}
                         </text>
                       </g>
@@ -1644,14 +1716,14 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
 
                   {activeSample && tangentLine && (
                     <g clipPath={`url(#${plotClipId})`}>
-                      <line x1={toX(activeSample.x)} y1={py0} x2={toX(activeSample.x)} y2={py0 + ph} stroke="#9A5B13" strokeOpacity="0.3" strokeWidth="1.2" strokeDasharray="3,3" />
-                      <line x1={tangentLine.x1} y1={tangentLine.y1} x2={tangentLine.x2} y2={tangentLine.y2} stroke="#9A5B13" strokeWidth="2.2" />
-                      <circle cx={toX(activeSample.x)} cy={toY(activeSample.y)} r="5.5" fill="#9A5B13" stroke="#FDFCF9" strokeWidth="2" />
+                      <line x1={toX(activeSample.x)} y1={py0} x2={toX(activeSample.x)} y2={py0 + ph} stroke={pal.tangent} strokeOpacity="0.38" strokeWidth="1.2" strokeDasharray="3,3" />
+                      <line x1={tangentLine.x1} y1={tangentLine.y1} x2={tangentLine.x2} y2={tangentLine.y2} stroke={pal.tangent} strokeWidth="2.2" />
+                      <circle cx={toX(activeSample.x)} cy={toY(activeSample.y)} r="5.5" fill={pal.tangent} stroke={pal.bg} strokeWidth="2" />
                     </g>
                   )}
 
                   {xTicks.map((xt) => (
-                    <text key={`xt-${xt}`} x={toX(xt)} y={H - 8} fontSize="10.5" fill="#6E7781" textAnchor="middle">
+                    <text key={`xt-${xt}`} x={toX(xt)} y={H - 8} fontSize="10.5" fill={pal.textMuted} textAnchor="middle">
                       {fmtTick(xt)}
                     </text>
                   ))}
@@ -1732,7 +1804,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 value={expr3DInput}
                 onChange={(e) => setExpr3DInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void loadSurface3D(expr3DInput);
                   }
@@ -1798,12 +1870,16 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             </label>
           </div>
 
-          <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: '#FDFCF9', overflow: 'hidden', position: 'relative' }}>
+          <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: pal.bg, overflow: 'hidden', position: 'relative' }}>
             <canvas
               ref={canvas3DRef}
               width={680}
               height={320}
               style={{ width: '100%', height: 'auto', display: 'block', cursor: 'grab', touchAction: 'none' }}
+              onDoubleClick={() => {
+                setYaw(0.65);
+                setPitch(0.58);
+              }}
               onPointerDown={(e) => {
                 if (e.pointerType === 'mouse' && e.button !== 0) return;
                 try {
@@ -1834,8 +1910,8 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               onPointerCancel={() => { drag3DRef.current.down = false; }}
               onLostPointerCapture={() => { drag3DRef.current.down = false; }}
             />
-            <div style={{ position: 'absolute', bottom: 6, right: 10, fontSize: 11, color: '#6b7280', pointerEvents: 'none' }} className="mono-num">
-              Yaw {Math.round((yaw * 180) / Math.PI)}° · Pitch {Math.round((pitch * 180) / Math.PI)}°（拖动旋转）
+            <div style={{ position: 'absolute', bottom: 6, right: 10, fontSize: 11, color: pal.textMuted, pointerEvents: 'none' }} className="mono-num">
+              水平角 {Math.round((yaw * 180) / Math.PI)}° · 俯仰角 {Math.round((pitch * 180) / Math.PI)}°（拖动旋转 · 双击复位）
             </div>
           </div>
         </div>
@@ -1886,7 +1962,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             )}
           </div>
 
-          <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: '#FDFCF9', overflow: 'hidden', position: 'relative' }}>
+          <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: pal.bg, overflow: 'hidden', position: 'relative' }}>
             <canvas
               ref={canvasPhaseRef}
               width={680}
@@ -1897,6 +1973,9 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 display: 'block',
                 cursor: phaseModel === 'lorenz' ? 'grab' : 'default',
                 touchAction: phaseModel === 'lorenz' ? 'none' : 'auto',
+              }}
+              onDoubleClick={() => {
+                if (phaseModel === 'lorenz') setPhaseYaw(0.6);
               }}
               onPointerDown={(e) => {
                 if (phaseModel !== 'lorenz') return;
@@ -1951,6 +2030,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           />
         </Suspense>
       )}
+      </div>
     </div>
   );
 };

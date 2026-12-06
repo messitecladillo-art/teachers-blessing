@@ -105,8 +105,12 @@ export interface StreamCallbacks<TResult> {
 export async function postSseStream<TResult>(
   url: string,
   body: unknown,
-  callbacks: StreamCallbacks<TResult>
+  callbacks: StreamCallbacks<TResult>,
+  signal?: AbortSignal
 ): Promise<void> {
+  if (signal?.aborted) {
+    throw new DOMException('已停止当前任务', 'AbortError');
+  }
   if (isStaticDemoMode()) {
     const m = await loadDemoRuntime();
     await m.demoSseStream(
@@ -116,9 +120,15 @@ export async function postSseStream<TResult>(
         onStage: callbacks.onStage,
         onThinking: callbacks.onThinking,
         onText: callbacks.onText,
-        onResult: (data) => callbacks.onResult(data as TResult),
+        onResult: (data) => {
+          if (signal?.aborted) {
+            throw new DOMException('已停止当前任务', 'AbortError');
+          }
+          callbacks.onResult(data as TResult);
+        },
         onError: callbacks.onError,
-      }
+      },
+      signal
     );
     return;
   }
@@ -127,6 +137,7 @@ export async function postSseStream<TResult>(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
 
   if (!resp.ok || !resp.body) {
@@ -160,21 +171,29 @@ export async function postSseStream<TResult>(
     }
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new DOMException('已停止当前任务', 'AbortError');
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
 
-    for (const line of lines) {
-      if (line.startsWith('event:')) {
-        currentEvent = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        const rawData = line.slice(5).trim();
-        dispatch(currentEvent, rawData);
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          const rawData = line.slice(5).trim();
+          dispatch(currentEvent, rawData);
+        }
       }
     }
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -222,7 +241,8 @@ export async function postEventStream(
           throw new DOMException('已停止当前任务', 'AbortError');
         }
         onEvent(evt, data);
-      }
+      },
+      signal
     );
     return;
   }

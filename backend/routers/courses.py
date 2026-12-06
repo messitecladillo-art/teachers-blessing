@@ -792,13 +792,11 @@ async def enroll_marketplace_course(req: EnrollReq) -> dict[str, Any]:
         target_title = spec["title"] if spec else (str(topic.get("title", "")).split("：")[0][:36] if topic else "")
         target_norm = _norm_t(target_title)
         for er in existing_rows:
-            if target_norm and _norm_t(er["title"]) == target_norm:
-                if er["mode"] != desired_mode:
-                    conn.execute(
-                        "UPDATE courses SET mode = ?, updated_at = ? WHERE id = ?",
-                        (desired_mode, time.time(), er["id"]),
-                    )
-                    er = conn.execute("SELECT * FROM courses WHERE id = ?", (er["id"],)).fetchone()
+            if (
+                target_norm
+                and _norm_t(er["title"]) == target_norm
+                and (er["mode"] or "self_study") == desired_mode
+            ):
                 return {"ok": True, "course": _row_to_course(er), "reused": True}
 
     cid = new_id("crs")

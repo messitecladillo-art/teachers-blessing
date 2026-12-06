@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, resolveApiUrl } from '../services/api';
 import {
   AgentLinkedItem,
@@ -2968,7 +2969,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       </Suspense>
 
       {/* EXIT CONFIRMATION MODAL */}
-      {exitMounted && (
+      {exitMounted && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${exitPhase}`} onClick={() => setExitConfirmOpen(false)}>
           <div className={`modal-panel ${exitPhase}`} style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 8px', fontSize: 18 }}>离开本节白板课堂？</h3>
@@ -2987,11 +2988,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* WHITEBOARD SETTINGS MODAL */}
-      {settingsMounted && (
+      {settingsMounted && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${settingsPhase}`} onClick={() => setSettingsOpen(false)}>
           <div className={`modal-panel ${settingsPhase}`} style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
@@ -3075,7 +3077,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

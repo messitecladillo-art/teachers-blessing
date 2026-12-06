@@ -145,12 +145,21 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const craftAbortRef = useRef<AbortController | null>(null);
+  const [draggingFile, setDraggingFile] = useState(false);
 
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      craftAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    setErrorMsg('');
+    setStopNote('');
+    setDraggingFile(false);
+  }, [homeTab]);
 
   const anyPopoverOpen =
     craftModelMenu ||
@@ -263,10 +272,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     return out;
   }, [topics, topicOffset]);
 
-  const handleUploadTrigger = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
+  const ingestComposerFile = async (f: File) => {
     setErrorMsg('');
     try {
       const up = await uploadSourceFile(f);
@@ -283,12 +289,37 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     }
   };
 
+  const handleUploadTrigger = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    await ingestComposerFile(f);
+  };
+
+  const isFileDrag = (e: React.DragEvent<HTMLDivElement>) =>
+    Array.from(e.dataTransfer?.types || []).includes('Files');
+
+  const handleComposerDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingFile(false);
+    const f = e.dataTransfer?.files?.[0];
+    if (f) {
+      await ingestComposerFile(f);
+    }
+  };
+
   const submitCraftCourse = async () => {
     const promptVal = craftPrompt.trim();
     if (!promptVal || crafting) return;
+    craftAbortRef.current?.abort();
+    const controller = new AbortController();
+    craftAbortRef.current = controller;
     setCrafting(true);
     setCraftStage('正在解析课程主题与讲义资料…');
     setErrorMsg('');
+    setStopNote('');
     try {
       await postEventStream(
         '/api/courses/craft',
@@ -308,11 +339,20 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           } else if (evt === 'error') {
             setErrorMsg(String(data.message || '课程生成遇到问题'));
           }
-        }
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '课程生成失败');
+      if (isAbortError(err)) {
+        setErrorMsg('');
+        setStopNote('已取消本次课程生成，已填写的课程需求仍保留在输入框中。');
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '课程生成失败');
+      }
     } finally {
+      if (craftAbortRef.current === controller) {
+        craftAbortRef.current = null;
+      }
       setCrafting(false);
     }
   };
@@ -552,6 +592,11 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       />
 
       {/* ACTIVE THREAD CONVERSATION VIEW FOR INSTANT ASSIST */}
+      <div
+        key={homeTab === 'instant' && (Boolean(activeThreadId) || thread || runningAgent) ? `thread-${activeThreadId || thread?.id || 'live'}` : homeTab}
+        className="hk-stage-swap"
+        style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+      >
       {homeTab === 'instant' && (Boolean(activeThreadId) || thread || runningAgent) ? (
         <div style={{ width: '100%', maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -733,16 +778,31 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
           {errorMsg && <div className="callout-danger">{errorMsg}</div>}
 
-          <div className="hk-composer-card" style={{ maxWidth: '100%' }}>
+          <div
+            className="hk-composer-card"
+            style={{
+              maxWidth: '100%',
+              ...(draggingFile ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : null),
+            }}
+            onDragOver={(e) => {
+              if (!isFileDrag(e)) return;
+              e.preventDefault();
+              if (!draggingFile) setDraggingFile(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingFile(false);
+            }}
+            onDrop={handleComposerDrop}
+          >
             <div className="hk-composer-input-row" style={{ padding: '12px 16px' }}>
               <textarea
                 className="hk-composer-textarea"
                 rows={2}
-                placeholder="继续追问，或要求联动调整上面的教案、课件或测验卷…"
+                placeholder={draggingFile ? '松开鼠标即可导入参考资料…' : '继续追问，或拖入讲义要求联动调整教案、课件或测验卷…'}
                 value={instantPrompt}
                 onChange={(e) => setInstantPrompt(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     runInstantAssist();
                   }
@@ -796,6 +856,15 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             输入学习目标或上传讲义，自动梳理单元结构、白板板书、速查表与配套测验
           </p>
 
+          {!crafting && stopNote && (
+            <div
+              className="stream-trace"
+              style={{ maxWidth: 650, width: '100%', marginBottom: 14, color: 'var(--ink-secondary)', borderLeftColor: 'var(--border-strong)', background: 'var(--bg-subtle)' }}
+            >
+              {stopNote}
+            </div>
+          )}
+
           {errorMsg && (
             <div className="callout-danger" style={{ maxWidth: 650, width: '100%', marginBottom: 14 }}>
               {errorMsg}
@@ -804,6 +873,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
           <div
             className="hk-composer-card"
+            style={draggingFile ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : undefined}
             onMouseEnter={() => setComposerActive(true)}
             onMouseLeave={() => setComposerActive(false)}
             onFocus={() => setComposerActive(true)}
@@ -812,19 +882,28 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 setComposerActive(false);
               }
             }}
+            onDragOver={(e) => {
+              if (!isFileDrag(e)) return;
+              e.preventDefault();
+              if (!draggingFile) setDraggingFile(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingFile(false);
+            }}
+            onDrop={handleComposerDrop}
           >
             <div className="hk-composer-input-row">
               <textarea
                 className="hk-composer-textarea"
                 rows={3}
-                placeholder="输入想学或要备课的主题、课程描述…"
+                placeholder={draggingFile ? '松开鼠标即可导入讲义文件并附入课程…' : '输入想学或要备课的主题、课程描述，或直接拖入讲义文件…'}
                 value={craftPrompt}
                 onChange={(e) => setCraftPrompt(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Tab' && !craftPrompt.trim()) {
                     e.preventDefault();
                     setCraftPrompt(currentCraftHint);
-                  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     submitCraftCourse();
                   }
@@ -966,15 +1045,27 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className={`hk-circle-btn submit ${craftPrompt.trim() ? 'ready' : ''}`}
-                  disabled={!craftPrompt.trim() || crafting}
-                  aria-label="开始生成课程"
-                  onClick={submitCraftCourse}
-                >
-                  {crafting ? '…' : '↑'}
-                </button>
+                {crafting ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => craftAbortRef.current?.abort()}
+                    aria-label="停止生成课程"
+                    data-testid="craft-stop-btn"
+                  >
+                    ⏹ 停止生成
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`hk-circle-btn submit ${craftPrompt.trim() ? 'ready' : ''}`}
+                    disabled={!craftPrompt.trim()}
+                    aria-label="开始生成课程"
+                    onClick={submitCraftCourse}
+                  >
+                    ↑
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1109,6 +1200,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
           <div
             className="hk-composer-card"
+            style={draggingFile ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : undefined}
             onMouseEnter={() => setComposerActive(true)}
             onMouseLeave={() => setComposerActive(false)}
             onFocus={() => setComposerActive(true)}
@@ -1117,19 +1209,28 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 setComposerActive(false);
               }
             }}
+            onDragOver={(e) => {
+              if (!isFileDrag(e)) return;
+              e.preventDefault();
+              if (!draggingFile) setDraggingFile(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingFile(false);
+            }}
+            onDrop={handleComposerDrop}
           >
             <div className="hk-composer-input-row">
               <textarea
                 className="hk-composer-textarea"
                 rows={3}
-                placeholder={currentInstantHint}
+                placeholder={draggingFile ? '松开鼠标即可添加参考文档…' : currentInstantHint}
                 value={instantPrompt}
                 onChange={(e) => setInstantPrompt(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Tab' && !instantPrompt.trim()) {
                     e.preventDefault();
                     setInstantPrompt(currentInstantHint);
-                  } else if (e.key === 'Enter' && !e.shiftKey) {
+                  } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     runInstantAssist();
                   }
@@ -1545,6 +1646,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           </div>
         </>
       )}
+      </div>
     </div>
   );
 };
