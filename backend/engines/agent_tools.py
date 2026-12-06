@@ -134,7 +134,7 @@ async def tool_create_mindmap(args: dict[str, Any], ctx: dict[str, Any]) -> dict
             """,
             (map_id, title, subject, domain, json.dumps(laid, ensure_ascii=False), xml_str, art["id"], now, now),
         )
-    ctx["artifacts"]["mindmap_id"] = map_id
+    ctx.setdefault("artifacts", {})["mindmap_id"] = map_id
     return {
         "ok": True,
         "summary": f"已生成思维导图《{title}》（含 {len(laid.get('nodes') or [])} 个节点）。",
@@ -147,6 +147,7 @@ async def tool_create_mindmap(args: dict[str, Any], ctx: dict[str, Any]) -> dict
             "artifact_id": art["id"],
             "download_url": art["download_url"],
         },
+        "artifact_updates": {"mindmap_id": map_id},
         "auto_repaired": False,
     }
 
@@ -198,6 +199,7 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
                         "UPDATE lessons SET title = ?, content_json = ?, edit_count = ?, artifact_id = ?, updated_at = ? WHERE id = ?",
                         (title, json.dumps(updated, ensure_ascii=False), edit_count, art["id"], time.time(), target_id),
                     )
+                ctx.setdefault("artifacts", {})["lesson_id"] = target_id
                 return {
                     "ok": True,
                     "summary": f"已按要求同步更新教案《{title}》并重新生成文档。",
@@ -210,6 +212,7 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
                         "artifact_id": art["id"],
                         "download_url": art["download_url"],
                     },
+                    "artifact_updates": {"lesson_id": target_id},
                     "auto_repaired": False,
                 }
 
@@ -226,12 +229,80 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
         + (f"\n参考资料与前置检索结果：\n{src_ctx}\n" if src_ctx else "")
         + '\n严格输出合法 JSON：{"title": "...", "subject": "...", "grade_level": "...", "lesson_type": "...", "duration": "...", "objectives": ["..."], "learner_analysis": "...", "key_points": "...", "difficult_points": "...", "teaching_steps": [{"phase": "...", "duration": "...", "teacher_activity": "...", "student_activity": "...", "design_intent": "..."}], "blackboard_design": "【主板书】...\\n【副板书】...", "exercises": [{"tier": "基础巩固", "question": "...", "solution": "..."}], "verification_checklist": ["..."]}'
     )
-    lesson_obj, _ = await call_llm_json(
-        system_prompt="你是资深教研员，负责生成结构完整、含时间轴、正副板书与分层练习的教学设计，只输出合法 JSON。",
-        user_prompt=prompt,
-        max_tokens=5500,
-        temperature=0.2,
-    )
+    fallback_repaired = False
+    try:
+        lesson_obj, _ = await call_llm_json(
+            system_prompt="你是资深教研员，负责生成结构完整、含时间轴、正副板书与分层练习的教学设计，只输出合法 JSON。",
+            user_prompt=prompt,
+            max_tokens=5500,
+            temperature=0.2,
+        )
+    except Exception:
+        lesson_obj = {}
+    if not isinstance(lesson_obj, dict) or not (lesson_obj.get("teaching_steps") or []):
+        fallback_repaired = True
+        lesson_obj = {
+            "title": topic[:36],
+            "subject": subject,
+            "grade_level": grade,
+            "lesson_type": ltype,
+            "duration": "45 分钟",
+            "objectives": [
+                f"准确理解「{topic[:20]}」的核心定义、适用前提与符号表达规范。",
+                "掌握从前提核查到分步推演、临界检验的标准解题流程。",
+                "通过正反典型例题辨析常见误区，提升综合迁移应用能力。",
+            ],
+            "learner_analysis": "学生已具备前置基础知识，但在隐含前提限定与临界情况讨论上容易跳步，需借助直观板书强化步骤闭环。",
+            "key_points": f"「{topic[:20]}」核心判定条件与四步规范推演程序。",
+            "difficult_points": "复杂变式与含参边界情形下的不重不漏分类检验。",
+            "teaching_steps": [
+                {
+                    "phase": "一、问题情境与直观引入",
+                    "duration": "8 分钟",
+                    "teacher_activity": f"结合具体实例引出「{topic[:18]}」的核心矛盾，提问关键边界条件。",
+                    "student_activity": "观察图形或特例变化规律，尝试归纳初步结论。",
+                    "design_intent": "建立直观锚点，降低抽象形式化定义的理解门槛。",
+                },
+                {
+                    "phase": "二、核心原理拆解与反例辨析",
+                    "duration": "15 分钟",
+                    "teacher_activity": "推导核心关系式，并出示易混淆反例对比前提缺失时的失效情形。",
+                    "student_activity": "对比正反案例，圈出不可省略的前提限制条件。",
+                    "design_intent": "筑牢概念边界，预防机械套用公式。",
+                },
+                {
+                    "phase": "三、典例板演与变式训练",
+                    "duration": "15 分钟",
+                    "teacher_activity": "分步示范标准作答格式，巡视指导学生完成梯度变式题。",
+                    "student_activity": "按规范步骤独立演算并互评易错细节。",
+                    "design_intent": "将方法程序化，落实步骤采分规范。",
+                },
+                {
+                    "phase": "四、结构收束与随堂微测",
+                    "duration": "7 分钟",
+                    "teacher_activity": "串联正副板书总结解题口诀，布置分层巩固练习。",
+                    "student_activity": "回顾本节知识框架并完成即时自检。",
+                    "design_intent": "形成课堂诊断与课后巩固闭环。",
+                },
+            ],
+            "blackboard_design": f"【主板书】{topic[:22]}\n1. 前提界定与核心关系\n2. 标准推演四步法：定范围 → 列关系 → 分情况 → 验边界\n【副板书】易错反例与规范提醒\n1. 特例与端点单独回代检验\n2. 严防跳步与区间书写失范",
+            "exercises": [
+                {
+                    "tier": "基础巩固",
+                    "question": f"结合本节所学，梳理「{topic[:18]}」的首要前提条件并举例验证。",
+                    "solution": "先核对定义域或适用范围，再按规范步骤逐步代回检验。",
+                },
+                {
+                    "tier": "进阶变式",
+                    "question": f"当「{topic[:18]}」涉及边界临界值时，应如何避免漏解或增解？",
+                    "solution": "对临界参数或区间端点单独代入原条件检验是否满足题意。",
+                },
+            ],
+            "verification_checklist": [
+                "已核对教学环节时长与课型节奏一致。",
+                "已包含正副板书设计与基础、进阶分层练习。",
+            ],
+        }
     lesson_id = new_id("les")
     lesson_obj["id"] = lesson_id
     lesson_obj["edit_count"] = 0
@@ -258,7 +329,7 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
             """,
             (lesson_id, title, subject, grade, ltype, raw_str, len(raw_str), art["id"], now, now),
         )
-    ctx["artifacts"]["lesson_id"] = lesson_id
+    ctx.setdefault("artifacts", {})["lesson_id"] = lesson_id
     steps_summary = " -> ".join(str(st.get("phase", "")) for st in (lesson_obj.get("teaching_steps") or [])[:4])
     return {
         "ok": True,
@@ -272,7 +343,8 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
             "artifact_id": art["id"],
             "download_url": art["download_url"],
         },
-        "auto_repaired": False,
+        "artifact_updates": {"lesson_id": lesson_id},
+        "auto_repaired": fallback_repaired,
     }
 
 
@@ -336,6 +408,7 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
                         target_id,
                     ),
                 )
+            ctx.setdefault("artifacts", {})["deck_id"] = target_id
             return {
                 "ok": True,
                 "summary": f"已更新课件《{row['title']}》第 {slide_no} 页并重编演示文稿。",
@@ -348,13 +421,14 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
                     "artifact_id": art["id"],
                     "download_url": art["download_url"],
                 },
+                "artifact_updates": {"deck_id": target_id},
                 "auto_repaired": fix_cnt > 0,
             }
 
     title = str(args.get("title") or ctx.get("goal") or "专题教学课件").strip()
     subject = str(args.get("subject") or prefs.get("preferred_subject", "高中数学"))
     grade = str(args.get("grade_level") or prefs.get("preferred_grade", "高二年级"))
-    slide_count = max(4, min(8, int(args.get("slide_count") or prefs.get("preferred_slide_count", 6) or 6)))
+    slide_count = max(6, min(8, int(args.get("slide_count") or prefs.get("preferred_slide_count", 6) or 6)))
     theme_id = resolve_theme(str(args.get("theme_id") or prefs.get("preferred_theme", "porcelain_daylight"))).id
     src_mat = str(args.get("source_material") or ctx.get("shared_context") or "")[:4500]
 
@@ -363,13 +437,114 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
         + (f"\n参考资料与教案：\n{src_mat}\n" if src_mat else "")
         + '\n排版要求：禁止使用 $ 符号与反斜杠源码；title <= 18字；subtitle <= 34字。\n严格输出合法 JSON：{"title": "...", "slides": [{"layout": "cover", "kicker": "...", "title": "...", "subtitle": "...", "cards": [{"heading": "..."}], "takeaway": "...", "speaker_notes": "..."}]}'
     )
-    parsed, _ = await call_llm_json(
-        system_prompt="你是教学课件规划助手，擅长将教案与讲义转为 6 页清晰版式幻灯片，只输出合法 JSON。",
-        user_prompt=prompt,
-        max_tokens=6000,
-        temperature=0.2,
-    )
-    raw_slides = parsed.get("slides") or []
+    try:
+        parsed, _ = await call_llm_json(
+            system_prompt="你是教学课件规划助手，擅长将教案与讲义转为 6 页清晰版式幻灯片，只输出合法 JSON。",
+            user_prompt=prompt,
+            max_tokens=6000,
+            temperature=0.2,
+        )
+    except Exception:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+    raw_slides = list(parsed.get("slides") or [])
+    short_t = title[:16]
+    default_6_slides = [
+        {
+            "layout": "cover",
+            "kicker": f"{subject} · {grade}靶向突破",
+            "title": short_t,
+            "subtitle": "核心概念梳理、高频错因辨析与变式进阶演练",
+            "cards": [{"heading": "前提边界核查"}, {"heading": "典型错题精析"}, {"heading": "同型变式过关"}],
+            "speaker_notes": f"本节课件围绕《{short_t}》展开系统梳理与易错点靶向突破。",
+        },
+        {
+            "layout": "objectives",
+            "kicker": "诊断目标与关键抓手",
+            "title": "本讲重点突破的三个核心维度",
+            "subtitle": "针对薄弱环节建立可核验的规范解题链条",
+            "cards": [
+                {"heading": "厘清定义与前提", "body": "优先圈定表达式自然定义域与定理适用条件，杜绝无条件套公式。"},
+                {"heading": "拆解标准步骤", "body": "将复杂推理拆分为定域、变形、临界求解与列表核验四步动作。"},
+                {"heading": "排雷高频错因", "body": "对比正反特例识别隐藏边界陷阱，养成特殊值回代复查习惯。"},
+            ],
+            "takeaway": "把经验直觉转化为严密可复查的分步推理。",
+            "speaker_notes": "首先明确本节需要攻克的三大核心目标。",
+        },
+        {
+            "layout": "compare",
+            "kicker": "正误辨析与反例对照",
+            "title": "常见误区诊断与规范做法对比",
+            "subtitle": "通过正反两侧对照阻断惯性失分点",
+            "cards": [
+                {
+                    "heading": "高频易错做法",
+                    "tag": "典型失分",
+                    "bullets": [
+                        "忽略隐含定义域限制直接化简求解",
+                        "把必要条件误当充要条件而漏验临界点",
+                        "分段区间合并书写不合规范",
+                    ],
+                },
+                {
+                    "heading": "标准稳健策略",
+                    "tag": "规范示范",
+                    "bullets": [
+                        "首行标明定义域或参数成立前提",
+                        "临界点左右两侧逐一检验符号变化",
+                        "算出边界等号后单独代回原式验证",
+                    ],
+                },
+            ],
+            "takeaway": "先定范围再变形，临界取等必回代。",
+            "speaker_notes": "对比常见失分惯性与规范操作步骤。",
+        },
+        {
+            "layout": "timeline",
+            "kicker": "规范推演四步法",
+            "title": "考场稳拿步骤分的标准程序",
+            "subtitle": "按固定节奏推进，确保复杂含参题不重不漏",
+            "cards": [
+                {"tag": "Step 1", "heading": "标定定义域", "body": "检查分母、对数真数与偶次根号约束。"},
+                {"tag": "Step 2", "heading": "等价化简求界", "body": "规范求导或恒等变形，锁定全部临界根。"},
+                {"tag": "Step 3", "heading": "分区间列表", "body": "借助数轴或符号表清晰标示每段增减或正负。"},
+                {"tag": "Step 4", "heading": "端点回代收束", "body": "比较端点与极值并按规范格式书写结论。"},
+            ],
+            "takeaway": "步骤清晰就是最好的防错机制。",
+            "speaker_notes": "按四步标准程序组织卷面作答。",
+        },
+        {
+            "layout": "example",
+            "kicker": "典型错题重做与精讲",
+            "title": "母题拆解与关键采分点示范",
+            "subtitle": "逐步标注推理依据与易漏检验环节",
+            "cards": [
+                {"heading": "题干条件拆解", "body": f"围绕「{short_t}」核心模型提取已知量、目标量与隐含边界。"},
+                {"heading": "分步规范推演", "body": "1) 明确定义范围；2) 建立核心方程或导数判据；3) 分类讨论临界参数。"},
+                {"heading": "复盘检验结论", "body": "代回特殊值与区间端点交叉验证，确认答案完备无增根。"},
+            ],
+            "takeaway": "每做完一道母题都要能说清最关键的一步转化。",
+            "speaker_notes": "结合典型母题完整走通四步法。",
+        },
+        {
+            "layout": "quiz",
+            "kicker": "变式过关与课后闭环",
+            "title": "三阶变式自测与复习行动清单",
+            "subtitle": "即时检验掌握度并衔接 7 日巩固计划",
+            "cards": [
+                {"heading": "基础变式：前提核验", "body": "改变定义域开闭或特殊点条件，检验概念边界是否牢固。"},
+                {"heading": "进阶变式：含参讨论", "body": "引入参数阈值，利用数轴比较根的位置关系完成分类作答。"},
+                {"heading": "错题三刷打卡", "body": "配合靶向巩固测验卷限时演练，将卡点浓缩为一句话避坑口诀。"},
+            ],
+            "takeaway": "讲评一题、通关一类，衔接日历按天复盘。",
+            "speaker_notes": "最后通过三阶变式完成当堂巩固。",
+        },
+    ]
+    used_fallback = False
+    if len(raw_slides) < 6:
+        used_fallback = True
+        raw_slides = raw_slides + default_6_slides[len(raw_slides) : 6]
     slides, fix_cnt = sanitize_and_repair_slides(raw_slides)
     deck_id = new_id("deck")
     deck_title = str(parsed.get("title") or title)
@@ -408,7 +583,7 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
                 now,
             ),
         )
-    ctx["artifacts"]["deck_id"] = deck_id
+    ctx.setdefault("artifacts", {})["deck_id"] = deck_id
     return {
         "ok": True,
         "summary": f"已制作 {len(compiled['slides'])} 页教学课件《{deck_title}》" + (f"（并自动修整 {fix_cnt} 处文字与图示）" if fix_cnt else "。"),
@@ -421,7 +596,8 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
             "artifact_id": art["id"],
             "download_url": art["download_url"],
         },
-        "auto_repaired": fix_cnt > 0,
+        "artifact_updates": {"deck_id": deck_id},
+        "auto_repaired": fix_cnt > 0 or used_fallback,
     }
 
 
@@ -485,6 +661,7 @@ async def tool_assemble_exam(args: dict[str, Any], ctx: dict[str, Any]) -> dict[
                     "UPDATE exams SET exam_json = ?, edit_count = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(exam_obj, ensure_ascii=False), edit_count, time.time(), target_id),
                 )
+            ctx.setdefault("artifacts", {})["exam_id"] = target_id
             replaced_stem = str(questions[q_idx].get("stem") or "")
             return {
                 "ok": True,
@@ -498,6 +675,7 @@ async def tool_assemble_exam(args: dict[str, Any], ctx: dict[str, Any]) -> dict[
                     "artifact_id": stu_art["id"],
                     "download_url": stu_art["download_url"],
                 },
+                "artifact_updates": {"exam_id": target_id},
                 "auto_repaired": rep_cnt > 0,
             }
 
@@ -577,7 +755,7 @@ async def tool_assemble_exam(args: dict[str, Any], ctx: dict[str, Any]) -> dict[
             """,
             (eid, title, str(exam_obj.get("subject") or subject), str(exam_obj.get("grade_level") or grade), json.dumps(exam_obj, ensure_ascii=False), stu_art["id"], tea_art["id"], now, now),
         )
-    ctx["artifacts"]["exam_id"] = eid
+    ctx.setdefault("artifacts", {})["exam_id"] = eid
     qs = exam_obj.get("questions") or []
     return {
         "ok": True,
@@ -591,16 +769,18 @@ async def tool_assemble_exam(args: dict[str, Any], ctx: dict[str, Any]) -> dict[
             "artifact_id": stu_art["id"],
             "download_url": stu_art["download_url"],
         },
+        "artifact_updates": {"exam_id": eid},
         "auto_repaired": repaired_cnt > 0,
     }
 
 
 async def tool_build_remediation_quiz(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
-    topics = args.get("topics") or []
+    raw_topics = args.get("topics") or []
+    topics = [str(t).strip() for t in raw_topics if str(t).strip()]
     count = int(args.get("count") or 4)
     res = await create_remediation_quiz(topic_tags=topics, count=count)
     rec = res["exam_record"]
-    ctx["artifacts"]["exam_id"] = rec["id"]
+    ctx.setdefault("artifacts", {})["exam_id"] = rec["id"]
     return {
         "ok": True,
         "summary": f"已结合学习记录薄弱点生成靶向巩固卷《{rec['title']}》（覆盖：{'、'.join(res['target_topics'])}）。",
@@ -613,6 +793,7 @@ async def tool_build_remediation_quiz(args: dict[str, Any], ctx: dict[str, Any])
             "artifact_id": rec["student_artifact_id"],
             "download_url": res["student_artifact"]["download_url"],
         },
+        "artifact_updates": {"exam_id": rec["id"]},
         "auto_repaired": False,
     }
 
@@ -644,7 +825,7 @@ async def tool_solve_question(args: dict[str, Any], ctx: dict[str, Any]) -> dict
             "INSERT INTO tutor_sessions (id, subject, grade_level, question_text, result_json, verification_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (session_id, subject, grade, question, json.dumps(parsed, ensure_ascii=False), json.dumps(verification, ensure_ascii=False), time.time()),
         )
-    ctx["artifacts"]["tutor_session_id"] = session_id
+    ctx.setdefault("artifacts", {})["tutor_session_id"] = session_id
     return {
         "ok": True,
         "summary": f"已完成解题与核对（{verification.get('badge', '已完成核查')}）：{parsed.get('final_answer', '')}",
@@ -658,6 +839,7 @@ async def tool_solve_question(args: dict[str, Any], ctx: dict[str, Any]) -> dict
             "subject": subject,
             "grade_level": grade,
         },
+        "artifact_updates": {"tutor_session_id": session_id},
         "auto_repaired": bool(verification.get("auto_repaired")),
     }
 
@@ -776,7 +958,7 @@ async def tool_craft_course(args: dict[str, Any], ctx: dict[str, Any]) -> dict[s
                 now,
             ),
         )
-    ctx["artifacts"]["course_id"] = cid
+    ctx.setdefault("artifacts", {})["course_id"] = cid
     return {
         "ok": True,
         "summary": f"已创建课程《{payload['title']}》（含 {len(payload['units'])} 个单元，支持直接进入互动白板学习）。",
@@ -787,6 +969,7 @@ async def tool_craft_course(args: dict[str, Any], ctx: dict[str, Any]) -> dict[s
             "title": payload["title"],
             "subtitle": f"{payload['subject']} · {len(payload['units'])} 个单元",
         },
+        "artifact_updates": {"course_id": cid},
         "auto_repaired": False,
     }
 
@@ -800,17 +983,19 @@ async def tool_generate_cheatsheet(args: dict[str, Any], ctx: dict[str, Any]) ->
     grade = str(args.get("grade_level") or prefs.get("preferred_grade", "高二年级"))
     res = await generate_custom_cheatsheet(CustomCheatsheetReq(topic=topic, subject=subject, grade_level=grade))
     cs_obj = res["cheatsheet"]
+    cs_id = new_id("cs")
     return {
         "ok": True,
         "summary": f"已生成高密度速查表《{cs_obj.get('title', topic)}》（含 {len(cs_obj.get('sections') or [])} 个板块，支持一键打印）。",
         "context_text": f"速查表《{cs_obj.get('title', topic)}》已就绪。",
         "linked_item": {
             "kind": "cheatsheet",
-            "id": f"cs_{int(time.time())}",
+            "id": cs_id,
             "title": str(cs_obj.get("title") or f"{topic} · 重点速查表"),
             "subtitle": str(cs_obj.get("subtitle") or f"{subject} · {grade}"),
             "cheatsheet_data": cs_obj,
         },
+        "artifact_updates": {},
         "auto_repaired": False,
     }
 
@@ -826,7 +1011,7 @@ async def tool_schedule_study_plan(args: dict[str, Any], ctx: dict[str, Any]) ->
     res = await create_study_plan(StudyPlanRequest(title=title, goal=goal, weak_topics=topics, daily_minutes=mins))
     plan = res["plan"]
     docx_art = plan["docx_artifact"]
-    ctx["artifacts"]["plan_id"] = plan["id"]
+    ctx.setdefault("artifacts", {})["plan_id"] = plan["id"]
     return {
         "ok": True,
         "summary": f"已制定 7 日学习计划《{title}》，并自动排入每日学习日历（每日 {mins} 分钟）。",
@@ -839,6 +1024,7 @@ async def tool_schedule_study_plan(args: dict[str, Any], ctx: dict[str, Any]) ->
             "artifact_id": docx_art["id"],
             "download_url": docx_art["download_url"],
         },
+        "artifact_updates": {"plan_id": plan["id"]},
         "auto_repaired": False,
     }
 

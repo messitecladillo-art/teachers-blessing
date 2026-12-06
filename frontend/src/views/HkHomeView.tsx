@@ -58,6 +58,26 @@ const INSTANT_PLACEHOLDERS = [
   '把刚上传的讲义提炼成一页重点速查表和思维导图',
 ];
 
+function isAbortError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') return true;
+  if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return msg.includes('Abort') || msg.includes('abort') || msg.includes('已停止');
+}
+
+function appendUniqueThought(prev: string[], raw: string): string[] {
+  const clean = raw.trim();
+  if (!clean || prev.includes(clean)) return prev;
+  return [...prev, clean];
+}
+
+function formatDurationMs(ms?: number): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
 export const HkHomeView: React.FC<HkHomeViewProps> = ({
   homeTab,
   activeThreadId,
@@ -109,12 +129,23 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [thread, setThread] = useState<AgentThread | null>(null);
   const [runningAgent, setRunningAgent] = useState(false);
   const [liveStages, setLiveStages] = useState<string[]>([]);
+  const [liveThoughts, setLiveThoughts] = useState<string[]>([]);
   const [liveTraces, setLiveTraces] = useState<AgentToolTrace[]>([]);
   const [livePlanSummary, setLivePlanSummary] = useState('');
   const [livePlanSteps, setLivePlanSteps] = useState<AgentPlanStep[]>([]);
   const [errorMsg, setErrorMsg] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const [retryingStepIdx, setRetryingStepIdx] = useState<number | null>(null);
+  const [collapsedThoughtIds, setCollapsedThoughtIds] = useState<Record<string, boolean>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const anyPopoverOpen =
     craftModelMenu ||
@@ -270,13 +301,21 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const runInstantAssist = async (customText?: string) => {
     const textVal = (customText ?? instantPrompt).trim();
     if (!textVal || runningAgent) return;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setInstantPrompt('');
     setRunningAgent(true);
     setErrorMsg('');
+    setStopNote('');
     setLiveStages(['正在梳理需求并匹配知识库与学习记录…']);
+    setLiveThoughts([]);
     setLiveTraces([]);
     setLivePlanSteps([]);
     setLivePlanSummary('');
+
+    let hasResult = false;
 
     try {
       await postEventStream(
@@ -290,6 +329,14 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         (evt, data) => {
           if (evt === 'stage') {
             setLiveStages((s) => [...s, String(data.message || '')]);
+          } else if (evt === 'thought') {
+            setLiveThoughts((prev) => appendUniqueThought(prev, String(data.thought || '')));
+          } else if (evt === 'replan') {
+            const replanThought = String(data.thought || '').trim();
+            setLiveThoughts((prev) =>
+              appendUniqueThought(prev, replanThought ? `[动态重规划] ${replanThought}` : '[动态重规划]')
+            );
+            setLivePlanSteps((data.steps as AgentPlanStep[]) || []);
           } else if (evt === 'plan') {
             setLivePlanSummary(String(data.summary || ''));
             setLivePlanSteps((data.steps as AgentPlanStep[]) || []);
@@ -298,6 +345,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           } else if (evt === 'step_done') {
             setLiveTraces((t) => [...t, data as unknown as AgentToolTrace]);
           } else if (evt === 'clarify' || evt === 'plan_confirmation') {
+            hasResult = true;
             const th = data.thread as unknown as AgentThread;
             if (th) {
               setThread(th);
@@ -305,6 +353,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               onThreadsChanged();
             }
           } else if (evt === 'result') {
+            hasResult = true;
             const th = data.thread as unknown as AgentThread;
             if (th) {
               setThread(th);
@@ -316,39 +365,312 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             setErrorMsg(String(data.message || '执行遇到异常'));
             setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
           }
-        }
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '任务请求失败');
-      setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
+      if (isAbortError(err)) {
+        setErrorMsg('');
+        setStopNote('已手动停止当前执行');
+        setLiveStages((s) => [...s, '已手动停止当前执行']);
+        if (!hasResult) {
+          setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
+        }
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '任务请求失败');
+        setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setRunningAgent(false);
     }
   };
 
   const handleConfirmPlan = async (tid: string) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setRunningAgent(true);
     setErrorMsg('');
+    setStopNote('');
     setLiveStages(['正在按确认步骤执行…']);
+    setLiveThoughts([]);
     setLiveTraces([]);
     try {
-      await postEventStream(`/api/agent/threads/${tid}/execute-plan`, {}, (evt, data) => {
-        if (evt === 'step_start') setLiveStages((s) => [...s, `正在执行：${String(data.label || '')}`]);
-        else if (evt === 'step_done') setLiveTraces((t) => [...t, data as unknown as AgentToolTrace]);
-        else if (evt === 'result') {
-          const th = data.thread as unknown as AgentThread;
-          if (th) setThread(th);
-          onThreadsChanged();
-          onArtifactsChanged();
-        } else if (evt === 'error') {
-          setErrorMsg(String(data.message || '方案执行遇到异常'));
-        }
-      });
+      await postEventStream(
+        `/api/agent/threads/${tid}/execute-plan`,
+        {},
+        (evt, data) => {
+          if (evt === 'stage') {
+            setLiveStages((s) => [...s, String(data.message || '')]);
+          } else if (evt === 'thought') {
+            setLiveThoughts((prev) => appendUniqueThought(prev, String(data.thought || '')));
+          } else if (evt === 'replan') {
+            const replanThought = String(data.thought || '').trim();
+            setLiveThoughts((prev) =>
+              appendUniqueThought(prev, replanThought ? `[动态重规划] ${replanThought}` : '[动态重规划]')
+            );
+            setLivePlanSteps((data.steps as AgentPlanStep[]) || []);
+          } else if (evt === 'plan') {
+            setLivePlanSummary(String(data.summary || ''));
+            setLivePlanSteps((data.steps as AgentPlanStep[]) || []);
+          } else if (evt === 'step_start') {
+            setLiveStages((s) => [...s, `正在执行：${String(data.label || '')}`]);
+          } else if (evt === 'step_done') {
+            setLiveTraces((t) => [...t, data as unknown as AgentToolTrace]);
+          } else if (evt === 'result') {
+            const th = data.thread as unknown as AgentThread;
+            if (th) setThread(th);
+            onThreadsChanged();
+            onArtifactsChanged();
+          } else if (evt === 'error') {
+            setErrorMsg(String(data.message || '方案执行遇到异常'));
+          }
+        },
+        controller.signal
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '方案执行失败');
+      if (isAbortError(err)) {
+        setErrorMsg('');
+        setStopNote('已手动停止当前执行');
+        setLiveStages((s) => [...s, '已手动停止当前执行']);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '方案执行失败');
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setRunningAgent(false);
     }
+  };
+
+  const handleRetryStep = async (tid: string, stepIndex: number) => {
+    if (runningAgent || retryingStepIdx !== null) return;
+    setRetryingStepIdx(stepIndex);
+    setErrorMsg('');
+    setStopNote('');
+    try {
+      const res = await apiJson<{ ok?: boolean; thread?: AgentThread; trace?: AgentToolTrace }>(
+        `/api/agent/threads/${tid}/retry-step`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ step_index: stepIndex }),
+        }
+      );
+      if (res.thread) {
+        setThread(res.thread);
+      } else {
+        const latest = await apiJson<{ thread: AgentThread }>(`/api/agent/threads/${tid}`);
+        if (latest.thread) setThread(latest.thread);
+      }
+      if (res.trace) {
+        setLiveTraces((prev) => prev.map((t) => (t.index === stepIndex ? res.trace! : t)));
+      }
+      onThreadsChanged();
+      onArtifactsChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '单步重试失败');
+    } finally {
+      setRetryingStepIdx(null);
+    }
+  };
+
+  const renderReasoningStrip = (thoughts: string[] | undefined, stripKey: string) => {
+    if (!thoughts || thoughts.length === 0) return null;
+    const isCollapsed = Boolean(collapsedThoughtIds[stripKey]);
+    const latest = thoughts[thoughts.length - 1] || '';
+    return (
+      <div
+        style={{
+          border: '1px solid #e2e8f0',
+          background: '#f8fafc',
+          borderRadius: 10,
+          padding: '7px 11px',
+          fontSize: 12,
+          color: '#334155',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            setCollapsedThoughtIds((prev) => ({
+              ...prev,
+              [stripKey]: !prev[stripKey],
+            }))
+          }
+          style={{
+            width: '100%',
+            border: 'none',
+            background: 'transparent',
+            padding: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            color: '#3b4f7d',
+            fontWeight: 700,
+            fontSize: 12,
+            textAlign: 'left',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span>🧠 智能体推理与动态观测</span>
+            <span
+              style={{
+                padding: '1px 6px',
+                borderRadius: 999,
+                background: '#e8eef9',
+                color: '#3b4f7d',
+                fontSize: 10.5,
+                fontWeight: 700,
+                flexShrink: 0,
+              }}
+            >
+              {thoughts.length}
+            </span>
+            {isCollapsed && latest && (
+              <span
+                style={{
+                  fontWeight: 400,
+                  color: '#64748b',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {latest}
+              </span>
+            )}
+          </span>
+          <span style={{ fontSize: 11, color: '#64748b', flexShrink: 0 }}>
+            {isCollapsed ? '展开 ▸' : '收起 ▾'}
+          </span>
+        </button>
+
+        {!isCollapsed && (
+          <div
+            style={{
+              marginTop: 6,
+              paddingTop: 6,
+              borderTop: '1px dashed #e2e8f0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              maxHeight: 168,
+              overflowY: 'auto',
+            }}
+          >
+            {thoughts.map((th, idx) => {
+              const isReplan = th.startsWith('[动态重规划]');
+              return (
+                <div
+                  key={`${stripKey}-th-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 6,
+                    lineHeight: 1.5,
+                    color: isReplan ? '#9a5b13' : '#475569',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 10.5,
+                      color: isReplan ? '#9a5b13' : '#64748b',
+                      background: isReplan ? '#fef3c7' : '#eef2f6',
+                      padding: '0 5px',
+                      borderRadius: 4,
+                      flexShrink: 0,
+                      marginTop: 1,
+                      fontWeight: isReplan ? 700 : 600,
+                    }}
+                  >
+                    {isReplan ? '↻' : `#${idx + 1}`}
+                  </span>
+                  <span>{th}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderToolTraceBadge = (tr: AgentToolTrace, idx: number, showSummary = false) => {
+    const durLabel = formatDurationMs(tr.duration_ms);
+    const isRetrying = retryingStepIdx === tr.index;
+    return (
+      <span
+        key={`${tr.round ?? 0}-${tr.index}-${idx}`}
+        className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', lineHeight: 1.35 }}
+      >
+        <span>
+          {tr.ok ? '✓' : '!'} {tr.label}
+          {showSummary && tr.summary ? ` — ${tr.summary}` : ''}
+        </span>
+        {tr.parallel && (
+          <span
+            style={{
+              padding: '1px 5px',
+              borderRadius: 999,
+              background: 'rgba(59, 79, 125, 0.12)',
+              color: '#3b4f7d',
+              fontSize: 10.5,
+              fontWeight: 700,
+            }}
+          >
+            ⚡ 并行
+          </span>
+        )}
+        {tr.auto_repaired && (
+          <span
+            style={{
+              padding: '1px 5px',
+              borderRadius: 999,
+              background: 'rgba(15, 118, 110, 0.12)',
+              color: '#0f766e',
+              fontSize: 10.5,
+              fontWeight: 700,
+            }}
+          >
+            自动修正
+          </span>
+        )}
+        {durLabel && (
+          <span style={{ fontSize: 10.5, opacity: 0.8, fontFamily: 'var(--font-mono)' }}>{durLabel}</span>
+        )}
+        {!tr.ok && thread?.id && (
+          <button
+            type="button"
+            disabled={runningAgent || retryingStepIdx !== null}
+            onClick={() => handleRetryStep(thread.id, tr.index)}
+            style={{
+              border: '1px solid rgba(154, 91, 19, 0.35)',
+              background: '#ffffff',
+              color: '#9a5b13',
+              borderRadius: 999,
+              padding: '1px 7px',
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: runningAgent || retryingStepIdx !== null ? 'not-allowed' : 'pointer',
+              marginLeft: 2,
+              fontFamily: 'inherit',
+            }}
+          >
+            {isRetrying ? '↻ 重试中…' : '↻ 重试此步'}
+          </button>
+        )}
+      </span>
+    );
   };
 
   return (
@@ -369,10 +691,13 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               type="button"
               className="hk-pill-control"
               onClick={() => {
+                abortControllerRef.current?.abort();
                 setThread(null);
                 onSelectThread(null);
                 setLiveStages([]);
+                setLiveThoughts([]);
                 setLiveTraces([]);
+                setStopNote('');
               }}
             >
               <span>←</span>
@@ -402,13 +727,11 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MathText text={msg.content} />
 
+                    {renderReasoningStrip(msg.thoughts, msg.id)}
+
                     {msg.tool_traces && msg.tool_traces.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {msg.tool_traces.map((tr) => (
-                          <span key={tr.index} className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}>
-                            {tr.ok ? '✓' : '!'} {tr.label}
-                          </span>
-                        ))}
+                        {msg.tool_traces.map((tr, idx) => renderToolTraceBadge(tr, idx, false))}
                       </div>
                     )}
 
@@ -482,24 +805,62 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             ))}
 
             {runningAgent && (
-              <div className="stream-trace">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 6 }}>
-                  <HkMascot state="thinking" size={32} />
-                  <span>{livePlanSummary || liveStages[liveStages.length - 1] || '正在处理请求…'}</span>
+              <div className="stream-trace" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, minWidth: 0 }}>
+                    <HkMascot state="thinking" size={32} />
+                    <span>{livePlanSummary || liveStages[liveStages.length - 1] || '正在处理请求…'}</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="agent-stop-btn"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => abortControllerRef.current?.abort()}
+                  >
+                    ⏹ 停止
+                  </button>
                 </div>
                 {livePlanSteps.length > 0 && (
-                  <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 4 }}>
-                    步骤清单：{livePlanSteps.map((s) => s.step_label).join(' → ')}
+                  <div style={{ fontSize: 12, color: '#6b7280', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                    <span>步骤清单：</span>
+                    {livePlanSteps.map((s, idx) => {
+                      const isParallelGroup =
+                        typeof s.parallel_group === 'number' &&
+                        livePlanSteps.filter((x) => x.parallel_group === s.parallel_group).length > 1;
+                      const sameGroupAsPrev =
+                        idx > 0 &&
+                        typeof s.parallel_group === 'number' &&
+                        livePlanSteps[idx - 1]?.parallel_group === s.parallel_group;
+                      return (
+                        <React.Fragment key={`${s.tool}-${idx}`}>
+                          {idx > 0 && <span style={{ color: '#9ca3af' }}>{sameGroupAsPrev ? '∥' : '→'}</span>}
+                          <span>
+                            {isParallelGroup ? '⚡ ' : ''}
+                            {s.step_label}
+                          </span>
+                        </React.Fragment>
+                      );
+                    })}
                   </div>
                 )}
-                {liveTraces.map((tr) => (
-                  <div key={tr.index} style={{ fontSize: 12.5, color: '#166534', marginTop: 4 }}>
-                    ✓ {tr.label} — {tr.summary}
+                {renderReasoningStrip(liveThoughts, 'live-stream')}
+                {liveTraces.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {liveTraces.map((tr, idx) => renderToolTraceBadge(tr, idx, true))}
                   </div>
-                ))}
+                )}
               </div>
             )}
           </div>
+
+          {!runningAgent && stopNote && (
+            <div
+              className="stream-trace"
+              style={{ color: '#4b5563', borderLeftColor: '#9ca3af', background: '#f8fafc' }}
+            >
+              {stopNote}
+            </div>
+          )}
 
           {errorMsg && <div className="callout-danger">{errorMsg}</div>}
 
@@ -526,15 +887,27 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 </button>
               </div>
               <div className="hk-composer-tools-right">
-                <button
-                  type="button"
-                  className={`hk-circle-btn submit ${instantPrompt.trim() ? 'ready' : ''}`}
-                  disabled={!instantPrompt.trim() || runningAgent}
-                  onClick={() => runInstantAssist()}
-                  aria-label="发送"
-                >
-                  ↑
-                </button>
+                {runningAgent ? (
+                  <button
+                    type="button"
+                    data-testid="agent-stop-btn"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => abortControllerRef.current?.abort()}
+                    aria-label="停止执行"
+                  >
+                    ⏹ 停止
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`hk-circle-btn submit ${instantPrompt.trim() ? 'ready' : ''}`}
+                    disabled={!instantPrompt.trim()}
+                    onClick={() => runInstantAssist()}
+                    aria-label="发送"
+                  >
+                    ↑
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -835,6 +1208,15 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             <span>{currentHeadline}</span>
           </h1>
 
+          {!runningAgent && stopNote && (
+            <div
+              className="stream-trace"
+              style={{ maxWidth: 650, width: '100%', marginBottom: 14, color: '#4b5563', borderLeftColor: '#9ca3af', background: '#f8fafc' }}
+            >
+              {stopNote}
+            </div>
+          )}
+
           {errorMsg && (
             <div className="callout-danger" style={{ maxWidth: 650, width: '100%', marginBottom: 14 }}>
               {errorMsg}
@@ -1109,15 +1491,27 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className={`hk-circle-btn submit ${instantPrompt.trim() ? 'ready' : ''}`}
-                  disabled={!instantPrompt.trim() || runningAgent}
-                  aria-label="发送需求"
-                  onClick={() => runInstantAssist()}
-                >
-                  ↑
-                </button>
+                {runningAgent ? (
+                  <button
+                    type="button"
+                    data-testid="agent-stop-btn"
+                    className="btn btn-danger-soft btn-sm"
+                    onClick={() => abortControllerRef.current?.abort()}
+                    aria-label="停止执行"
+                  >
+                    ⏹ 停止
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`hk-circle-btn submit ${instantPrompt.trim() ? 'ready' : ''}`}
+                    disabled={!instantPrompt.trim()}
+                    aria-label="发送需求"
+                    onClick={() => runInstantAssist()}
+                  >
+                    ↑
+                  </button>
+                )}
               </div>
             </div>
           </div>

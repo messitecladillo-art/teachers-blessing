@@ -18,6 +18,8 @@ from engines.agent_orchestrator import (
     get_agent_thread,
     handle_agent_chat_stream,
     list_agent_threads,
+    retry_single_thread_step,
+    run_diagnostic_closed_loop_stream,
 )
 from engines.docx_compiler import compile_lesson_docx
 from engines.math_verifier import sample_function_plot
@@ -57,6 +59,20 @@ class InsertVisualReq(BaseModel):
     visual_title: str = "函数图像与切线关系"
     expr: str = "x^3 - 3*x^2 + 2"
     caption: str = "结合原函数与一阶导数曲线观察单调性与极值点"
+
+
+class RetryStepReq(BaseModel):
+    step_index: int = 1
+
+
+class DiagnosticLoopReq(BaseModel):
+    source_type: str = "analytics"
+    title: str = "学情诊断闭环"
+    subject: str = "高中数学"
+    grade_level: str = "高二年级"
+    weak_topics: list[str] = []
+    summary_context: str = ""
+    daily_minutes: int = 35
 
 
 @router.get("/threads")
@@ -102,6 +118,31 @@ async def agent_chat_stream(req: AgentChatReq) -> StreamingResponse:
 async def agent_execute_confirmed_plan(thread_id: str) -> StreamingResponse:
     return StreamingResponse(
         execute_confirmed_thread_plan(thread_id),
+        media_type="text/event-stream",
+    )
+
+
+@router.post("/threads/{thread_id}/retry-step")
+async def agent_retry_step_endpoint(thread_id: str, req: RetryStepReq) -> dict[str, Any]:
+    try:
+        return await retry_single_thread_step(thread_id, req.step_index)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/diagnostic-loop")
+async def agent_diagnostic_loop_endpoint(req: DiagnosticLoopReq) -> StreamingResponse:
+    return StreamingResponse(
+        run_diagnostic_closed_loop_stream(
+            title=req.title,
+            subject=req.subject,
+            grade_level=req.grade_level,
+            weak_topics=req.weak_topics,
+            summary_context=req.summary_context,
+            daily_minutes=req.daily_minutes,
+        ),
         media_type="text/event-stream",
     )
 

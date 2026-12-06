@@ -206,17 +206,31 @@ export async function uploadSourceFile(file: File): Promise<{
 export async function postEventStream(
   url: string,
   body: unknown,
-  onEvent: (event: string, data: Record<string, unknown>) => void
+  onEvent: (event: string, data: Record<string, unknown>) => void,
+  signal?: AbortSignal
 ): Promise<void> {
+  if (signal?.aborted) {
+    throw new DOMException('已停止当前任务', 'AbortError');
+  }
   if (isStaticDemoMode()) {
     const m = await loadDemoRuntime();
-    await m.demoEventStream(url, (body && typeof body === 'object' ? body : {}) as Record<string, unknown>, onEvent);
+    await m.demoEventStream(
+      url,
+      (body && typeof body === 'object' ? body : {}) as Record<string, unknown>,
+      (evt, data) => {
+        if (signal?.aborted) {
+          throw new DOMException('已停止当前任务', 'AbortError');
+        }
+        onEvent(evt, data);
+      }
+    );
     return;
   }
   const resp = await fetch(resolveApiUrl(url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
   if (!resp.ok || !resp.body) {
     const errTxt = await resp.text();
@@ -226,24 +240,32 @@ export async function postEventStream(
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
   let currentEvent = 'message';
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (line.startsWith('event:')) {
-        currentEvent = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        const raw = line.slice(5).trim();
-        if (!raw) continue;
-        try {
-          onEvent(currentEvent, JSON.parse(raw) as Record<string, unknown>);
-        } catch {
-          /* ignore malformed event chunk */
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new DOMException('已停止当前任务', 'AbortError');
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          const raw = line.slice(5).trim();
+          if (!raw) continue;
+          try {
+            onEvent(currentEvent, JSON.parse(raw) as Record<string, unknown>);
+          } catch {
+            /* ignore malformed event chunk */
+          }
         }
       }
     }
+  } finally {
+    reader.releaseLock();
   }
 }

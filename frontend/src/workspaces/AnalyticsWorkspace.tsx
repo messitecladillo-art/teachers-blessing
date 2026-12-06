@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl } from '../services/api';
-import { AnalyticsReport, ArtifactItem } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
+import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { MathText } from '../components/MathText';
 import {
@@ -27,6 +27,28 @@ interface AnalyticsWorkspaceProps {
     branch?: string
   ) => void;
   onCreateRemediationQuiz?: (weakTopics: string[]) => void | Promise<void>;
+  onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+}
+
+function getDiagActionLabel(kind: AgentLinkedItem['kind']): string {
+  switch (kind) {
+    case 'exam':
+      return '在线作答';
+    case 'ppt':
+      return '打开课件';
+    case 'plan':
+      return '查看学习日历';
+    case 'lesson':
+      return '打开教案';
+    case 'cheatsheet':
+      return '打开速查表';
+    case 'course':
+      return '进入课程';
+    case 'mindmap':
+      return '打开导图';
+    default:
+      return '打开查看';
+  }
 }
 
 function formatAnalyticsForPpt(report: AnalyticsReport): string {
@@ -69,6 +91,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   onArtifactsChanged,
   onExportAnalyticsToPpt,
   onCreateRemediationQuiz,
+  onOpenLinkedItem,
 }) => {
   const [reports, setReports] = useState<AnalyticsReport[]>([]);
   const [activeReport, setActiveReport] = useState<AnalyticsReport | null>(null);
@@ -89,6 +112,14 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [savingReview, setSavingReview] = useState(false);
   const [creatingRemediation, setCreatingRemediation] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+
+  const [runningDiagLoop, setRunningDiagLoop] = useState(false);
+  const [diagLoopStage, setDiagLoopStage] = useState('');
+  const [diagLoopTraces, setDiagLoopTraces] = useState<AgentToolTrace[]>([]);
+  const [diagLoopItems, setDiagLoopItems] = useState<AgentLinkedItem[]>([]);
+  const diagAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => diagAbortRef.current?.abort(), []);
 
   const loadInitial = async () => {
     try {
@@ -189,6 +220,9 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
             setActiveReport(data.report);
             setReviewChecked(data.report.teacher_reviewed);
             setTeacherNote(data.report.teacher_note || '');
+            setDiagLoopStage('');
+            setDiagLoopTraces([]);
+            setDiagLoopItems([]);
             setReports((prev) => [data.report, ...prev]);
             setToastMsg('成绩统计与诊断已完成，请核对后确认。');
             onArtifactsChanged();
@@ -253,6 +287,77 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       setErrorMsg(err instanceof Error ? err.message : '生成靶向巩固卷失败');
     } finally {
       setCreatingRemediation(false);
+    }
+  };
+
+  const handleRunDiagnosticLoop = async () => {
+    if (!activeReport || runningDiagLoop) return;
+    const weakTopics = activeReport.stats.item_metrics
+      .filter((m) => m.mastery_pct < 75)
+      .map((m) => m.item);
+    const targetTopics =
+      weakTopics.length > 0
+        ? weakTopics
+        : activeReport.stats.item_metrics.slice(0, 2).map((m) => m.item);
+
+    const controller = new AbortController();
+    diagAbortRef.current = controller;
+    setRunningDiagLoop(true);
+    setDiagLoopStage('🚀 正在启动学情诊断智能体全闭环…');
+    setDiagLoopTraces([]);
+    setDiagLoopItems([]);
+    setErrorMsg('');
+    setToastMsg('');
+
+    try {
+      await postEventStream(
+        '/api/agent/diagnostic-loop',
+        {
+          source_type: 'analytics',
+          title: activeReport.title,
+          subject: '高中数学',
+          grade_level: '高二年级',
+          weak_topics: targetTopics,
+          summary_context: activeReport.ai_narrative.overall_diagnosis,
+          daily_minutes: 35,
+        },
+        (evt, data) => {
+          if (evt === 'stage') {
+            setDiagLoopStage(String(data.message || ''));
+          } else if (evt === 'thought') {
+            setDiagLoopStage(`🧠 ${String(data.thought || data.message || '')}`);
+          } else if (evt === 'plan') {
+            if (data.summary) setDiagLoopStage(String(data.summary));
+          } else if (evt === 'step_start') {
+            setDiagLoopStage(`⚡ 正在协同执行：${String(data.label || data.step_label || '')}`);
+          } else if (evt === 'step_done') {
+            setDiagLoopTraces((prev) => [...prev, data as unknown as AgentToolTrace]);
+          } else if (evt === 'result') {
+            if (Array.isArray(data.tool_traces) && data.tool_traces.length > 0) {
+              setDiagLoopTraces(data.tool_traces as AgentToolTrace[]);
+            }
+            if (Array.isArray(data.linked_items)) {
+              setDiagLoopItems(data.linked_items as AgentLinkedItem[]);
+            }
+            setDiagLoopStage(String(data.summary || '✓ 已完成巩固卷、讲评课件与7日计划全闭环生成'));
+            onArtifactsChanged();
+          } else if (evt === 'error') {
+            setErrorMsg(String(data.message || '智能体闭环生成遇到异常'));
+          }
+        },
+        controller.signal
+      );
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        setDiagLoopStage('已停止本次智能体闭环任务');
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '智能体闭环执行失败');
+      }
+    } finally {
+      if (diagAbortRef.current === controller) {
+        diagAbortRef.current = null;
+      }
+      setRunningDiagLoop(false);
     }
   };
 
@@ -342,9 +447,13 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   className={`spine-item ${activeReport?.id === rep.id ? 'active' : ''}`}
                   style={{ padding: '7px 10px' }}
                   onClick={() => {
+                    diagAbortRef.current?.abort();
                     setActiveReport(rep);
                     setReviewChecked(rep.teacher_reviewed);
                     setTeacherNote(rep.teacher_note || '');
+                    setDiagLoopStage('');
+                    setDiagLoopTraces([]);
+                    setDiagLoopItems([]);
                     setErrorMsg('');
                     setToastMsg('');
                   }}
@@ -426,6 +535,17 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   </button>
                   <button
                     type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={runningDiagLoop}
+                    onClick={handleRunDiagnosticLoop}
+                    data-testid="btn-analytics-agent-loop"
+                  >
+                    {runningDiagLoop
+                      ? '🚀 闭环生成中…'
+                      : '🚀 一键智能体闭环（巩固卷+讲评PPT+7日计划）'}
+                  </button>
+                  <button
+                    type="button"
                     className="btn btn-surface btn-sm"
                     onClick={() =>
                       onExportAnalyticsToPpt(
@@ -446,6 +566,82 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               {toastMsg && (
                 <div className="callout-verified" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <IconVerifyCheck size={15} color="var(--success)" /> {toastMsg}
+                </div>
+              )}
+
+              {(runningDiagLoop || diagLoopTraces.length > 0 || diagLoopItems.length > 0 || Boolean(diagLoopStage)) && (
+                <div className="hk-diag-loop-panel" data-testid="analytics-diag-loop-panel">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    {diagLoopStage.startsWith('🧠') ? (
+                      <div className="hk-agent-thought-box" style={{ flex: 1 }}>
+                        {diagLoopStage}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                        {diagLoopStage || '🚀 正在协同生成诊后闭环资源…'}
+                      </div>
+                    )}
+                    {runningDiagLoop && (
+                      <button
+                        type="button"
+                        className="btn btn-danger-soft btn-sm"
+                        onClick={() => diagAbortRef.current?.abort()}
+                      >
+                        ⏹ 停止
+                      </button>
+                    )}
+                  </div>
+
+                  {diagLoopTraces.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {diagLoopTraces.map((tr, tIdx) => (
+                        <span
+                          key={`${tr.index ?? tIdx}-${tr.tool}`}
+                          className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
+                          title={tr.summary || tr.label}
+                        >
+                          <span>{tr.ok ? '✓' : '!'}</span>
+                          {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
+                          <span>{tr.label}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {diagLoopItems.length > 0 && (
+                    <div className="hk-diag-loop-grid">
+                      {diagLoopItems.map((item) => (
+                        <div key={`${item.kind}-${item.id}`} className="hk-diag-loop-card">
+                          <div>
+                            <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>{item.subtitle}</div>
+                            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', marginTop: 2 }}>
+                              {item.title}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => onOpenLinkedItem?.(item, item.kind === 'exam' ? 'take' : 'view')}
+                            >
+                              {getDiagActionLabel(item.kind)}
+                            </button>
+                            {item.download_url && (
+                              <a
+                                href={resolveApiUrl(item.download_url)}
+                                download
+                                onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
+                                className="btn btn-surface btn-sm"
+                                style={{ textDecoration: 'none' }}
+                              >
+                                下载
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

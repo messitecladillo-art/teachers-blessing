@@ -1,7 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
-import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl } from '../services/api';
-import { ArtifactItem, ExamQuestion, ExamRecord, ExamSubmissionResult } from '../types';
+import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
+import {
+  AgentLinkedItem,
+  AgentToolTrace,
+  ArtifactItem,
+  ExamQuestion,
+  ExamRecord,
+  ExamSubmissionResult,
+} from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -30,6 +37,28 @@ interface ExamBuilderWorkspaceProps {
     domain?: string,
     branch?: string
   ) => void;
+  onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+}
+
+function getExamLoopActionLabel(kind: AgentLinkedItem['kind']): string {
+  switch (kind) {
+    case 'exam':
+      return '在线作答';
+    case 'ppt':
+      return '打开课件';
+    case 'plan':
+      return '查看学习日历';
+    case 'lesson':
+      return '打开教案';
+    case 'cheatsheet':
+      return '打开速查表';
+    case 'course':
+      return '进入课程';
+    case 'mindmap':
+      return '打开导图';
+    default:
+      return '打开查看';
+  }
 }
 
 function formatExamForPpt(rec: ExamRecord): string {
@@ -94,6 +123,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   onConsumeExternalExam,
   onArtifactsChanged,
   onExportExamToPpt,
+  onOpenLinkedItem,
 }) => {
   const [exams, setExams] = useState<ExamRecord[]>([]);
   const [batchRecords, setBatchRecords] = useState<ExamRecord[]>([]);
@@ -108,6 +138,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [submissionResult, setSubmissionResult] = useState<ExamSubmissionResult | null>(null);
   const [takeSeconds, setTakeSeconds] = useState(0);
   const [remediating, setRemediating] = useState(false);
+  const [runningExamLoop, setRunningExamLoop] = useState(false);
+  const [examLoopStage, setExamLoopStage] = useState('');
+  const [examLoopTraces, setExamLoopTraces] = useState<AgentToolTrace[]>([]);
+  const [examLoopItems, setExamLoopItems] = useState<AgentLinkedItem[]>([]);
+  const examLoopAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => examLoopAbortRef.current?.abort(), []);
 
   // Question Bank Mode state
   const [catalog, setCatalog] = useState<BankCatalog | null>(null);
@@ -144,6 +181,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [toastMsg, setToastMsg] = useState('');
 
   const resetExamAttemptState = () => {
+    examLoopAbortRef.current?.abort();
+    examLoopAbortRef.current = null;
+    setRunningExamLoop(false);
+    setExamLoopStage('');
+    setExamLoopTraces([]);
+    setExamLoopItems([]);
     setUserAnswers({});
     setSubmissionResult(null);
     setTakeSeconds(0);
@@ -274,6 +317,71 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       setErrorMsg(err instanceof Error ? err.message : '生成薄弱点巩固卷失败');
     } finally {
       setRemediating(false);
+    }
+  };
+
+  const handleRunExamDiagnosticLoop = async () => {
+    if (!activeExam || !submissionResult || runningExamLoop) return;
+    const controller = new AbortController();
+    examLoopAbortRef.current = controller;
+    setRunningExamLoop(true);
+    setExamLoopStage('🚀 正在启动考后智能体全闭环…');
+    setExamLoopTraces([]);
+    setExamLoopItems([]);
+    setErrorMsg('');
+
+    try {
+      await postEventStream(
+        '/api/agent/diagnostic-loop',
+        {
+          source_type: 'exam',
+          title: activeExam.title,
+          subject: activeExam.subject,
+          grade_level: activeExam.grade_level,
+          weak_topics: submissionResult.weak_topics,
+          summary_context: `得分 ${submissionResult.score}/${submissionResult.total_score}`,
+          daily_minutes: 30,
+        },
+        (evt, data) => {
+          if (evt === 'stage') {
+            setExamLoopStage(String(data.message || ''));
+          } else if (evt === 'thought') {
+            setExamLoopStage(`🧠 ${String(data.thought || data.message || '')}`);
+          } else if (evt === 'plan') {
+            if (data.summary) setExamLoopStage(String(data.summary));
+          } else if (evt === 'step_start') {
+            setExamLoopStage(`⚡ 正在协同执行：${String(data.label || data.step_label || '')}`);
+          } else if (evt === 'step_done') {
+            setExamLoopTraces((prev) => [...prev, data as unknown as AgentToolTrace]);
+          } else if (evt === 'result') {
+            if (Array.isArray(data.tool_traces) && data.tool_traces.length > 0) {
+              setExamLoopTraces(data.tool_traces as AgentToolTrace[]);
+            }
+            if (Array.isArray(data.linked_items)) {
+              setExamLoopItems(data.linked_items as AgentLinkedItem[]);
+            }
+            setExamLoopStage(String(data.summary || '✓ 已完成变式卷、讲评课件与7日计划全闭环生成'));
+            onArtifactsChanged();
+            apiJson<{ exams: ExamRecord[] }>('/api/exam/list')
+              .then((exRes) => setExams(exRes.exams))
+              .catch(() => {});
+          } else if (evt === 'error') {
+            setErrorMsg(String(data.message || '考后智能体闭环生成遇到异常'));
+          }
+        },
+        controller.signal
+      );
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        setExamLoopStage('已停止本次考后闭环任务');
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '考后智能体闭环执行失败');
+      }
+    } finally {
+      if (examLoopAbortRef.current === controller) {
+        examLoopAbortRef.current = null;
+      }
+      setRunningExamLoop(false);
     }
   };
 
@@ -1054,18 +1162,127 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               : '所有题目均已核对通过，已同步提升对应知识点掌握度。'}
                           </div>
                         </div>
-                        {submissionResult.weak_topics.length > 0 && (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {submissionResult.weak_topics.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-surface btn-sm"
+                              onClick={handlePracticeWeakTopics}
+                              disabled={remediating}
+                              data-testid="btn-exam-remediate"
+                            >
+                              {remediating ? '组卷中…' : '针对薄弱点再练一组'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
-                            onClick={handlePracticeWeakTopics}
-                            disabled={remediating}
-                            data-testid="btn-exam-remediate"
+                            onClick={handleRunExamDiagnosticLoop}
+                            disabled={runningExamLoop}
+                            data-testid="btn-exam-agent-loop"
                           >
-                            {remediating ? '组卷中…' : '针对薄弱点再练一组'}
+                            {runningExamLoop
+                              ? '🚀 考后闭环生成中…'
+                              : '🚀 智能体考后全闭环（变式卷+讲评PPT+7日计划）'}
                           </button>
-                        )}
+                        </div>
                       </div>
+
+                      {(runningExamLoop || examLoopTraces.length > 0 || examLoopItems.length > 0 || Boolean(examLoopStage)) && (
+                        <div className="hk-diag-loop-panel" style={{ marginTop: 12 }} data-testid="exam-diag-loop-panel">
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                            {examLoopStage.startsWith('🧠') ? (
+                              <div className="hk-agent-thought-box" style={{ flex: 1 }}>
+                                {examLoopStage}
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                                {examLoopStage || '🚀 正在协同生成考后闭环资源…'}
+                              </div>
+                            )}
+                            {runningExamLoop && (
+                              <button
+                                type="button"
+                                className="btn btn-danger-soft btn-sm"
+                                onClick={() => examLoopAbortRef.current?.abort()}
+                              >
+                                ⏹ 停止
+                              </button>
+                            )}
+                          </div>
+
+                          {examLoopTraces.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {examLoopTraces.map((tr, tIdx) => (
+                                <span
+                                  key={`${tr.index ?? tIdx}-${tr.tool}`}
+                                  className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
+                                  title={tr.summary || tr.label}
+                                >
+                                  <span>{tr.ok ? '✓' : '!'}</span>
+                                  {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
+                                  <span>{tr.label}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {examLoopItems.length > 0 && (
+                            <div className="hk-diag-loop-grid">
+                              {examLoopItems.map((item) => (
+                                <div key={`${item.kind}-${item.id}`} className="hk-diag-loop-card">
+                                  <div>
+                                    <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>
+                                      {item.subtitle}
+                                    </div>
+                                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', marginTop: 2 }}>
+                                      {item.title}
+                                    </div>
+                                  </div>
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      onClick={() => {
+                                        if (onOpenLinkedItem) {
+                                          onOpenLinkedItem(item, item.kind === 'exam' ? 'take' : 'view');
+                                          return;
+                                        }
+                                        if (item.kind === 'exam') {
+                                          apiJson<{ exams: ExamRecord[] }>('/api/exam/list')
+                                            .then((exRes) => {
+                                              setExams(exRes.exams);
+                                              const found = exRes.exams.find((e) => e.id === item.id);
+                                              if (found) {
+                                                setActiveExam(found);
+                                                resetExamAttemptState();
+                                                setViewMode('take');
+                                              }
+                                            })
+                                            .catch(() => {});
+                                        }
+                                      }}
+                                    >
+                                      {getExamLoopActionLabel(item.kind)}
+                                    </button>
+                                    {item.download_url && (
+                                      <a
+                                        href={resolveApiUrl(item.download_url)}
+                                        download
+                                        onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
+                                        className="btn btn-surface btn-sm"
+                                        style={{ textDecoration: 'none' }}
+                                      >
+                                        下载
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 

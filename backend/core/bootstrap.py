@@ -9,6 +9,7 @@ from pathlib import Path
 
 from core.config import STORAGE_DIR
 from core.database import get_conn, log_telemetry, upsert_artifact
+from engines.agent_orchestrator import _ensure_v6_agent_columns
 from engines.analytics_engine import SAMPLE_CSV_CONTENT, compute_deterministic_analytics, desensitize_csv_text
 from engines.docx_compiler import compile_analytics_docx, compile_exam_docx, compile_lesson_docx
 from engines.knowledge_index import index_markdown_document
@@ -20,11 +21,12 @@ from engines.ppt_bridge import compile_ppt_project
 from engines.question_bank_engine import assemble_from_bank
 from engines.source_ingestor import convert_uploaded_source_to_markdown
 
-SHOWCASE_VERSION = "v5.0"
+SHOWCASE_VERSION = "v6.0"
 
 
 def ensure_showcase_data() -> None:
     """Populate realistic verified showcase artifacts and auto-upgrade when SHOWCASE_VERSION advances."""
+    _ensure_v6_agent_columns()
     version_file = STORAGE_DIR / "showcase_version.txt"
     with get_conn() as conn:
         cnt = conn.execute("SELECT COUNT(*) FROM ppt_decks").fetchone()[0]
@@ -1204,19 +1206,22 @@ def ensure_showcase_data() -> None:
     update_teacher_preferences(DEFAULT_TEACHER_PREFERENCES)
 
     thr_id = "thr_showcase_01"
+    thr_thoughts = [
+        "识别到用户围绕《函数单调性与导数》需要完整 15 分钟微格示范备课包：先在第 1 组检索已上传专题讲义提取四步法与反例；随后将互不阻塞的思维导图、微格教案、7 页图形课件与随堂巩固卷编排至第 2 并行组协同生成。"
+    ]
     thr_plan = [
-        {"tool": "search_materials", "step_label": "检索《函数单调性与导数》讲义重难点与四步解法", "args": {"query": "导数 单调性 定义域"}},
-        {"tool": "create_mindmap", "step_label": "梳理函数单调性与极值思维导图", "args": {"topic": "函数的单调性与导数"}},
-        {"tool": "create_or_edit_lesson", "step_label": "生成 15 分钟微格试讲教案", "args": {"topic": "函数的单调性与导数"}},
-        {"tool": "create_or_edit_slides", "step_label": "制作配套图形演示课件（7 页）", "args": {"title": "函数的单调性与导数"}},
-        {"tool": "assemble_exam", "step_label": "从题库抽取 5 道递进巩固测试题", "args": {"knowledge_points": "导数与单调性"}},
+        {"tool": "search_materials", "step_label": "检索《函数单调性与导数》讲义重难点与四步解法", "args": {"query": "导数 单调性 定义域"}, "parallel_group": 1},
+        {"tool": "create_mindmap", "step_label": "梳理函数单调性与极值思维导图", "args": {"topic": "函数的单调性与导数"}, "parallel_group": 2},
+        {"tool": "create_or_edit_lesson", "step_label": "生成 15 分钟微格试讲教案", "args": {"topic": "函数的单调性与导数"}, "parallel_group": 2},
+        {"tool": "create_or_edit_slides", "step_label": "制作配套图形演示课件（7 页）", "args": {"title": "函数的单调性与导数"}, "parallel_group": 2},
+        {"tool": "assemble_exam", "step_label": "从题库抽取 5 道递进巩固测试题", "args": {"knowledge_points": "导数与单调性"}, "parallel_group": 2},
     ]
     thr_traces = [
-        {"index": 1, "tool": "search_materials", "label": "检索《函数单调性与导数》讲义重难点与四步解法", "ok": True, "summary": "已定位“定义域优先、驻点变号检验及反例 f(x)=x³”核心段落。", "auto_repaired": False},
-        {"index": 2, "tool": "create_mindmap", "label": "梳理函数单调性与极值思维导图", "ok": True, "summary": "已生成《函数的单调性与导数》知识脉络导图。", "auto_repaired": False},
-        {"index": 3, "tool": "create_or_edit_lesson", "label": "生成 15 分钟微格试讲教案", "ok": True, "summary": "已生成含时间轴、正副板书与分层练习的示范教案。", "auto_repaired": False},
-        {"index": 4, "tool": "create_or_edit_slides", "label": "制作配套图形演示课件（7 页）", "ok": True, "summary": "已生成 7 页图文演示课件，含动态导数切线图示页。", "auto_repaired": False},
-        {"index": 5, "tool": "assemble_exam", "label": "从题库抽取 5 道递进巩固测试题", "ok": True, "summary": "已组配 5 道阶梯测试题并完成答案核对，支持直接在线作答。", "auto_repaired": False},
+        {"index": 1, "tool": "search_materials", "label": "检索《函数单调性与导数》讲义重难点与四步解法", "ok": True, "summary": "已定位“定义域优先、驻点变号检验及反例 f(x)=x³”核心段落。", "auto_repaired": False, "round": 1, "parallel": False, "duration_ms": 18},
+        {"index": 2, "tool": "create_mindmap", "label": "梳理函数单调性与极值思维导图", "ok": True, "summary": "已生成《函数的单调性与导数》知识脉络导图。", "auto_repaired": False, "round": 1, "parallel": True, "duration_ms": 340},
+        {"index": 3, "tool": "create_or_edit_lesson", "label": "生成 15 分钟微格试讲教案", "ok": True, "summary": "已生成含时间轴、正副板书与分层练习的示范教案。", "auto_repaired": False, "round": 1, "parallel": True, "duration_ms": 620},
+        {"index": 4, "tool": "create_or_edit_slides", "label": "制作配套图形演示课件（7 页）", "ok": True, "summary": "已生成 7 页图文演示课件，含动态导数切线图示页。", "auto_repaired": False, "round": 1, "parallel": True, "duration_ms": 780},
+        {"index": 5, "tool": "assemble_exam", "label": "从题库抽取 5 道递进巩固测试题", "ok": True, "summary": "已组配 5 道阶梯测试题并完成答案核对，支持直接在线作答。", "auto_repaired": False, "round": 1, "parallel": True, "duration_ms": 95},
     ]
     thr_linked = [
         {"kind": "mindmap", "id": "mmap_showcase_01", "title": "函数的单调性与导数 · 思维导图", "subtitle": "高中数学 · 知识结构"},
@@ -1235,20 +1240,21 @@ def ensure_showcase_data() -> None:
         )
         conn.execute(
             """
-            INSERT OR REPLACE INTO agent_messages (id, thread_id, role, content, plan_json, tool_traces_json, linked_items_json, needs_confirmation, created_at)
-            VALUES (?, ?, 'user', ?, '[]', '[]', '[]', 0, ?)
+            INSERT OR REPLACE INTO agent_messages (id, thread_id, role, content, thoughts_json, plan_json, tool_traces_json, linked_items_json, needs_confirmation, created_at)
+            VALUES (?, ?, 'user', ?, '[]', '[]', '[]', '[]', 0, ?)
             """,
             ("amsg_sc_u1", thr_id, "按《函数单调性与导数》讲义备一节 15 分钟示范课，顺便出思维导图、课件和随堂巩固题。", now - 121),
         )
         conn.execute(
             """
-            INSERT OR REPLACE INTO agent_messages (id, thread_id, role, content, plan_json, tool_traces_json, linked_items_json, needs_confirmation, created_at)
-            VALUES (?, ?, 'assistant', ?, ?, ?, ?, 0, ?)
+            INSERT OR REPLACE INTO agent_messages (id, thread_id, role, content, thoughts_json, plan_json, tool_traces_json, linked_items_json, needs_confirmation, created_at)
+            VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 "amsg_sc_a1",
                 thr_id,
-                "已按讲义章节顺序完成全套备课闭环：先提取了定义域优先与三次函数反例要点，随后协同生成思维导图、15 分钟教案、7 页带图像课件以及可在线作答的随堂巩固卷。你可以直接在右侧点击卡片预览、下载，或继续让我联动修改某一页课件或某一道题。",
+                "已按讲义章节顺序完成全套备课闭环：先提取了定义域优先与三次函数反例要点，随后并行生成思维导图、15 分钟教案、7 页带图像课件以及可在线作答的随堂巩固卷。你可以直接在右侧点击卡片预览、下载，或继续让我联动修改某一页课件或某一道题。",
+                json.dumps(thr_thoughts, ensure_ascii=False),
                 json.dumps(thr_plan, ensure_ascii=False),
                 json.dumps(thr_traces, ensure_ascii=False),
                 json.dumps(thr_linked, ensure_ascii=False),

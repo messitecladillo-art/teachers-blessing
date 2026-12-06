@@ -129,6 +129,7 @@ export interface AgentPlanStep {
   tool: string;
   step_label: string;
   args: Record<string, unknown>;
+  parallel_group?: number;
 }
 
 export interface AgentToolTrace {
@@ -138,6 +139,9 @@ export interface AgentToolTrace {
   ok: boolean;
   summary: string;
   auto_repaired?: boolean;
+  round?: number;
+  parallel?: boolean;
+  duration_ms?: number;
 }
 
 export interface AgentLinkedItem {
@@ -157,6 +161,7 @@ export interface AgentMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  thoughts?: string[];
   plan?: AgentPlanStep[];
   tool_traces?: AgentToolTrace[];
   linked_items?: AgentLinkedItem[];
@@ -630,6 +635,8 @@ export interface WhiteboardMessage {
   role: 'user' | 'assistant';
   content: string;
   board_anchor_id?: string;
+  tool_traces?: AgentToolTrace[];
+  linked_items?: AgentLinkedItem[];
   created_at: number;
 }
 

@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v50';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v60';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -79,6 +79,11 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
       });
     }
     snapshotCache = await snapshotLoadingPromise;
+    if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
+      snapshotCache.system_status.version = 'v6.0';
+    } else {
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v6.0' };
+    }
   }
 
   if (!runtimeState) {
@@ -1862,6 +1867,668 @@ function buildCourseFromTemplate(item: Record<string, unknown>, mode: 'self_stud
   };
 }
 
+function syncDemoThreadSummary(state: DemoMutableState, th: Record<string, unknown>): void {
+  const tid = String(th.id || '');
+  if (!tid) return;
+  state.thread_details[tid] = th;
+  const summaryItem: Record<string, unknown> = {
+    id: tid,
+    title: String(th.title || '新协同任务'),
+    status: String(th.status || 'idle'),
+    plan: cloneJson((th.plan as unknown[]) || []),
+    pending_goal: String(th.pending_goal || ''),
+    artifacts: cloneJson((th.artifacts as Record<string, unknown>) || {}),
+    created_at: Number(th.created_at || Date.now() / 1000),
+    updated_at: Number(th.updated_at || Date.now() / 1000),
+  };
+  const existingIdx = state.threads.findIndex((t) => String(t.id) === tid);
+  if (existingIdx !== -1) {
+    state.threads[existingIdx] = summaryItem;
+  } else {
+    state.threads.unshift(summaryItem);
+  }
+}
+
+function buildCardSlideForDeck(
+  slideNo: number,
+  layout: string,
+  kicker: string,
+  title: string,
+  subtitle: string,
+  cards: { heading: string; body: string }[],
+  takeaway: string,
+  speakerNotes: string
+): Record<string, unknown> {
+  const prefix = `s${slideNo}`;
+  const cleanTitle = (title || '核心要点梳理').slice(0, 22);
+  const cleanSub = (subtitle || '结构化归纳与方法总结').slice(0, 40);
+  const cleanKicker = (kicker || '知学工作台 · 靶向复盘').slice(0, 26);
+  const cleanTakeaway = (takeaway || `紧扣《${cleanTitle}》核对前提边界与关键判据`).slice(0, 44);
+  const safeCards = [0, 1, 2].map((i) => ({
+    heading: (cards[i]?.heading || `要点 ${i + 1}`).slice(0, 18),
+    body: (cards[i]?.body || '先明确适用前提，再结合标准步骤完成检验。').slice(0, 42),
+  }));
+
+  const svgCode = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <rect width="1280" height="720" fill="#F4F1EA"/>
+  <rect x="48" y="42" width="1184" height="636" rx="18" fill="#FDFCF9" stroke="#DFD8CB" stroke-width="1.5"/>
+  <rect x="48" y="42" width="12" height="636" rx="6" fill="#1B4D3E"/>
+  <text id="${prefix}_kicker" x="84" y="92" style="font-size:15px;font-weight:700;fill:#1B4D3E">${escapeXmlText(cleanKicker)}</text>
+  <text id="${prefix}_title" x="84" y="140" style="font-size:34px;font-weight:700;fill:#14191F">${escapeXmlText(cleanTitle)}</text>
+  <text id="${prefix}_subtitle" x="84" y="176" style="font-size:18px;fill:#3E4750">${escapeXmlText(cleanSub)}</text>
+  <rect x="84" y="214" width="352" height="360" rx="14" fill="#F6F3EC" stroke="#DFD8CB"/>
+  <text id="${prefix}_c1_head" x="108" y="262" style="font-size:20px;font-weight:700;fill:#1B4D3E">${escapeXmlText(safeCards[0].heading)}</text>
+  <text id="${prefix}_c1_body" x="108" y="308" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[0].body)}</text>
+  <rect x="464" y="214" width="352" height="360" rx="14" fill="#F6F3EC" stroke="#DFD8CB"/>
+  <text id="${prefix}_c2_head" x="488" y="262" style="font-size:20px;font-weight:700;fill:#1B4D3E">${escapeXmlText(safeCards[1].heading)}</text>
+  <text id="${prefix}_c2_body" x="488" y="308" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[1].body)}</text>
+  <rect x="844" y="214" width="352" height="360" rx="14" fill="#FAECE9" stroke="#E5C5BE"/>
+  <text id="${prefix}_c3_head" x="868" y="262" style="font-size:20px;font-weight:700;fill:#B43B2A">${escapeXmlText(safeCards[2].heading)}</text>
+  <text id="${prefix}_c3_body" x="868" y="308" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[2].body)}</text>
+  <text id="${prefix}_takeaway" x="84" y="632" style="font-size:17px;font-weight:700;fill:#1B4D3E">${escapeXmlText(`核心结论：${cleanTakeaway}`)}</text>
+</svg>`;
+
+  return {
+    slide_number: slideNo,
+    layout,
+    kicker: cleanKicker,
+    title: cleanTitle,
+    subtitle: cleanSub,
+    cards: safeCards,
+    takeaway: cleanTakeaway,
+    speaker_notes: speakerNotes,
+    svg_filename: `slide_0${slideNo}.svg`,
+    svg_code: svgCode,
+    editable_texts: [
+      { id: `${prefix}_kicker`, role: 'kicker', text: cleanKicker, style: 'font-size:15px' },
+      { id: `${prefix}_title`, role: 'title', text: cleanTitle, style: 'font-size:34px' },
+      { id: `${prefix}_subtitle`, role: 'subtitle', text: cleanSub, style: 'font-size:18px' },
+      { id: `${prefix}_c1_head`, role: 'card', text: safeCards[0].heading, style: 'font-size:20px' },
+      { id: `${prefix}_c1_body`, role: 'body', text: safeCards[0].body, style: 'font-size:16px' },
+      { id: `${prefix}_c2_head`, role: 'card', text: safeCards[1].heading, style: 'font-size:20px' },
+      { id: `${prefix}_c2_body`, role: 'body', text: safeCards[1].body, style: 'font-size:16px' },
+      { id: `${prefix}_c3_head`, role: 'card', text: safeCards[2].heading, style: 'font-size:20px' },
+      { id: `${prefix}_c3_body`, role: 'body', text: safeCards[2].body, style: 'font-size:16px' },
+      { id: `${prefix}_takeaway`, role: 'callout', text: `核心结论：${cleanTakeaway}`, style: 'font-size:17px' },
+    ],
+  };
+}
+
+function createOfflineSixSlideDeck(
+  state: DemoMutableState,
+  opts: {
+    title: string;
+    subject: string;
+    gradeLevel: string;
+    topics: string[];
+    plotExpr?: string;
+  }
+): { deck: Record<string, unknown>; artifact: Record<string, unknown>; linkedItem: Record<string, unknown> } {
+  const deckId = makeId('deck');
+  const artId = makeId('art');
+  const nowSec = Date.now() / 1000;
+  const cleanTitle = (opts.title || '专题复盘讲评课件').trim().slice(0, 28);
+  const subject = (opts.subject || '高中数学').trim();
+  const grade = (opts.gradeLevel || '高二年级').trim();
+  const topics = opts.topics.length ? opts.topics : [cleanTitle];
+  const primaryTopic = topics[0] || cleanTitle;
+  const secondTopic = topics[1] || '临界边界与特值回代';
+  const expr = (opts.plotExpr || 'x^3 - 3*x^2 + 2').trim();
+
+  const slides: Record<string, unknown>[] = [
+    buildCardSlideForDeck(
+      1,
+      'cover',
+      `${subject} · ${grade} · 协同课件`,
+      cleanTitle,
+      `聚焦「${topics.slice(0, 2).join('、')}」核心突破与错因复盘`,
+      [
+        { heading: '靶向诊断锚点', body: `重点锁定「${primaryTopic}」的定义前提与判据` },
+        { heading: '数形结合直观', body: '配齐函数图像临界点与正反特例对照分析' },
+        { heading: '闭环自测巩固', body: '衔接靶向小测与 7 日学习流复习打卡' },
+      ],
+      `先定前提范围，再按规范四步推进《${cleanTitle.slice(0, 14)}》`,
+      `本课件共 6 页，围绕《${cleanTitle}》串联诊断目标、直观图形、常见误区、规范步骤与随堂检验。`
+    ),
+    buildCardSlideForDeck(
+      2,
+      'objectives',
+      '第 1 环 · 核心目标与诊断聚焦',
+      '核心掌握目标拆解',
+      `针对薄弱环节「${topics.slice(0, 3).join('、')}」逐项击破`,
+      [
+        { heading: '概念与定义域先行', body: `明确「${primaryTopic}」成立的约束区间与隐含前提` },
+        { heading: '关键变形与临界点', body: `掌握「${secondTopic}」的求根分解与列表判号` },
+        { heading: '规范表达防丢分', body: '杜绝跳步与区间并集误写，强化端点单独核验' },
+      ],
+      '把模糊失分点拆解为可逐条核验的三项动作标准',
+      `第二页明确本节复盘的三项可核验标准，优先引导关注「${primaryTopic}」的前提边界。`
+    ),
+    buildVisualSlideForDeck(
+      3,
+      `${primaryTopic.slice(0, 12)} · 数形直观`,
+      expr,
+      '对照原函数走势与导数变号临界位置'
+    ),
+    buildCardSlideForDeck(
+      4,
+      'compare',
+      '第 3 环 · 高频错因与反例对比',
+      '正误辨析与典型反例',
+      '用具体反例阻断惯性误判',
+      [
+        { heading: '正确判据流程', body: '定域在先 → 求导分解 → 驻点列表 → 检验左右变号' },
+        { heading: '典型反例 1', body: 'f(x)=x³ 在 x=0 处导数为 0 但无极值，须看变号' },
+        { heading: '典型反例 2', body: 'f(x)=1/x 两段递减区间严禁用并集符号直接连接' },
+      ],
+      '驻点未必是极值点，跨断点单调区间切勿写成并集',
+      '第四页集中对比高频失分陷阱，用 f(x)=x³ 与 f(x)=1/x 两个经典反例强化边界意识。'
+    ),
+    buildCardSlideForDeck(
+      5,
+      'steps',
+      '第 4 环 · 标准解题四步闭环',
+      '规范推演与书写模板',
+      '考场作答不重不漏的操作程序',
+      [
+        { heading: 'Step 1-2 定域化简', body: '首行标出自然定义域，通分因式分解提取关键因子' },
+        { heading: 'Step 3 分类与列表', body: '按根是否在域内及大小顺序分段标定正负号' },
+        { heading: 'Step 4 端点回代', body: '闭区间最值或恒成立取等边界逐一代回原式复核' },
+      ],
+      '定域 → 分解 → 列表 → 回代验边界，四步形成完整闭环',
+      '第五页归纳标准答题四步法，提醒学生在含参讨论时用数轴标定根的相对位置。'
+    ),
+    buildCardSlideForDeck(
+      6,
+      'quiz',
+      '第 5 环 · 课堂收束与巩固检验',
+      '随堂复盘与行动清单',
+      '当堂核验掌握度并衔接后续靶向训练',
+      [
+        { heading: '即时自检清单', body: `独立复述「${primaryTopic}」的前提条件与两条反例` },
+        { heading: '配套巩固测验', body: '完成靶向巩固卷 4 道分层题，核对错因解析' },
+        { heading: '7 日复习追踪', body: '按学习日历每日定量打卡，第 5 天闭卷二次复测' },
+      ],
+      '学评闭环：讲评复盘后立即通过靶向测验检验迁移效果',
+      '最后一页收束核心结论，引导进入配套靶向小测与 7 日复习计划持续巩固。'
+    ),
+  ];
+
+  const audit = {
+    slide_count: 6,
+    total_native_shapes: 38,
+    total_editable_text_boxes: 60,
+    slides_with_notes: 6,
+    native_verified: true,
+  };
+
+  const artifact: Record<string, unknown> = {
+    id: artId,
+    title: `课件PPT：${cleanTitle}`,
+    category: 'pptx',
+    module: 'ppt',
+    filename: `${cleanTitle}.pptx`,
+    file_path: '',
+    mime_type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    size_bytes: 186368,
+    verified_status: 'verified',
+    revision_count: 0,
+    download_url: `/api/artifacts/${artId}/download`,
+    created_at: nowSec,
+    updated_at: nowSec,
+    meta: { deck_id: deckId, audit },
+  };
+
+  const deck: Record<string, unknown> = {
+    id: deckId,
+    title: cleanTitle,
+    subject,
+    grade_level: grade,
+    theme_id: 'porcelain_daylight',
+    project_dir: '',
+    slides,
+    quality_report: { passed: true, fix_count: 0, issues: [] },
+    pptx_audit: audit,
+    pptx_artifact_id: artId,
+    edit_count: 0,
+    created_at: nowSec,
+    updated_at: nowSec,
+  };
+
+  state.artifacts.unshift(artifact);
+  state.ppt_decks.unshift(deck);
+
+  return {
+    deck,
+    artifact,
+    linkedItem: {
+      kind: 'ppt',
+      id: deckId,
+      title: cleanTitle,
+      subtitle: `${subject} · 6 页复盘课件`,
+      artifact_id: artId,
+      download_url: `/api/artifacts/${artId}/download`,
+    },
+  };
+}
+
+function createOfflineLessonRecord(
+  state: DemoMutableState,
+  snap: DemoSnapshot,
+  opts: {
+    title: string;
+    subject: string;
+    gradeLevel: string;
+    lessonType?: string;
+    boardSummaryLines?: string[];
+  }
+): { lesson: Record<string, unknown>; artifact: Record<string, unknown>; linkedItem: Record<string, unknown> } {
+  const lessonId = makeId('les');
+  const artId = makeId('art');
+  const nowSec = Date.now() / 1000;
+  const cleanTitle = (opts.title || '同步教学设计').trim();
+  const subject = (opts.subject || '高中数学').trim();
+  const grade = (opts.gradeLevel || '高二年级').trim();
+  const lessonType = (opts.lessonType || '45分钟新授课').trim();
+  const tpl = state.lessons[0] || snap.lessons[0];
+
+  let content: Record<string, unknown>;
+  if (tpl && tpl.content && typeof tpl.content === 'object') {
+    content = cloneJson(tpl.content as Record<string, unknown>);
+  } else {
+    content = {
+      objectives: [
+        `准确理解《${cleanTitle}》的核心概念与适用前提条件`,
+        '掌握标准四步推演流程并能运用典型反例辨析边界误区',
+      ],
+      learner_analysis: '学生已具备前置基础知识，但在隐含定义域与临界点取等验证处易出现疏漏。',
+      key_points: `《${cleanTitle}》的核心判定定理与规范步骤`,
+      difficult_points: '含参分类讨论边界划分与反例验证',
+      teaching_steps: [
+        {
+          phase: '直观导入与设问',
+          duration: '8分钟',
+          teacher_activity: `结合图像与生活图景引出《${cleanTitle}》核心问题`,
+          student_activity: '观察图像变化趋势并口答直观猜想',
+          design_intent: '先立直观锚点，降低形式化定义认知门槛',
+        },
+        {
+          phase: '核心推导与反例排雷',
+          duration: '20分钟',
+          teacher_activity: '板演标准四步推导，对比正反典型特例',
+          student_activity: '分组核对临界点符号并指出常见误区',
+          design_intent: '强化前提先行与严密判据意识',
+        },
+        {
+          phase: '分层演练与课堂小结',
+          duration: '17分钟',
+          teacher_activity: '巡视指导分层变式练习并总结板书口诀',
+          student_activity: '独立完成巩固题并互评步骤规范性',
+          design_intent: '当堂闭环检验理解深度',
+        },
+      ],
+      blackboard_design: `【主板书】《${cleanTitle}》：定域 → 变形/求导 → 临界列表 → 验边界\n【副板书】典型反例对比与易错警示`,
+      exercises: [
+        {
+          tier: '基础巩固',
+          question: `围绕《${cleanTitle}》写出完整前提检查与关键临界点判定过程。`,
+          solution: '先标明定义域，再分解关键因式并列表核对符号变化。',
+        },
+      ],
+      verification_checklist: ['定义域与前提条件已标明', '临界点两侧符号已列表检验', '区间连接词书写规范'],
+    };
+  }
+
+  content.id = lessonId;
+  content.title = cleanTitle;
+  content.subject = subject;
+  content.grade_level = grade;
+  content.lesson_type = lessonType;
+  content.edit_count = 0;
+  if (opts.boardSummaryLines && opts.boardSummaryLines.length > 0) {
+    const syncNote = `\n【白板同步板书提要】\n• ${opts.boardSummaryLines.slice(0, 4).join('\n• ')}`;
+    content.blackboard_design = `${String(content.blackboard_design || '').trim()}${syncNote}`.trim();
+  }
+
+  const rawLen = JSON.stringify(content).length;
+  const artifact: Record<string, unknown> = {
+    id: artId,
+    title: `教案：${cleanTitle}`,
+    category: 'docx_lesson',
+    module: 'lesson',
+    filename: `${cleanTitle}.docx`,
+    file_path: '',
+    mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    size_bytes: 49152,
+    verified_status: 'verified',
+    revision_count: 0,
+    download_url: `/api/artifacts/${artId}/download`,
+    created_at: nowSec,
+    updated_at: nowSec,
+    meta: { lesson_id: lessonId },
+  };
+
+  const lesson: Record<string, unknown> = {
+    id: lessonId,
+    title: cleanTitle,
+    subject,
+    grade_level: grade,
+    lesson_type: lessonType,
+    original_char_count: rawLen,
+    edited_char_delta: 0,
+    edit_count: 0,
+    artifact_id: artId,
+    created_at: nowSec,
+    updated_at: nowSec,
+    content,
+  };
+
+  state.artifacts.unshift(artifact);
+  state.lessons.unshift(lesson);
+
+  return {
+    lesson,
+    artifact,
+    linkedItem: {
+      kind: 'lesson',
+      id: lessonId,
+      title: cleanTitle,
+      subtitle: `${subject} · ${grade} · ${lessonType}`,
+      artifact_id: artId,
+      download_url: `/api/artifacts/${artId}/download`,
+    },
+  };
+}
+
+function createOfflineRemediationExam(
+  state: DemoMutableState,
+  snap: DemoSnapshot,
+  opts: {
+    title: string;
+    subject: string;
+    gradeLevel: string;
+    topics: string[];
+  }
+): {
+  examRecord: Record<string, unknown>;
+  studentArtifact: Record<string, unknown>;
+  teacherArtifact: Record<string, unknown>;
+  linkedItem: Record<string, unknown>;
+} {
+  const examId = makeId('exam');
+  const stuArtId = makeId('art');
+  const teaArtId = makeId('art');
+  const nowSec = Date.now() / 1000;
+  const cleanTitle = (opts.title || '薄弱点靶向巩固卷').trim();
+  const subject = (opts.subject || '高中数学').trim();
+  const grade = (opts.gradeLevel || '高二年级').trim();
+  const topics = opts.topics.filter(Boolean);
+  const tpl = state.exams[0] || snap.exams[0];
+
+  let examInner: Record<string, unknown>;
+  if (tpl && tpl.exam && typeof tpl.exam === 'object') {
+    examInner = cloneJson(tpl.exam as Record<string, unknown>);
+  } else {
+    examInner = {
+      total_score: 20,
+      duration_minutes: 20,
+      questions: [
+        {
+          id: 'q1',
+          type: '单选题',
+          score: 5,
+          difficulty: '基础',
+          knowledge_point: topics[0] || '定义域与单调区间判定',
+          stem: '函数 $f(x) = x - \\ln x$ 的单调递减区间是（ ）',
+          options: ['A. $(0, 1)$', 'B. $(-\\infty, 1)$', 'C. $(1, +\\infty)$', 'D. $(0, +\\infty)$'],
+          answer: 'A',
+          analysis: '定义域为 $(0,+\\infty)$，$f\'(x)=1-1/x=(x-1)/x<0 \\Rightarrow 0<x<1$。',
+          intent: '考查对数函数定义域先行与导数通分判号。',
+          verification: { status: 'verified', badge: '答案已核验' },
+        },
+        {
+          id: 'q2',
+          type: '单选题',
+          score: 5,
+          difficulty: '进阶',
+          knowledge_point: topics[1] || topics[0] || '驻点与极值变号检验',
+          stem: '关于可导函数 $f(x)$ 在 $x_0$ 处取极值的条件，下列说法正确的是（ ）',
+          options: [
+            'A. $f\'(x_0)=0$ 且 $f\'(x)$ 在 $x_0$ 左右两侧异号',
+            'B. 只要 $f\'(x_0)=0$ 必为极值点',
+            'C. 极值点处函数一定可导',
+            'D. 不连续单调区间可直接用并集连接',
+          ],
+          answer: 'A',
+          analysis: '一阶导数为零且左右变号是可导函数取极值的充要判据。',
+          intent: '辨析驻点与极值点的充要边界。',
+          verification: { status: 'verified', badge: '答案已核验' },
+        },
+        {
+          id: 'q3',
+          type: '单选题',
+          score: 5,
+          difficulty: '进阶',
+          knowledge_point: topics[2] || topics[0] || '闭区间最值与端点比较',
+          stem: '函数 $f(x) = x^3 - 3x^2 + 2$ 在闭区间 $[-1, 3]$ 上的最小值为（ ）',
+          options: ['A. $-2$', 'B. $0$', 'C. $2$', 'D. $-4$'],
+          answer: 'A',
+          analysis: '比较极值 $f(0)=2, f(2)=-2$ 与端点 $f(-1)=-2, f(3)=2$，最小值为 $-2$。',
+          intent: '考查闭区间最值必须与左右端点同台比较。',
+          verification: { status: 'verified', badge: '答案已核验' },
+        },
+        {
+          id: 'q4',
+          type: '单选题',
+          score: 5,
+          difficulty: '综合',
+          knowledge_point: topics[0] || '含参单调性恒成立',
+          stem: '若函数 $f(x) = x^3 + ax^2 + x$ 在 $\\mathbb{R}$ 上单调递增，则实数 $a$ 的取值范围是（ ）',
+          options: ['A. $[-\\sqrt{3}, \\sqrt{3}]$', 'B. $(-\\sqrt{3}, \\sqrt{3})$', 'C. $[-3, 3]$', 'D. $(0, \\sqrt{3}]$'],
+          answer: 'A',
+          analysis: '由 $f\'(x)=3x^2+2ax+1 \\ge 0$ 恒成立得 $\\Delta = 4a^2 - 12 \\le 0$，即 $a \\in [-\\sqrt{3}, \\sqrt{3}]$。',
+          intent: '考查导数恒非负判别式与孤立零点取等检验。',
+          verification: { status: 'verified', badge: '答案已核验' },
+        },
+      ],
+    };
+  }
+
+  examInner.id = examId;
+  examInner.title = cleanTitle;
+  examInner.subject = subject;
+  examInner.grade_level = grade;
+  const qs = Array.isArray(examInner.questions) ? (examInner.questions as Record<string, unknown>[]) : [];
+  if (topics.length > 0) {
+    qs.forEach((q, idx) => {
+      q.knowledge_point = topics[idx % topics.length];
+    });
+  }
+  examInner.total_score = qs.reduce((acc, q) => acc + Number(q.score || 5), 0) || 20;
+
+  const studentArtifact: Record<string, unknown> = {
+    id: stuArtId,
+    title: `${cleanTitle}（学生卷）`,
+    category: 'docx_exam_student',
+    module: 'exam',
+    filename: `${cleanTitle}_学生卷.docx`,
+    file_path: '',
+    mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    size_bytes: 40960,
+    verified_status: 'verified',
+    revision_count: 0,
+    download_url: `/api/artifacts/${stuArtId}/download`,
+    created_at: nowSec,
+    updated_at: nowSec,
+    meta: { exam_id: examId },
+  };
+
+  const teacherArtifact: Record<string, unknown> = {
+    id: teaArtId,
+    title: `${cleanTitle}（教师解析卷）`,
+    category: 'docx_exam_teacher',
+    module: 'exam',
+    filename: `${cleanTitle}_教师解析卷.docx`,
+    file_path: '',
+    mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    size_bytes: 53248,
+    verified_status: 'verified',
+    revision_count: 0,
+    download_url: `/api/artifacts/${teaArtId}/download`,
+    created_at: nowSec,
+    updated_at: nowSec,
+    meta: { exam_id: examId },
+  };
+
+  const examRecord: Record<string, unknown> = {
+    id: examId,
+    title: cleanTitle,
+    subject,
+    grade_level: grade,
+    student_artifact_id: stuArtId,
+    teacher_artifact_id: teaArtId,
+    edit_count: 0,
+    created_at: nowSec,
+    updated_at: nowSec,
+    exam: examInner,
+  };
+
+  state.artifacts.unshift(teacherArtifact, studentArtifact);
+  state.exams.unshift(examRecord);
+
+  return {
+    examRecord,
+    studentArtifact,
+    teacherArtifact,
+    linkedItem: {
+      kind: 'exam',
+      id: examId,
+      title: cleanTitle,
+      subtitle: `薄弱点靶向巩固 · ${qs.length || 4} 题`,
+      artifact_id: stuArtId,
+      download_url: `/api/artifacts/${stuArtId}/download`,
+    },
+  };
+}
+
+function createOfflineStudyPlanRecord(
+  state: DemoMutableState,
+  opts: {
+    title: string;
+    goal?: string;
+    subject?: string;
+    topics: string[];
+    dailyMinutes?: number;
+  }
+): {
+  plan: Record<string, unknown>;
+  icsArtifact: Record<string, unknown>;
+  docxArtifact: Record<string, unknown>;
+  linkedItem: Record<string, unknown>;
+} {
+  const pid = makeId('pln');
+  const nowSec = Date.now() / 1000;
+  const planTitleStr = (opts.title || '7日靶向复习计划').trim().slice(0, 32);
+  const topics = opts.topics.filter(Boolean).length ? opts.topics.filter(Boolean) : [planTitleStr];
+  const mins = Math.max(15, Math.min(180, Number(opts.dailyMinutes || 35)));
+  const subjectStr = (opts.subject || topics[0] || '高中数学').trim();
+  const phases = [
+    '概念溯源与边界梳理',
+    '核心例题脱稿复演',
+    '同型变式专项巩固',
+    '跨知识点结构串联',
+    '错题二次闭卷复测',
+    '限时微测综合检验',
+    '学转教微格讲授复盘',
+  ];
+  const days = phases.map((ph, idx) => ({
+    day: `第 ${idx + 1} 天`,
+    focus: `${topics[idx % topics.length]} · ${ph}`,
+    task: '先默写核心前提与易错反例，再独立完成对应巩固任务',
+    minutes: mins,
+    checkpoint: '步骤无跳步且临界边界检验通过',
+  }));
+
+  const icsId = makeId('art');
+  const docxId = makeId('art');
+  const icsArtifact: Record<string, unknown> = {
+    id: icsId,
+    title: `日程：${planTitleStr}`,
+    category: 'ics',
+    module: 'tutor',
+    filename: `${planTitleStr}.ics`,
+    file_path: '',
+    mime_type: 'text/calendar',
+    size_bytes: 2048,
+    verified_status: 'verified',
+    revision_count: 0,
+    download_url: `/api/artifacts/${icsId}/download`,
+    created_at: nowSec,
+    updated_at: nowSec,
+    meta: { plan_id: pid },
+  };
+  const docxArtifact: Record<string, unknown> = {
+    id: docxId,
+    title: `计划表：${planTitleStr}`,
+    category: 'docx_plan',
+    module: 'tutor',
+    filename: `${planTitleStr}.docx`,
+    file_path: '',
+    mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    size_bytes: 32768,
+    verified_status: 'verified',
+    revision_count: 0,
+    download_url: `/api/artifacts/${docxId}/download`,
+    created_at: nowSec,
+    updated_at: nowSec,
+    meta: { plan_id: pid },
+  };
+
+  state.artifacts.unshift(docxArtifact, icsArtifact);
+
+  const plan: Record<string, unknown> = {
+    id: pid,
+    title: planTitleStr,
+    goal: (opts.goal || `围绕「${topics.slice(0, 2).join('、')}」完成 7 日递进突破`).trim(),
+    days,
+    ics_artifact_id: icsId,
+    ics_artifact: icsArtifact,
+    docx_artifact: docxArtifact,
+  };
+  state.study_plans.unshift(plan);
+
+  const today = new Date();
+  days.forEach((d, idx) => {
+    const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + idx);
+    const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    state.calendar_tasks.push({
+      id: makeId('ctsk'),
+      date_str: iso,
+      title: d.focus,
+      course_title: planTitleStr,
+      subject: subjectStr,
+      minutes: mins,
+      completed: false,
+      plan_id: pid,
+      created_at: nowSec + idx * 0.001,
+    });
+  });
+
+  return {
+    plan,
+    icsArtifact,
+    docxArtifact,
+    linkedItem: {
+      kind: 'plan',
+      id: pid,
+      title: planTitleStr,
+      subtitle: `7日学习流待办 · 每日 ${mins} 分钟`,
+      artifact_id: icsId,
+      download_url: `/api/artifacts/${icsId}/download`,
+    },
+  };
+}
+
 export async function demoApiJson<T>(url: string, options?: RequestInit): Promise<T> {
   const { snap, state } = await ensureDemoLoaded();
   const method = (options?.method || 'GET').toUpperCase();
@@ -1871,7 +2538,11 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   const body = options?.body && typeof options.body === 'string' ? (JSON.parse(options.body) as Record<string, unknown>) : {};
 
   // ---- System ----
-  if (path === '/api/system/status') return cloneJson(snap.system_status) as T;
+  if (path === '/api/system/status') {
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v6.0' });
+    st.version = 'v6.0';
+    return st as T;
+  }
   if (path === '/api/system/telemetry') {
     const base = cloneJson(snap.telemetry);
     const tel = (base.telemetry as Record<string, unknown>) || {};
@@ -2439,11 +3110,135 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     persistState();
     return { ok: true, thread: cloneJson(th) } as T;
   }
+  const retryStepMatch = path.match(/^\/api\/agent\/threads\/([^/]+)\/retry-step$/);
+  if (retryStepMatch && method === 'POST') {
+    const tid = decodeURIComponent(retryStepMatch[1]);
+    let th = state.thread_details[tid];
+    if (!th) {
+      const summaryTh = state.threads.find((t) => String(t.id) === tid);
+      if (summaryTh) {
+        th = {
+          ...cloneJson(summaryTh),
+          messages: Array.isArray(summaryTh.messages) ? cloneJson(summaryTh.messages) : [],
+        };
+        state.thread_details[tid] = th;
+      }
+    }
+    if (!th) throw new Error('会话不存在');
+
+    const rawStepIdx = Number(body.step_index ?? body.index ?? 1);
+    const nowSec = Date.now() / 1000;
+    const msgs = Array.isArray(th.messages) ? [...(th.messages as Record<string, unknown>[])] : [];
+    let targetMsgIdx = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'assistant' && Array.isArray(msgs[i].tool_traces) && (msgs[i].tool_traces as unknown[]).length > 0) {
+        targetMsgIdx = i;
+        break;
+      }
+    }
+    if (targetMsgIdx === -1) {
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === 'assistant') {
+          targetMsgIdx = i;
+          break;
+        }
+      }
+    }
+    if (targetMsgIdx === -1) {
+      msgs.push({
+        id: makeId('amsg'),
+        role: 'assistant',
+        content: '已完成指定步骤单步重试恢复。',
+        thoughts: ['ReAct 单步自愈：已定位目标步骤并完成离线补偿执行。'],
+        plan: Array.isArray(th.plan) ? cloneJson(th.plan) : [],
+        tool_traces: [],
+        linked_items: [],
+        needs_confirmation: false,
+        created_at: nowSec,
+      });
+      targetMsgIdx = msgs.length - 1;
+    }
+
+    const targetMsg = { ...msgs[targetMsgIdx] };
+    const traces = Array.isArray(targetMsg.tool_traces)
+      ? (targetMsg.tool_traces as Record<string, unknown>[]).map((t) => ({ ...t }))
+      : [];
+
+    let traceArrIdx = -1;
+    if (traces.length > 0) {
+      if (rawStepIdx === 0) {
+        traceArrIdx = 0;
+      } else {
+        const failedOneBased = traces.findIndex((t) => Number(t.index) === rawStepIdx && !t.ok);
+        if (failedOneBased !== -1) {
+          traceArrIdx = failedOneBased;
+        } else if (rawStepIdx >= 0 && rawStepIdx < traces.length && !traces[rawStepIdx].ok) {
+          traceArrIdx = rawStepIdx;
+        } else {
+          const byOneBased = traces.findIndex((t) => Number(t.index) === rawStepIdx);
+          traceArrIdx = byOneBased !== -1 ? byOneBased : Math.max(0, Math.min(traces.length - 1, rawStepIdx - 1));
+        }
+      }
+    }
+
+    let updatedTrace: Record<string, unknown>;
+    if (traceArrIdx !== -1) {
+      const prev = traces[traceArrIdx];
+      const label = String(prev.label || `步骤 ${Number(prev.index || traceArrIdx + 1)}`);
+      const prevSummary = String(prev.summary || '').trim();
+      const nextSummary =
+        !prev.ok || /失败|异常|遇阻|错误|超时/.test(prevSummary) || !prevSummary
+          ? `单步重试成功：已完成「${label}」输出并核验通过`
+          : prevSummary.includes('重试')
+            ? prevSummary
+            : `${prevSummary}（单步重试已核验）`;
+      updatedTrace = {
+        ...prev,
+        index: Number(prev.index || traceArrIdx + 1),
+        tool: String(prev.tool || 'generate_cheatsheet'),
+        label,
+        ok: true,
+        summary: nextSummary,
+        auto_repaired: true,
+        round: Number(prev.round || 1),
+        parallel: Boolean(prev.parallel ?? false),
+        duration_ms: Number(prev.duration_ms || 380),
+      };
+      traces[traceArrIdx] = updatedTrace;
+    } else {
+      const planSteps = Array.isArray(th.plan) ? (th.plan as Record<string, unknown>[]) : [];
+      const stepNo = Math.max(1, rawStepIdx || 1);
+      const planStep = planSteps[stepNo - 1] || planSteps[0] || {};
+      const label = String(planStep.step_label || `步骤 ${stepNo}`);
+      updatedTrace = {
+        index: stepNo,
+        tool: String(planStep.tool || 'generate_cheatsheet'),
+        label,
+        ok: true,
+        summary: `单步重试成功：已完成「${label}」输出并核验通过`,
+        auto_repaired: true,
+        round: 1,
+        parallel: false,
+        duration_ms: 380,
+      };
+      traces.push(updatedTrace);
+    }
+
+    targetMsg.tool_traces = traces;
+    msgs[targetMsgIdx] = targetMsg;
+    th.messages = msgs;
+    th.status = 'completed';
+    th.updated_at = nowSec;
+    syncDemoThreadSummary(state, th);
+    persistState();
+    return { ok: true, trace: cloneJson(updatedTrace), thread: cloneJson(th) } as T;
+  }
+
   const threadMatch = path.match(/^\/api\/agent\/threads\/([^/]+)$/);
   if (
     threadMatch &&
     (method === 'GET' || method === 'DELETE') &&
-    !['memory', 'chat', 'insert-visual'].includes(threadMatch[1])
+    !['memory', 'chat', 'insert-visual', 'diagnostic-loop'].includes(threadMatch[1])
   ) {
     const tid = decodeURIComponent(threadMatch[1]);
     if (method === 'GET') {
@@ -3688,6 +4483,381 @@ export async function demoEventStream(
     return;
   }
 
+  const agentAssistMatch = path.match(/^\/api\/courses\/([^/]+)\/lectures\/([^/]+)\/agent-assist$/);
+  if (agentAssistMatch) {
+    const cid = decodeURIComponent(agentAssistMatch[1]);
+    const lid = decodeURIComponent(agentAssistMatch[2]);
+    const quickIntent = String(body.quick_intent || '').trim();
+    const rawMsg = String(body.message || '').trim();
+    const focusBlockId = String(body.focused_block_id || body.focus_block_id || '').trim();
+
+    const course = state.courses.find((c) => c.id === cid);
+    if (!course) {
+      onEvent('error', { message: '课程不存在' });
+      return;
+    }
+    let targetLec: Record<string, unknown> | null = null;
+    for (const u of (course.units as { lectures: Record<string, unknown>[] }[]) || []) {
+      for (const l of u.lectures || []) {
+        if (l.id === lid) targetLec = l;
+      }
+    }
+    if (!targetLec) {
+      onEvent('error', { message: '讲次不存在' });
+      return;
+    }
+
+    const courseTitle = String(course.title || '专题课程');
+    const lecTitle = String(targetLec.title || courseTitle);
+    const subject = String(course.subject || state.memory.preferences?.preferred_subject || '高中数学');
+    const gradeLevel = String(course.grade_level || state.memory.preferences?.preferred_grade || '高二年级');
+
+    type AssistPage = { blocks?: Record<string, unknown>[] };
+    const boardBlocks = ((targetLec.board_pages as AssistPage[]) || []).flatMap((pg) => pg.blocks || []);
+    const boardHeadings = boardBlocks
+      .map((b) => String(b.heading || '').replace(/^[一二三四五六七八九十]+、\s*/, '').trim())
+      .filter(Boolean);
+    const firstPlotExpr =
+      boardBlocks.map((b) => String(b.visual_expr || '').trim()).find(Boolean) || 'x^3 - 3*x^2 + 2';
+
+    const resolvedIntent =
+      quickIntent === 'sync_lesson_ppt' || (!quickIntent && /教案|课件|ppt|幻灯|备课/i.test(rawMsg))
+        ? 'sync_lesson_ppt'
+        : quickIntent === 'remediation_quiz' || (!quickIntent && /巩固|测验|小测|出题|组卷|练习|错题/i.test(rawMsg))
+          ? 'remediation_quiz'
+          : quickIntent === 'study_calendar' || (!quickIntent && /计划|日历|日程|打卡|复习安排/i.test(rawMsg))
+            ? 'study_calendar'
+            : 'freeform';
+
+    const userMsgText =
+      rawMsg ||
+      (resolvedIntent === 'sync_lesson_ppt'
+        ? '结合本讲板书内容同步生成配套教案与课堂演示课件'
+        : resolvedIntent === 'remediation_quiz'
+          ? '围绕本讲核心易错点生成4题靶向巩固测验卷'
+          : resolvedIntent === 'study_calendar'
+            ? '将本讲重点整理为速查表并排入7日复习日历'
+            : `围绕《${lecTitle}》协同生成配套学习资源`);
+
+    onEvent('stage', { stage: 'planning', message: `正在读取《${lecTitle}》板书脉络与学情记忆，编排并行工具链…` });
+    await pause(120);
+
+    const thoughtText = `ReAct 课堂跨场景感知：已提取《${lecTitle}》${boardHeadings.length ? `（${boardHeadings.slice(0, 2).join('、')}）` : ''}板书上下文与学情记忆，启动同轮并行工具协同。`;
+    onEvent('thought', { round: 1, thought: thoughtText });
+    await pause(100);
+
+    const linkedIds = { ...((course.linked_ids as Record<string, unknown>) || {}) };
+    let steps: { tool: string; step_label: string; args: Record<string, unknown>; parallel_group: number }[] = [];
+    let traces: Record<string, unknown>[] = [];
+    let linkedItems: Record<string, unknown>[] = [];
+    let replyText = '';
+
+    if (resolvedIntent === 'sync_lesson_ppt') {
+      steps = [
+        {
+          tool: 'create_or_edit_lesson',
+          step_label: `同步生成《${lecTitle.slice(0, 14)}》结构化教案`,
+          args: { topic: lecTitle, subject, grade_level: gradeLevel },
+          parallel_group: 1,
+        },
+        {
+          tool: 'create_or_edit_slides',
+          step_label: `同步制作《${lecTitle.slice(0, 14)}》6页演示课件`,
+          args: { title: lecTitle, subject, grade_level: gradeLevel, slide_count: 6 },
+          parallel_group: 1,
+        },
+      ];
+      onEvent('plan', { summary: '并行生成配套教案与 6 页课堂课件：', steps });
+      steps.forEach((st, idx) => {
+        onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
+      });
+      await pause(160);
+
+      const lesRes = createOfflineLessonRecord(state, snap, {
+        title: `${lecTitle} · 同步教学设计`,
+        subject,
+        gradeLevel,
+        lessonType: '45分钟新授课',
+        boardSummaryLines: boardHeadings,
+      });
+      const deckRes = createOfflineSixSlideDeck(state, {
+        title: `${lecTitle} · 同步演示课件`,
+        subject,
+        gradeLevel,
+        topics: boardHeadings.length ? boardHeadings : [lecTitle],
+        plotExpr: firstPlotExpr,
+      });
+      linkedIds.lesson_id = lesRes.lesson.id;
+      linkedIds.deck_id = deckRes.deck.id;
+      linkedItems = [lesRes.linkedItem, deckRes.linkedItem];
+
+      traces = [
+        {
+          index: 1,
+          tool: 'create_or_edit_lesson',
+          label: steps[0].step_label,
+          ok: true,
+          summary: `已生成教案《${String(lesRes.lesson.title)}》并关联至本课程`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 410,
+        },
+        {
+          index: 2,
+          tool: 'create_or_edit_slides',
+          label: steps[1].step_label,
+          ok: true,
+          summary: `已制作 6 页配套课件《${String(deckRes.deck.title)}》并关联至本课程`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 450,
+        },
+      ];
+      traces.forEach((tr) => onEvent('step_done', tr));
+      replyText = `已结合《${lecTitle}》板书要点并行生成配套教学设计与 6 页课堂演示课件，并同步绑定至当前课程空间，可直接点击下方卡片打开或微调。`;
+    } else if (resolvedIntent === 'remediation_quiz') {
+      const memWeak = state.memory.weak_topics
+        .slice(0, 2)
+        .map((w) => String(w.topic_tag || '').trim())
+        .filter(Boolean);
+      const quizTopics = Array.from(new Set([lecTitle, ...boardHeadings.slice(0, 2), ...memWeak])).slice(0, 3);
+      steps = [
+        {
+          tool: 'search_topics',
+          step_label: `检索《${lecTitle.slice(0, 12)}》易错边界与反例`,
+          args: { query: lecTitle },
+          parallel_group: 1,
+        },
+        {
+          tool: 'build_remediation_quiz',
+          step_label: `生成《${lecTitle.slice(0, 12)}》4题靶向巩固卷`,
+          args: { topics: quizTopics, count: 4 },
+          parallel_group: 1,
+        },
+      ];
+      onEvent('plan', { summary: '并行检索易错反例并命制 4 题靶向巩固卷：', steps });
+      steps.forEach((st, idx) => {
+        onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
+      });
+      await pause(160);
+
+      const examRes = createOfflineRemediationExam(state, snap, {
+        title: `${lecTitle} · 靶向巩固小测`,
+        subject,
+        gradeLevel,
+        topics: quizTopics,
+      });
+      linkedIds.exam_id = examRes.examRecord.id;
+      linkedItems = [examRes.linkedItem];
+
+      traces = [
+        {
+          index: 1,
+          tool: 'search_topics',
+          label: steps[0].step_label,
+          ok: true,
+          summary: `已提取「${quizTopics.slice(0, 2).join('、')}」高频反例与临界检验点`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 360,
+        },
+        {
+          index: 2,
+          tool: 'build_remediation_quiz',
+          label: steps[1].step_label,
+          ok: true,
+          summary: `已生成《${String(examRes.examRecord.title)}》并关联至本课程`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 430,
+        },
+      ];
+      traces.forEach((tr) => onEvent('step_done', tr));
+      replyText = `已结合《${lecTitle}》重难点与个人学情记忆并行生成靶向巩固小测《${String(examRes.examRecord.title)}》，点击下方卡片即可直接在线作答批改。`;
+    } else if (resolvedIntent === 'study_calendar') {
+      const planTopics = boardHeadings.length ? boardHeadings.slice(0, 3) : [lecTitle];
+      steps = [
+        {
+          tool: 'generate_cheatsheet',
+          step_label: `提炼《${lecTitle.slice(0, 12)}》一页重点速查表`,
+          args: { topic: lecTitle, subject, grade_level: gradeLevel },
+          parallel_group: 1,
+        },
+        {
+          tool: 'schedule_study_plan',
+          step_label: `排入《${lecTitle.slice(0, 12)}》7日复习日历待办`,
+          args: { title: `${lecTitle} · 7日复习计划`, weak_topics: planTopics, daily_minutes: 35 },
+          parallel_group: 1,
+        },
+      ];
+      onEvent('plan', { summary: '并行整理重点速查表并写入 7 日学习日历：', steps });
+      steps.forEach((st, idx) => {
+        onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
+      });
+      await pause(160);
+
+      const csResp = await demoApiJson<{ cheatsheet: Record<string, unknown> }>('/api/courses/cheatsheet-custom', {
+        method: 'POST',
+        body: JSON.stringify({ topic: lecTitle, subject, grade_level: gradeLevel }),
+      });
+      const planRes = createOfflineStudyPlanRecord(state, {
+        title: `${lecTitle} · 7日复习计划`,
+        goal: `围绕《${lecTitle}》完成 7 日递进复盘与闭卷自测`,
+        subject,
+        topics: planTopics,
+        dailyMinutes: 35,
+      });
+      const csItem: Record<string, unknown> = {
+        kind: 'cheatsheet',
+        id: makeId('cs'),
+        title: `${lecTitle} · 重点速查表`,
+        subtitle: `${subject} · ${gradeLevel}`,
+        cheatsheet_data: course.cheatsheet || csResp.cheatsheet,
+      };
+      linkedItems = [planRes.linkedItem, csItem];
+
+      traces = [
+        {
+          index: 1,
+          tool: 'generate_cheatsheet',
+          label: steps[0].step_label,
+          ok: true,
+          summary: `已整理《${lecTitle} · 重点速查表》`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 390,
+        },
+        {
+          index: 2,
+          tool: 'schedule_study_plan',
+          label: steps[1].step_label,
+          ok: true,
+          summary: `已创建 7 日复习计划并向日历写入 7 条每日待办`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 420,
+        },
+      ];
+      traces.forEach((tr) => onEvent('step_done', tr));
+      replyText = `已将《${lecTitle}》核心规律整理为重点速查表，并同步排入未来 7 日学习流日历待办（每日 35 分钟），可在下方直接跳转查看。`;
+    } else {
+      const focusTopic = rawMsg.slice(0, 18) || lecTitle;
+      steps = [
+        {
+          tool: 'generate_cheatsheet',
+          step_label: `提炼「${focusTopic.slice(0, 12)}」核心速查卡`,
+          args: { topic: focusTopic, subject, grade_level: gradeLevel },
+          parallel_group: 1,
+        },
+        {
+          tool: 'build_remediation_quiz',
+          step_label: `配齐「${lecTitle.slice(0, 12)}」随堂巩固测验`,
+          args: { topics: [lecTitle, ...boardHeadings.slice(0, 2)], count: 4 },
+          parallel_group: 1,
+        },
+      ];
+      onEvent('plan', { summary: '并行整理重点速查卡与随堂巩固卷：', steps });
+      steps.forEach((st, idx) => {
+        onEvent('step_start', { index: idx + 1, total: steps.length, tool: st.tool, label: st.step_label, round: 1, parallel: true });
+      });
+      await pause(160);
+
+      const csResp = await demoApiJson<{ cheatsheet: Record<string, unknown> }>('/api/courses/cheatsheet-custom', {
+        method: 'POST',
+        body: JSON.stringify({ topic: focusTopic, subject, grade_level: gradeLevel }),
+      });
+      const examRes = createOfflineRemediationExam(state, snap, {
+        title: `${lecTitle} · 课堂协同巩固卷`,
+        subject,
+        gradeLevel,
+        topics: [lecTitle, ...boardHeadings.slice(0, 2)],
+      });
+      linkedIds.exam_id = examRes.examRecord.id;
+      const csItem: Record<string, unknown> = {
+        kind: 'cheatsheet',
+        id: makeId('cs'),
+        title: `${focusTopic} · 重点速查表`,
+        subtitle: `${subject} · ${gradeLevel}`,
+        cheatsheet_data: csResp.cheatsheet,
+      };
+      linkedItems = [csItem, examRes.linkedItem];
+
+      traces = [
+        {
+          index: 1,
+          tool: 'generate_cheatsheet',
+          label: steps[0].step_label,
+          ok: true,
+          summary: `已生成《${focusTopic} · 重点速查表》`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 400,
+        },
+        {
+          index: 2,
+          tool: 'build_remediation_quiz',
+          label: steps[1].step_label,
+          ok: true,
+          summary: `已生成《${String(examRes.examRecord.title)}》并关联至本课程`,
+          auto_repaired: false,
+          round: 1,
+          parallel: true,
+          duration_ms: 440,
+        },
+      ];
+      traces.forEach((tr) => onEvent('step_done', tr));
+      replyText = `围绕你的指令「${userMsgText.slice(0, 28)}」，已结合《${lecTitle}》板书并行产出重点速查表与靶向巩固测验卷。`;
+    }
+
+    for (let i = 0; i < replyText.length; i += 16) {
+      onEvent('delta', { text: replyText.slice(i, i + 16) });
+      await pause(20);
+    }
+
+    course.linked_ids = linkedIds;
+    const nowSec = Date.now() / 1000;
+    const uMsg: Record<string, unknown> = {
+      id: makeId('wmsg'),
+      role: 'user',
+      content: userMsgText,
+      board_anchor_id: focusBlockId,
+      created_at: nowSec,
+    };
+    const aMsg: Record<string, unknown> = {
+      id: makeId('wmsg'),
+      role: 'assistant',
+      content: replyText,
+      board_anchor_id: focusBlockId,
+      tool_traces: traces,
+      linked_items: linkedItems,
+      created_at: nowSec + 0.01,
+    };
+    const msgs = Array.isArray(targetLec.messages) ? [...(targetLec.messages as Record<string, unknown>[])] : [];
+    msgs.push(uMsg, aMsg);
+    targetLec.messages = msgs;
+    if (targetLec.mastery === 'unstarted') targetLec.mastery = 'attempted';
+    course.last_lecture_id = lid;
+    const norm = recomputeCourseProgress(course);
+    Object.assign(course, norm);
+    persistState();
+
+    onEvent('result', {
+      ok: true,
+      reply: aMsg,
+      tool_traces: traces,
+      linked_items: linkedItems,
+      course: norm,
+    });
+    return;
+  }
+
   const wbMatch = path.match(/^\/api\/courses\/([^/]+)\/lectures\/([^/]+)\/chat-stream$/);
   if (wbMatch) {
     const cid = decodeURIComponent(wbMatch[1]);
@@ -3777,99 +4947,403 @@ export async function demoEventStream(
     return;
   }
 
-  // 3. Agent chat & plan execution in demo mode
-  if (path === '/api/agent/chat' || path.endsWith('/execute-plan')) {
-    const tid = path.endsWith('/execute-plan')
-      ? decodeURIComponent(path.split('/')[4])
+  // 3. Agent chat & plan execution in demo mode (v6.0 ReAct + Parallel Tool Fan-out)
+  const execPlanMatch = path.match(/^\/api\/agent\/threads\/([^/]+)\/execute-plan$/);
+  if (path === '/api/agent/chat' || execPlanMatch) {
+    const isExecPlan = Boolean(execPlanMatch);
+    const tid = execPlanMatch
+      ? decodeURIComponent(execPlanMatch[1])
       : String(body.thread_id || makeId('thr'));
-    const goal = String(body.message || state.thread_details[tid]?.pending_goal || '智能协同备课演示');
-    const isFast = body.speed_mode === 'fast';
-    const requireConf = Boolean(body.require_confirmation) && !isFast && !path.endsWith('/execute-plan');
-
-    const steps = isFast
-      ? [{ tool: 'generate_cheatsheet', step_label: `梳理「${goal.slice(0, 12)}」核心速查卡`, args: { topic: goal } }]
-      : [
-          { tool: 'search_topics', step_label: '检索全学科教学法与易错反例', args: { query: goal } },
-          { tool: 'generate_cheatsheet', step_label: '生成重点速查表', args: { topic: goal } },
-          { tool: 'build_remediation_quiz', step_label: '匹配薄弱点巩固测验卷', args: {} },
-        ];
-
     let th = state.thread_details[tid];
-    if (!th) {
-      th = { id: tid, title: goal.slice(0, 20), status: 'idle', plan: [], pending_goal: '', artifacts: {}, messages: [], created_at: Date.now() / 1000, updated_at: Date.now() / 1000 };
-      state.thread_details[tid] = th;
-      state.threads.unshift({ id: tid, title: th.title, status: 'idle', created_at: th.created_at, updated_at: th.updated_at });
-    }
-    const msgs = (th.messages as Record<string, unknown>[]) || [];
-    if (!path.endsWith('/execute-plan')) {
-      msgs.push({ id: makeId('amsg'), role: 'user', content: goal, created_at: Date.now() / 1000 });
+    if (!th && isExecPlan) {
+      const foundSummary = state.threads.find((t) => String(t.id) === tid);
+      if (foundSummary) {
+        th = { ...cloneJson(foundSummary), messages: [] };
+        state.thread_details[tid] = th;
+      }
     }
 
-    onEvent('stage', { stage: 'planning', message: '正在分析目标并编排协同步骤…' });
-    await pause(180);
+    const goal = String(body.message || th?.pending_goal || th?.title || '智能协同备课演示').trim();
+    const isFast = body.speed_mode === 'fast';
+    const requireConf = Boolean(body.require_confirmation) && !isFast && !isExecPlan;
+
+    const prefSubj = String(state.memory.preferences?.preferred_subject || '高中数学');
+    const prefGrade = String(state.memory.preferences?.preferred_grade || '高二年级');
+    const weakTags = state.memory.weak_topics
+      .slice(0, 2)
+      .map((w) => String(w.topic_tag || '').trim())
+      .filter(Boolean);
+
+    let steps: { tool: string; step_label: string; args: Record<string, unknown>; parallel_group?: number }[];
+    if (isExecPlan && Array.isArray(th?.plan) && (th!.plan as unknown[]).length > 0) {
+      const savedSteps = cloneJson(th!.plan as { tool: string; step_label: string; args: Record<string, unknown>; parallel_group?: number }[]);
+      steps = savedSteps.length > 1
+        ? savedSteps.map((s) => ({ ...s, parallel_group: typeof s.parallel_group === 'number' ? s.parallel_group : 1 }))
+        : savedSteps;
+    } else if (isFast) {
+      steps = [{ tool: 'generate_cheatsheet', step_label: `梳理「${goal.slice(0, 12)}」核心速查卡`, args: { topic: goal } }];
+    } else {
+      steps = [
+        { tool: 'search_topics', step_label: '检索全学科教学法与易错反例', args: { query: goal }, parallel_group: 1 },
+        { tool: 'generate_cheatsheet', step_label: '生成重点速查表', args: { topic: goal }, parallel_group: 1 },
+        { tool: 'build_remediation_quiz', step_label: '匹配薄弱点巩固测验卷', args: { topics: weakTags }, parallel_group: 1 },
+      ];
+    }
+
+    const nowSec = Date.now() / 1000;
+    if (!th) {
+      th = {
+        id: tid,
+        title: goal.slice(0, 20),
+        status: 'idle',
+        plan: [],
+        pending_goal: '',
+        artifacts: {},
+        messages: [],
+        created_at: nowSec,
+        updated_at: nowSec,
+      };
+    }
+    const msgs = Array.isArray(th.messages) ? [...(th.messages as Record<string, unknown>[])] : [];
+    if (!isExecPlan) {
+      msgs.push({ id: makeId('amsg'), role: 'user', content: goal, created_at: nowSec });
+    }
+
+    onEvent('stage', { stage: 'planning', message: '正在检索学情记忆与知识库，编排 ReAct 协同步骤…' });
+    await pause(140);
+
+    const thought1 =
+      `ReAct 上下文与记忆检视：读取教学偏好「${prefSubj} · ${prefGrade}」、知识库讲义 ${state.sources.length} 份` +
+      (weakTags.length ? `，结合待复习薄弱点「${weakTags.join('、')}」` : '') +
+      `，将「${goal.slice(0, 22)}」拆解为 ${steps.length} 步${steps.length > 1 ? '同组并行任务' : '快速直达任务'}。`;
+    onEvent('thought', { round: 1, thought: thought1 });
+    await pause(110);
 
     if (requireConf) {
       th.status = 'awaiting_confirmation';
       th.plan = steps;
       th.pending_goal = goal;
+      th.updated_at = Date.now() / 1000;
       msgs.push({
         id: makeId('amsg'),
         role: 'assistant',
-        content: '已为您规划以下协同步骤，确认后立即执行：',
+        content: '已为您规划以下并行协同步骤，确认后立即执行：',
+        thoughts: [thought1],
         plan: steps,
         needs_confirmation: true,
-        created_at: Date.now() / 1000,
+        created_at: th.updated_at,
       });
       th.messages = msgs;
+      syncDemoThreadSummary(state, th);
       persistState();
-      onEvent('plan_confirmation', { thread: cloneJson(th), summary: '确认后自动完成：', steps });
+      onEvent('plan_confirmation', { thread: cloneJson(th), summary: '确认后自动并行完成：', steps });
       return;
     }
 
-    onEvent('plan', { thread_id: tid, summary: '按以下计划协同处理：', steps });
-    const traces: Record<string, unknown>[] = [];
+    const isParallel = steps.length > 1;
+    onEvent('plan', {
+      thread_id: tid,
+      summary: isParallel ? '按以下计划并行协同处理：' : '按以下计划快速处理：',
+      steps,
+    });
+
     for (let i = 0; i < steps.length; i++) {
-      onEvent('step_start', { index: i + 1, total: steps.length, tool: steps[i].tool, label: steps[i].step_label });
-      await pause(160);
-      const tr = { index: i + 1, tool: steps[i].tool, label: steps[i].step_label, ok: true, summary: '已完成演示输出' };
-      traces.push(tr);
+      onEvent('step_start', {
+        index: i + 1,
+        total: steps.length,
+        tool: steps[i].tool,
+        label: steps[i].step_label,
+        round: 1,
+        parallel: isParallel,
+      });
+    }
+    await pause(160);
+
+    const csResp = await demoApiJson<{ cheatsheet: unknown }>('/api/courses/cheatsheet-custom', {
+      method: 'POST',
+      body: JSON.stringify({ topic: goal.slice(0, 18), subject: prefSubj, grade_level: prefGrade }),
+    });
+    const csItem: Record<string, unknown> = {
+      kind: 'cheatsheet',
+      id: makeId('cs'),
+      title: `${goal.slice(0, 14)} · 重点速查表`,
+      subtitle: '重点与反例一页览（演示输出）',
+      cheatsheet_data: csResp.cheatsheet,
+    };
+
+    const linkedItems: Record<string, unknown>[] = [csItem];
+    const nextArtifacts: Record<string, string> = { ...((th.artifacts as Record<string, string>) || {}) };
+
+    if (steps.some((s) => s.tool === 'build_remediation_quiz' || s.tool === 'assemble_exam')) {
+      let sampleExam = state.exams[0];
+      if (!sampleExam) {
+        const createdExam = createOfflineRemediationExam(state, snap, {
+          title: `${goal.slice(0, 14)} · 靶向巩固卷`,
+          subject: prefSubj,
+          gradeLevel: prefGrade,
+          topics: weakTags.length ? weakTags : [goal.slice(0, 14)],
+        });
+        sampleExam = createdExam.examRecord;
+      }
+      if (sampleExam) {
+        nextArtifacts.exam_id = String(sampleExam.id);
+        linkedItems.push({
+          kind: 'exam',
+          id: sampleExam.id,
+          title: sampleExam.title,
+          subtitle: '可直接进入在线作答与自动判分',
+          ...(sampleExam.student_artifact_id
+            ? {
+                artifact_id: sampleExam.student_artifact_id,
+                download_url: `/api/artifacts/${String(sampleExam.student_artifact_id)}/download`,
+              }
+            : {}),
+        });
+      }
+    }
+
+    const traces: Record<string, unknown>[] = steps.map((st, idx) => {
+      const tr: Record<string, unknown> = {
+        index: idx + 1,
+        tool: st.tool,
+        label: st.step_label,
+        ok: true,
+        summary:
+          st.tool === 'search_topics'
+            ? '已匹配教学法直观模型与高频易错反例'
+            : st.tool === 'generate_cheatsheet'
+              ? `已生成《${goal.slice(0, 14)} · 重点速查表》`
+              : st.tool === 'build_remediation_quiz'
+                ? '已匹配薄弱点靶向巩固测验卷'
+                : '已完成演示输出',
+        auto_repaired: false,
+        round: 1,
+        parallel: isParallel,
+        duration_ms: 420,
+      };
       onEvent('step_done', tr);
-    }
+      return tr;
+    });
 
-    let sampleExam = state.exams[0];
-    if (!sampleExam && snap.exams[0]) {
-      sampleExam = cloneJson(snap.exams[0]);
-      sampleExam.id = makeId('exam');
-      state.exams.unshift(sampleExam);
-    }
-    const linkedItems: Record<string, unknown>[] = [
-      {
-        kind: 'cheatsheet',
-        id: makeId('cs'),
-        title: `${goal.slice(0, 14)} · 重点速查表`,
-        subtitle: '重点与反例一页览（演示输出）',
-        cheatsheet_data: (await demoApiJson<{ cheatsheet: unknown }>('/api/courses/cheatsheet-custom', { method: 'POST', body: JSON.stringify({ topic: goal.slice(0, 18) }) })).cheatsheet,
-      },
-      ...(sampleExam
-        ? [{ kind: 'exam', id: sampleExam.id, title: sampleExam.title, subtitle: '可直接进入在线作答与自动判分' }]
-        : []),
-    ];
+    const thought2 = `ReAct 结果收敛校验：${traces.length} 项${isParallel ? '并行' : ''}工具执行均通过（单轮耗时 420ms），产出 ${linkedItems.length} 项可直接交互成果。`;
+    onEvent('thought', { round: 2, thought: thought2 });
+    const thoughts = [thought1, thought2];
 
-    const assistantMsg = {
+    const finishSec = Date.now() / 1000;
+    const assistantMsg: Record<string, unknown> = {
       id: makeId('amsg'),
       role: 'assistant',
       content: `已完成「${goal.slice(0, 24)}」协同整理（当前运行在内置静态演示模式；若在「设置 → 服务连接」中填写后端地址，将实时生成定制 Word/PPTX 与大模型深度推理结果）。`,
+      thoughts,
       plan: steps,
       tool_traces: traces,
       linked_items: linkedItems,
       needs_confirmation: false,
-      created_at: Date.now() / 1000,
+      created_at: finishSec,
     };
     th.status = 'completed';
+    th.plan = steps;
+    th.pending_goal = '';
+    th.artifacts = nextArtifacts;
+    th.updated_at = finishSec;
     msgs.push(assistantMsg);
     th.messages = msgs;
+    syncDemoThreadSummary(state, th);
     persistState();
-    onEvent('result', { thread: cloneJson(th), message: assistantMsg, linked_items: linkedItems, duration_ms: 480 });
+    onEvent('result', {
+      thread: cloneJson(th),
+      message: assistantMsg,
+      thoughts,
+      tool_traces: traces,
+      linked_items: linkedItems,
+      duration_ms: 420,
+    });
+    return;
+  }
+
+  // 4. Diagnostic closed-loop autonomous intervention (v6.0)
+  if (path === '/api/agent/diagnostic-loop') {
+    const rawTitle = String(body.title || '学情诊断靶向干预').trim();
+    const subject = String(body.subject || state.memory.preferences?.preferred_subject || '高中数学').trim();
+    const gradeLevel = String(body.grade_level || state.memory.preferences?.preferred_grade || '高二年级').trim();
+    const dailyMinutes = Math.max(15, Math.min(180, Number(body.daily_minutes || 35)));
+
+    const rawWeak = Array.isArray(body.weak_topics)
+      ? body.weak_topics.map((t) => String(t || '').trim()).filter(Boolean)
+      : typeof body.weak_topics === 'string' && body.weak_topics.trim()
+        ? body.weak_topics
+            .split(/[,，、;；]/)
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [];
+    const fallbackWeak = state.memory.weak_topics
+      .slice(0, 3)
+      .map((w) => String(w.topic_tag || '').trim())
+      .filter(Boolean);
+    const effectiveTopics = rawWeak.length ? rawWeak : fallbackWeak.length ? fallbackWeak : [rawTitle];
+    const topicLabel = effectiveTopics.slice(0, 2).join('、');
+
+    const tid = makeId('thr');
+    onEvent('stage', { stage: 'planning', message: `正在围绕薄弱点「${topicLabel}」编排三路并行干预闭环…` });
+    await pause(120);
+
+    const thought1 = `ReAct 诊断闭环分析：定位《${rawTitle}》（${subject} · ${gradeLevel}）薄弱知识点「${effectiveTopics.join('、')}」，启动同轮三路并行工具编排（靶向巩固卷 + 6页复盘课件 + 7日复习日历）。`;
+    onEvent('thought', { round: 1, thought: thought1 });
+    await pause(100);
+
+    const steps = [
+      {
+        tool: 'build_remediation_quiz',
+        step_label: `命制「${topicLabel.slice(0, 14)}」靶向巩固测验卷`,
+        args: { topics: effectiveTopics, count: 4 },
+        parallel_group: 1,
+      },
+      {
+        tool: 'create_or_edit_slides',
+        step_label: `制作《${rawTitle.slice(0, 14)}》6页错因讲评课件`,
+        args: { title: `${rawTitle} · 错因复盘课件`, subject, grade_level: gradeLevel, slide_count: 6 },
+        parallel_group: 1,
+      },
+      {
+        tool: 'schedule_study_plan',
+        step_label: `排入 7 日靶向突破计划（每日 ${dailyMinutes} 分钟）`,
+        args: { title: `${rawTitle} · 7日提升计划`, weak_topics: effectiveTopics, daily_minutes: dailyMinutes },
+        parallel_group: 1,
+      },
+    ];
+
+    const planSummary = `围绕薄弱点「${topicLabel}」三路并行生成巩固测验、6页讲评课件与7日日历计划`;
+    onEvent('plan', { thread_id: tid, summary: planSummary, steps });
+
+    steps.forEach((st, idx) => {
+      onEvent('step_start', {
+        index: idx + 1,
+        total: steps.length,
+        tool: st.tool,
+        label: st.step_label,
+        round: 1,
+        parallel: true,
+      });
+    });
+    await pause(180);
+
+    const examRes = createOfflineRemediationExam(state, snap, {
+      title: `靶向巩固卷：${topicLabel.slice(0, 18)}`,
+      subject,
+      gradeLevel,
+      topics: effectiveTopics,
+    });
+    const deckRes = createOfflineSixSlideDeck(state, {
+      title: `${rawTitle.slice(0, 16)} · 错因复盘课件`,
+      subject,
+      gradeLevel,
+      topics: effectiveTopics,
+      plotExpr: 'x^3 - 3*x^2 + 2',
+    });
+    const planRes = createOfflineStudyPlanRecord(state, {
+      title: `${rawTitle.slice(0, 16)} · 7日提升计划`,
+      goal: `针对薄弱点「${effectiveTopics.join('、')}」每日投入 ${dailyMinutes} 分钟完成讲评复盘与变式闭环`,
+      subject,
+      topics: effectiveTopics,
+      dailyMinutes,
+    });
+
+    const traces: Record<string, unknown>[] = [
+      {
+        index: 1,
+        tool: 'build_remediation_quiz',
+        label: steps[0].step_label,
+        ok: true,
+        summary: `已生成《${String(examRes.examRecord.title)}》，支持直接在线作答判分`,
+        auto_repaired: false,
+        round: 1,
+        parallel: true,
+        duration_ms: 410,
+      },
+      {
+        index: 2,
+        tool: 'create_or_edit_slides',
+        label: steps[1].step_label,
+        ok: true,
+        summary: `已生成 6 页讲评课件《${String(deckRes.deck.title)}》`,
+        auto_repaired: false,
+        round: 1,
+        parallel: true,
+        duration_ms: 450,
+      },
+      {
+        index: 3,
+        tool: 'schedule_study_plan',
+        label: steps[2].step_label,
+        ok: true,
+        summary: `已生成 7 日学习计划并同步写入 7 条日历打卡待办（每日 ${dailyMinutes} 分钟）`,
+        auto_repaired: false,
+        round: 1,
+        parallel: true,
+        duration_ms: 390,
+      },
+    ];
+    traces.forEach((tr) => onEvent('step_done', tr));
+
+    const thought2 = `ReAct 闭环核验完成：巩固测验、6页复盘课件与7日日历任务已全部落库关联，可无缝跳转对应工作台继续演练。`;
+    onEvent('thought', { round: 2, thought: thought2 });
+    const thoughts = [thought1, thought2];
+
+    const linkedItems: Record<string, unknown>[] = [
+      examRes.linkedItem,
+      deckRes.linkedItem,
+      planRes.linkedItem,
+    ];
+
+    const summaryText = `已围绕薄弱点「${effectiveTopics.join('、')}」并行完成靶向巩固卷、6页讲评课件与7日学习日历（每日 ${dailyMinutes} 分钟）全闭环生成。`;
+    const nowSec = Date.now() / 1000;
+    const uMsg: Record<string, unknown> = {
+      id: makeId('amsg'),
+      role: 'user',
+      content: `围绕《${rawTitle}》薄弱点「${effectiveTopics.join('、')}」启动诊断干预全闭环（每日 ${dailyMinutes} 分钟）`,
+      created_at: nowSec,
+    };
+    const aMsg: Record<string, unknown> = {
+      id: makeId('amsg'),
+      role: 'assistant',
+      content: summaryText,
+      thoughts,
+      plan: steps,
+      tool_traces: traces,
+      linked_items: linkedItems,
+      needs_confirmation: false,
+      created_at: nowSec + 0.01,
+    };
+    const th: Record<string, unknown> = {
+      id: tid,
+      title: `诊断闭环：${rawTitle.slice(0, 18)}`,
+      status: 'completed',
+      plan: steps,
+      pending_goal: '',
+      artifacts: {
+        exam_id: String(examRes.examRecord.id),
+        deck_id: String(deckRes.deck.id),
+        plan_id: String(planRes.plan.id),
+      },
+      messages: [uMsg, aMsg],
+      created_at: nowSec,
+      updated_at: nowSec + 0.01,
+    };
+
+    syncDemoThreadSummary(state, th);
+    persistState();
+
+    onEvent('result', {
+      ok: true,
+      thread: cloneJson(th),
+      summary: summaryText,
+      traces,
+      tool_traces: traces,
+      linked_items: linkedItems,
+      message: aMsg,
+      duration_ms: 450,
+    });
+    return;
   }
 }
 
@@ -4110,6 +5584,36 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
           content = mm.drawio_xml;
           mimeType = 'application/xml;charset=utf-8';
         }
+      } else if (art?.category === 'ics') {
+        const planId = String(art.meta?.plan_id || '');
+        const pl = (state.study_plans.find((p) => p.id === planId || p.ics_artifact_id === aid) ||
+          snap.study_plans.find((p) => p.id === planId || p.ics_artifact_id === aid)) as
+          | { title?: string; days?: { day: string; focus: string; task: string; minutes: number }[] }
+          | undefined;
+        filename = String(art.filename || `${pl?.title || 'study_plan'}.ics`);
+        if (!filename.endsWith('.ics')) filename = `${filename}.ics`;
+        mimeType = 'text/calendar;charset=utf-8';
+        const today = new Date();
+        const icsLines = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//EduForge Studio v6.0//CN',
+          'CALSCALE:GREGORIAN',
+        ];
+        (pl?.days || []).forEach((d, idx) => {
+          const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + idx);
+          const ymd = `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
+          icsLines.push(
+            'BEGIN:VEVENT',
+            `UID:${aid}_${idx + 1}@eduforge.demo`,
+            `DTSTART;VALUE=DATE:${ymd}`,
+            `SUMMARY:${d.focus} (${d.minutes}分钟)`,
+            `DESCRIPTION:${d.task}`,
+            'END:VEVENT'
+          );
+        });
+        icsLines.push('END:VCALENDAR');
+        content = icsLines.join('\r\n');
       } else if (art) {
         filename = `${String(art.filename || art.title || 'demo_export').replace(/\.[^.]+$/, '')}_演示版.md`;
         content = `# ${art.title || '导出内容'}\n\n类别：${art.category || 'artifact'}\n\n在在线静态演示模式下，系统已为您导出结构化 Markdown 文本版；连接本地/云端后端可下载完整 Word / PPTX / Draw.io 文件。\n`;

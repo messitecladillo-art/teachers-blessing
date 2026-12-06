@@ -35,8 +35,17 @@ import { HkMarketplaceView } from './views/HkMarketplaceView';
 import { HkHistoryView } from './views/HkHistoryView';
 import { HkKnowledgeBaseView } from './views/HkKnowledgeBaseView';
 
+type LinkedItemOpener = (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+
 const HkWhiteboardView = lazy(() =>
-  import('./views/HkWhiteboardView').then((m) => ({ default: m.HkWhiteboardView }))
+  import('./views/HkWhiteboardView').then((m) => ({
+    default: m.HkWhiteboardView as unknown as React.ComponentType<
+      Omit<React.ComponentProps<typeof m.HkWhiteboardView>, 'onOpenLinkedItem' | 'onArtifactsChanged'> & {
+        onOpenLinkedItem?: LinkedItemOpener;
+        onArtifactsChanged?: () => void;
+      }
+    >,
+  }))
 );
 const MindMapDrawioWorkbench = lazy(() =>
   import('./components/MindMapDrawioWorkbench').then((m) => ({ default: m.MindMapDrawioWorkbench }))
@@ -51,10 +60,22 @@ const PptStudioWorkspace = lazy(() =>
   import('./workspaces/PptStudioWorkspace').then((m) => ({ default: m.PptStudioWorkspace }))
 );
 const ExamBuilderWorkspace = lazy(() =>
-  import('./workspaces/ExamBuilderWorkspace').then((m) => ({ default: m.ExamBuilderWorkspace }))
+  import('./workspaces/ExamBuilderWorkspace').then((m) => ({
+    default: m.ExamBuilderWorkspace as unknown as React.ComponentType<
+      Omit<React.ComponentProps<typeof m.ExamBuilderWorkspace>, 'onOpenLinkedItem'> & {
+        onOpenLinkedItem?: LinkedItemOpener;
+      }
+    >,
+  }))
 );
 const AnalyticsWorkspace = lazy(() =>
-  import('./workspaces/AnalyticsWorkspace').then((m) => ({ default: m.AnalyticsWorkspace }))
+  import('./workspaces/AnalyticsWorkspace').then((m) => ({
+    default: m.AnalyticsWorkspace as unknown as React.ComponentType<
+      Omit<React.ComponentProps<typeof m.AnalyticsWorkspace>, 'onOpenLinkedItem'> & {
+        onOpenLinkedItem?: LinkedItemOpener;
+      }
+    >,
+  }))
 );
 
 interface ParsedHashState {
@@ -644,6 +665,8 @@ export const App: React.FC = () => {
                   setRoute('cheatsheet');
                 }}
                 onSelectLecture={(lid) => setActiveLectureId(lid)}
+                onOpenLinkedItem={handleOpenLinkedItem}
+                onArtifactsChanged={refreshSystemAndArtifacts}
               />
             </Suspense>
           )}
@@ -839,6 +862,7 @@ export const App: React.FC = () => {
                 externalViewMode={externalExamView}
                 onConsumeExternalExam={() => setExternalExamId(null)}
                 onArtifactsChanged={refreshSystemAndArtifacts}
+                onOpenLinkedItem={handleOpenLinkedItem}
                 onExportExamToPpt={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
                 }
@@ -848,6 +872,7 @@ export const App: React.FC = () => {
             {route === 'tool_analytics' && (
               <AnalyticsWorkspace
                 onArtifactsChanged={refreshSystemAndArtifacts}
+                onOpenLinkedItem={handleOpenLinkedItem}
                 onExportAnalyticsToPpt={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
                 }

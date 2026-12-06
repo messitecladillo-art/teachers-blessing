@@ -999,5 +999,218 @@ def test_v50_round2_verifier_grading_and_tts_edges() -> None:
         assert bad_surf.status_code == 200 and bad_surf.json()["ok"] is False
 
 
+def test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from core.bootstrap import SHOWCASE_VERSION
+    from engines.agent_orchestrator import (
+        _ensure_v6_agent_columns,
+        _group_into_batches,
+        _run_plan_steps_stream,
+        create_agent_thread,
+        delete_agent_thread,
+        get_agent_thread,
+    )
+
+    assert SHOWCASE_VERSION == "v6.0"
+    _ensure_v6_agent_columns()
+    _ensure_v6_agent_columns()  # Idempotent repeat check
+
+    # 1. Verify _group_into_batches explicit parallel_group & auto read/leaf batching & edit-mode guard
+    explicit_steps = [
+        {"tool": "search_materials", "step_label": "查讲义", "args": {"query": "导数"}, "parallel_group": 1},
+        {"tool": "verify_math", "step_label": "验算导数", "args": {"expression": "x^3 - 3*x"}, "parallel_group": 1},
+        {"tool": "create_mindmap", "step_label": "画导图", "args": {"topic": "导数"}, "parallel_group": 2},
+        {"tool": "schedule_study_plan", "step_label": "排计划", "args": {"title": "导数7日"}, "parallel_group": 2},
+    ]
+    batches_exp = _group_into_batches(explicit_steps)
+    assert [len(b) for b in batches_exp] == [2, 2]
+
+    auto_steps = [
+        {"tool": "search_materials", "step_label": "查讲义", "args": {"query": "导数"}},
+        {"tool": "search_topics", "step_label": "查专题", "args": {"query": "导数"}},
+        {"tool": "create_or_edit_lesson", "step_label": "写教案", "args": {"topic": "导数"}},
+        {"tool": "generate_cheatsheet", "step_label": "速查表", "args": {"topic": "导数"}},
+        {"tool": "build_remediation_quiz", "step_label": "巩固测验", "args": {"topics": ["导数"]}},
+        {"tool": "assemble_exam", "step_label": "改第1题", "args": {"mode": "edit", "instruction": "换题"}},
+    ]
+    batches_auto = _group_into_batches(auto_steps)
+    assert [len(b) for b in batches_auto] == [2, 1, 2, 1]
+
+    # 2. Verify ReAct closed-loop dynamic replanning when a step fails (ok=False) + single-step retry
+    temp_thr = create_agent_thread("v60_ReAct_闭环验证")
+    temp_tid = temp_thr["id"]
+    try:
+        async def _mock_replan_llm_json(*, system_prompt: str, user_prompt: str, **kwargs):
+            return (
+                {
+                    "decision": "replan",
+                    "thought": "观察到未提供表达式导致验算未通过，改用导数表达式 x^3 - 3*x^2 + 2 重新核验。",
+                    "steps": [
+                        {
+                            "tool": "verify_math",
+                            "step_label": "修正表达式重新求导验算",
+                            "args": {"expression": "x^3 - 3*x^2 + 2"},
+                            "parallel_group": 1,
+                        }
+                    ],
+                },
+                {},
+            )
+
+        async def _mock_summary_llm(*, system_prompt: str, user_prompt: str, **kwargs):
+            return ("已完成动态修正并验算通过。", {})
+
+        async def _collect_react_events():
+            out = []
+            with (
+                patch("engines.agent_orchestrator.call_llm_json", side_effect=_mock_replan_llm_json),
+                patch("engines.agent_orchestrator.call_llm", side_effect=_mock_summary_llm),
+            ):
+                async for raw_evt in _run_plan_steps_stream(
+                    thread_id=temp_tid,
+                    goal="验算三次函数导数",
+                    plan_summary="执行表达式符号验算",
+                    steps=[{"tool": "verify_math", "step_label": "初次空表达式测试", "args": {"expression": ""}}],
+                    artifacts_state={},
+                    initial_thought="准备执行初次符号验算。",
+                ):
+                    lines = [ln for ln in raw_evt.strip().splitlines() if ln]
+                    ename = lines[0].split(":", 1)[1].strip()
+                    edata = json.loads(lines[1].split(":", 1)[1].strip())
+                    out.append((ename, edata))
+            return out
+
+        react_evts = asyncio.run(_collect_react_events())
+        evt_names = [e for e, _ in react_evts]
+        assert "thought" in evt_names
+        assert "replan" in evt_names
+        step_dones = [d for e, d in react_evts if e == "step_done"]
+        assert len(step_dones) == 2
+        assert step_dones[0]["ok"] is False and step_dones[0]["round"] == 1
+        assert step_dones[1]["ok"] is True and step_dones[1]["round"] == 2
+        assert step_dones[1]["duration_ms"] >= 1
+
+        persisted_th = get_agent_thread(temp_tid)
+        assert persisted_th is not None
+        last_msg = persisted_th["messages"][-1]
+        assert len(last_msg["thoughts"]) == 2
+
+        with TestClient(app) as client:
+            # Verify showcase v6.0 thread includes thoughts & parallel traces
+            sc_th = client.get("/api/agent/threads/thr_showcase_01").json()["thread"]
+            sc_assist = [m for m in sc_th["messages"] if m["role"] == "assistant"][-1]
+            assert len(sc_assist["thoughts"]) >= 1
+            assert any(t.get("parallel") is True for t in sc_assist["tool_traces"])
+
+            # Verify POST /api/agent/threads/{tid}/retry-step
+            retry_resp = client.post(
+                f"/api/agent/threads/{temp_tid}/retry-step",
+                json={"step_index": 2},
+            )
+            assert retry_resp.status_code == 200
+            retry_data = retry_resp.json()
+            assert retry_data["ok"] is True
+            assert retry_data["trace"]["index"] == 2
+            assert retry_data["trace"]["ok"] is True
+            assert retry_data["trace"]["round"] >= 3
+    finally:
+        delete_agent_thread(temp_tid)
+
+    # 3. Verify Whiteboard-Embedded Agent Tool Bus & Diagnostic Closed-Loop SSE endpoints
+    with TestClient(app) as client:
+        orig_crs = client.get("/api/courses/crs_showcase_01").json()["course"]
+        orig_linked = dict(orig_crs["linked_ids"])
+        orig_msg_ids = {m["id"] for m in orig_crs["units"][0]["lectures"][0]["messages"]}
+
+        wb_events = []
+        with client.stream(
+            "POST",
+            "/api/courses/crs_showcase_01/lectures/lec_crs1_1_1/agent-assist",
+            json={
+                "quick_intent": "remediation_quiz",
+                "focused_block_id": "blk_1_1_roadmap",
+            },
+        ) as resp:
+            assert resp.status_code == 200
+            ename = "message"
+            for line in resp.iter_lines():
+                if line.startswith("event:"):
+                    ename = line.split(":", 1)[1].strip()
+                elif line.startswith("data:"):
+                    wb_events.append((ename, json.loads(line.split(":", 1)[1].strip())))
+
+        wb_evt_names = [e for e, _ in wb_events]
+        assert {"stage", "thought", "step_start", "step_done", "result"}.issubset(set(wb_evt_names))
+        wb_res = [d for e, d in wb_events if e == "result"][0]
+        assert wb_res["ok"] is True
+        assert len(wb_res["tool_traces"]) == 1
+        assert wb_res["tool_traces"][0]["ok"] is True
+        assert len(wb_res["linked_items"]) == 1
+        assert wb_res["linked_items"][0]["kind"] == "exam"
+        new_exam_id = wb_res["linked_items"][0]["id"]
+        assert wb_res["course"]["linked_ids"]["exam_id"] == new_exam_id
+
+        reloaded_crs = client.get("/api/courses/crs_showcase_01").json()["course"]
+        lec_msgs = reloaded_crs["units"][0]["lectures"][0]["messages"]
+        added_assist_msgs = [m for m in lec_msgs if m["id"] not in orig_msg_ids and m["role"] == "assistant"]
+        assert len(added_assist_msgs) >= 1
+        assert len(added_assist_msgs[-1].get("tool_traces") or []) == 1
+        assert len(added_assist_msgs[-1].get("linked_items") or []) == 1
+
+        # Verify POST /api/agent/diagnostic-loop concurrent 3-tool execution (with fast deterministic slide mock)
+        async def _fast_slide_llm_json(*, system_prompt: str, user_prompt: str, **kwargs):
+            return ({"title": "函数单调性错题突破", "slides": []}, {})
+
+        diag_events = []
+        with patch("engines.agent_tools.call_llm_json", side_effect=_fast_slide_llm_json):
+            with client.stream(
+                "POST",
+                "/api/agent/diagnostic-loop",
+                json={
+                    "source_type": "analytics",
+                    "title": "导数与极值单元诊断",
+                    "subject": "高中数学",
+                    "grade_level": "高二年级",
+                    "weak_topics": ["函数单调性与导数", "驻点与极值点辨析"],
+                    "summary_context": "Q4 极值变号检验掌握率偏低",
+                    "daily_minutes": 30,
+                },
+            ) as d_resp:
+                assert d_resp.status_code == 200
+                ename = "message"
+                for line in d_resp.iter_lines():
+                    if line.startswith("event:"):
+                        ename = line.split(":", 1)[1].strip()
+                    elif line.startswith("data:"):
+                        diag_events.append((ename, json.loads(line.split(":", 1)[1].strip())))
+
+        diag_res = [d for e, d in diag_events if e == "result"][0]
+        assert diag_res["ok"] is True
+        assert len(diag_res["traces"]) == 3
+        assert all(t["parallel"] is True and t["ok"] is True for t in diag_res["traces"])
+        assert {li["kind"] for li in diag_res["linked_items"]} == {"exam", "ppt", "plan"}
+
+        diag_tid = diag_res["thread"]["id"]
+        plan_item = next(li for li in diag_res["linked_items"] if li["kind"] == "plan")
+        client.delete(f"/api/tutor/study-plans/{plan_item['id']}")
+        client.delete(f"/api/agent/threads/{diag_tid}")
+
+        # Restore showcase course linked_ids & original clean lecture messages
+        from core.database import get_conn
+
+        reloaded_units = reloaded_crs["units"]
+        reloaded_units[0]["lectures"][0]["messages"] = [
+            m for m in reloaded_units[0]["lectures"][0]["messages"] if m["id"] in orig_msg_ids
+        ]
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE courses SET units_json = ?, linked_ids_json = ? WHERE id = 'crs_showcase_01'",
+                (json.dumps(reloaded_units, ensure_ascii=False), json.dumps(orig_linked, ensure_ascii=False)),
+            )
+
+
+
 
 

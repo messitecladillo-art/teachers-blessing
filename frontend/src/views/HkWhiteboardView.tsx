@@ -1,6 +1,14 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiJson, isStaticDemoMode, postEventStream, resolveApiUrl } from '../services/api';
-import { BoardBlock, CourseLecture, CourseRecord, MindMapRecord, SandboxPresetConfig } from '../types';
+import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, resolveApiUrl } from '../services/api';
+import {
+  AgentLinkedItem,
+  AgentToolTrace,
+  BoardBlock,
+  CourseLecture,
+  CourseRecord,
+  MindMapRecord,
+  SandboxPresetConfig,
+} from '../types';
 import { MathText } from '../components/MathText';
 import { HkIcon, HkMascot } from '../components/HkAssets';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
@@ -26,6 +34,29 @@ interface HkWhiteboardViewProps {
   onCourseUpdated: (c: CourseRecord) => void;
   onOpenCheatsheet: () => void;
   onSelectLecture: (lid: string) => void;
+  onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+  onArtifactsChanged?: () => void;
+}
+
+function getWbLinkedActionLabel(kind: AgentLinkedItem['kind']): string {
+  switch (kind) {
+    case 'exam':
+      return '在线作答';
+    case 'ppt':
+      return '打开课件';
+    case 'lesson':
+      return '打开教案';
+    case 'plan':
+      return '查看学习日历';
+    case 'cheatsheet':
+      return '打开速查表';
+    case 'course':
+      return '进入课程';
+    case 'mindmap':
+      return '打开导图';
+    default:
+      return '打开查看';
+  }
 }
 
 const VOICE_OPTIONS = [
@@ -82,6 +113,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   onCourseUpdated,
   onOpenCheatsheet,
   onSelectLecture,
+  onOpenLinkedItem,
+  onArtifactsChanged,
 }) => {
   const flatLectures = useMemo(() => course.units.flatMap((u) => u.lectures), [course.units]);
   const foundLecture: CourseLecture | undefined =
@@ -160,6 +193,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [streamingReply, setStreamingReply] = useState('');
   const [linkedMap, setLinkedMap] = useState<MindMapRecord | null>(null);
   const [listeningMic, setListeningMic] = useState(false);
+  const [wbAgentMode, setWbAgentMode] = useState(false);
+  const [liveWbTraces, setLiveWbTraces] = useState<AgentToolTrace[]>([]);
+  const wbAbortRef = useRef<AbortController | null>(null);
 
   const dragResizingRef = useRef(false);
   const blockRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -280,6 +316,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     setFocusedBlockId('');
     setPendingAnchorReq(null);
     setBoardMutationError('');
+    wbAbortRef.current?.abort();
+    wbAbortRef.current = null;
+    setLiveWbTraces([]);
     pendingAutoSpeechRef.current = '';
     const firstPg = (foundLecture?.board_pages || []).find((pg) => (pg.blocks || []).length > 0);
     const firstBlk = firstPg?.blocks?.[0];
@@ -297,13 +336,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     setVisualExprOverride((firstBlk ? extractPlottableFromBlock(firstBlk) : '') || '');
   }, [foundLecture?.id, lectureId, lectureSteps]);
 
-  useEffect(() => () => stopAudioPlayback(), [stopAudioPlayback]);
+  useEffect(
+    () => () => {
+      wbAbortRef.current?.abort();
+      stopAudioPlayback();
+    },
+    [stopAudioPlayback]
+  );
 
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [foundLecture?.messages?.length, sending]);
+  }, [foundLecture?.messages?.length, sending, liveWbTraces.length, streamingStage]);
 
   useEffect(() => {
     if (boardMode === 'mindmap' && course.linked_ids?.mindmap_id && !linkedMap) {
@@ -813,9 +858,112 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     }
   };
 
+  const handleRunWhiteboardAgent = async (customPrompt?: string, quickIntent: string = '') => {
+    const textToSend = (customPrompt ?? chatInput).trim();
+    if ((!textToSend && !quickIntent) || sending) return;
+    stopAudioPlayback();
+    if (customPrompt === undefined) {
+      setChatInput('');
+    }
+    setDrawerTab('chat');
+    if (focusMode) setFocusMode(false);
+    setBoardMutationError('');
+
+    const controller = new AbortController();
+    wbAbortRef.current = controller;
+    setSending(true);
+    setOptimisticUserMsg(textToSend || '启动课堂智能体协同…');
+    setStreamingStage('⚡ 正在读取当前板书并编排协同工具…');
+    setStreamingReply('');
+    setLiveWbTraces([]);
+
+    let createdBlockId = '';
+    let receivedQuiz = false;
+    let replyToSpeak = '';
+    try {
+      await postEventStream(
+        `/api/courses/${course.id}/lectures/${foundLecture.id}/agent-assist`,
+        {
+          message: textToSend,
+          focused_block_id: focusedBlockId || currentStep?.block?.id || '',
+          quick_intent: quickIntent,
+        },
+        (evt, data) => {
+          if (evt === 'stage') {
+            setStreamingStage(String(data.message || ''));
+          } else if (evt === 'thought') {
+            setStreamingStage(`🧠 ${String(data.thought || data.message || '')}`);
+          } else if (evt === 'step_start') {
+            setStreamingStage(`⚡ 正在协同执行：${String(data.label || data.step_label || '')}`);
+          } else if (evt === 'step_done') {
+            setLiveWbTraces((prev) => [...prev, data as unknown as AgentToolTrace]);
+          } else if (evt === 'delta') {
+            setStreamingReply((prev) => prev + String(data.text || ''));
+          } else if (evt === 'result') {
+            if (data.course) onCourseUpdated(data.course as unknown as CourseRecord);
+            onArtifactsChanged?.();
+            const pIdx = Number(data.page_index || 0);
+            if (pIdx >= 1) setPageIdx(pIdx - 1);
+            const blk = data.new_board_block as unknown as BoardBlock | undefined;
+            if (blk?.id) createdBlockId = blk.id;
+            if (data.new_quiz_item) receivedQuiz = true;
+            const repObj = data.reply as { content?: string } | string | undefined;
+            const msgObj = data.message as { content?: string } | string | undefined;
+            const extracted =
+              typeof repObj === 'string'
+                ? repObj
+                : repObj?.content
+                ? String(repObj.content)
+                : typeof msgObj === 'string'
+                ? msgObj
+                : msgObj?.content
+                ? String(msgObj.content)
+                : '';
+            if (extracted) replyToSpeak = extracted;
+          } else if (evt === 'error') {
+            setBoardMutationError(String(data.message || '智能体课堂协同遇到异常'));
+          }
+        },
+        controller.signal
+      );
+
+      if (receivedQuiz) {
+        setBoardMode('quiz');
+        if (autoReadReply && replyToSpeak) {
+          speakPlainText(replyToSpeak);
+        }
+      } else if (createdBlockId) {
+        if (autoReadReply && replyToSpeak) {
+          pendingAutoSpeechRef.current = replyToSpeak;
+        }
+        setPendingAnchorReq({ id: createdBlockId, nonce: Date.now() });
+      } else if (autoReadReply && replyToSpeak) {
+        speakPlainText(replyToSpeak);
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError' && err instanceof Error && err.message) {
+        setBoardMutationError(err.message);
+      }
+    } finally {
+      if (wbAbortRef.current === controller) {
+        wbAbortRef.current = null;
+      }
+      setSending(false);
+      setOptimisticUserMsg('');
+      setStreamingStage('');
+      setStreamingReply('');
+      setLiveWbTraces([]);
+    }
+  };
+
   const handleSendChat = async () => {
     const q = chatInput.trim();
     if (!q || sending) return;
+    if (wbAgentMode) {
+      setChatInput('');
+      await handleRunWhiteboardAgent(q, '');
+      return;
+    }
     stopAudioPlayback();
     setChatInput('');
     setDrawerTab('chat');
@@ -2179,6 +2327,63 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         <div style={{ fontSize: 13.5, lineHeight: 1.65, color: '#374151' }}>
                           <MathText text={m.content} />
                         </div>
+
+                        {m.tool_traces && m.tool_traces.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
+                            {m.tool_traces.map((tr, tIdx) => (
+                              <span
+                                key={`${tr.index ?? tIdx}-${tr.tool}`}
+                                className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
+                                style={{ fontSize: 11, padding: '2px 8px' }}
+                                title={tr.summary || tr.label}
+                              >
+                                <span>{tr.ok ? '✓' : '!'}</span>
+                                {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
+                                <span>{tr.label}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {m.linked_items && m.linked_items.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 8 }}>
+                            {m.linked_items.map((item) => (
+                              <div
+                                key={`${item.kind}-${item.id}`}
+                                className="hk-diag-loop-card"
+                                style={{ padding: '9px 11px', background: '#f8faff' }}
+                              >
+                                <div>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#3b4f7d' }}>{item.subtitle}</div>
+                                  <div style={{ fontSize: 13, fontWeight: 600, color: '#181a1f', marginTop: 2 }}>
+                                    {item.title}
+                                  </div>
+                                </div>
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                                    onClick={() => onOpenLinkedItem?.(item, item.kind === 'exam' ? 'take' : 'view')}
+                                  >
+                                    {getWbLinkedActionLabel(item.kind)}
+                                  </button>
+                                  {item.download_url && (
+                                    <a
+                                      href={resolveApiUrl(item.download_url)}
+                                      download
+                                      onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
+                                      className="btn btn-surface btn-sm"
+                                      style={{ padding: '4px 10px', fontSize: 11.5, textDecoration: 'none' }}
+                                    >
+                                      下载
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2202,10 +2407,53 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         {optimisticUserMsg}
                       </div>
                     )}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#6b7280' }}>
-                      <HkMascot state="thinking" size={28} />
-                      <span>{streamingStage || '正在推导并同步左侧板书…'}</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: 12.5,
+                        color: '#6b7280',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                        <HkMascot state="thinking" size={28} />
+                        {streamingStage.startsWith('🧠') ? (
+                          <div className="hk-agent-thought-box" style={{ flex: 1 }}>
+                            {streamingStage}
+                          </div>
+                        ) : (
+                          <span>{streamingStage || '正在推导并同步左侧板书…'}</span>
+                        )}
+                      </div>
+                      {wbAbortRef.current && (
+                        <button
+                          type="button"
+                          className="hk-wb-micro-btn"
+                          style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', flexShrink: 0 }}
+                          onClick={() => wbAbortRef.current?.abort()}
+                          data-testid="wb-agent-stop-btn"
+                        >
+                          ⏹ 停止
+                        </button>
+                      )}
                     </div>
+                    {liveWbTraces.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {liveWbTraces.map((tr, tIdx) => (
+                          <span
+                            key={`${tr.index ?? tIdx}-${tr.tool}`}
+                            className={`badge ${tr.ok ? 'badge-verified' : 'badge-warn'}`}
+                            style={{ fontSize: 11, padding: '2px 8px' }}
+                          >
+                            <span>{tr.ok ? '✓' : '!'}</span>
+                            {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
+                            <span>{tr.label}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {streamingReply && (
                       <div
                         style={{
@@ -2252,7 +2500,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   </div>
                 )}
 
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className={`hk-wb-agent-pill ${wbAgentMode ? 'active' : ''}`}
+                    aria-pressed={wbAgentMode}
+                    onClick={() => setWbAgentMode((v) => !v)}
+                    data-testid="wb-agent-mode-toggle"
+                  >
+                    ⚡ 智能体协同
+                  </button>
                   <button
                     type="button"
                     className="hk-wb-micro-btn"
@@ -2297,6 +2554,48 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   )}
                 </div>
 
+                <div
+                  style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
+                  data-testid="wb-agent-quick-bar"
+                >
+                  <button
+                    type="button"
+                    className="hk-wb-micro-btn"
+                    style={wbAgentMode ? { borderColor: '#c7d2fe', background: '#eef2ff', color: '#3730a3' } : undefined}
+                    disabled={sending}
+                    onClick={() =>
+                      void handleRunWhiteboardAgent('结合本讲板书内容同步生成配套教案与课堂演示课件', 'sync_lesson_ppt')
+                    }
+                    data-testid="wb-agent-sync-teach"
+                  >
+                    ⚡ 生成配套教案+PPT
+                  </button>
+                  <button
+                    type="button"
+                    className="hk-wb-micro-btn"
+                    style={wbAgentMode ? { borderColor: '#c7d2fe', background: '#eef2ff', color: '#3730a3' } : undefined}
+                    disabled={sending}
+                    onClick={() =>
+                      void handleRunWhiteboardAgent('围绕本讲核心易错点生成4题靶向巩固测验卷', 'remediation_quiz')
+                    }
+                    data-testid="wb-agent-remediation"
+                  >
+                    🎯 出本讲4题巩固卷
+                  </button>
+                  <button
+                    type="button"
+                    className="hk-wb-micro-btn"
+                    style={wbAgentMode ? { borderColor: '#c7d2fe', background: '#eef2ff', color: '#3730a3' } : undefined}
+                    disabled={sending}
+                    onClick={() =>
+                      void handleRunWhiteboardAgent('将本讲重点整理为速查表并排入7日复习日历', 'study_calendar')
+                    }
+                    data-testid="wb-agent-calendar"
+                  >
+                    📅 排入7日复习日历
+                  </button>
+                </div>
+
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#6b7280', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -2329,7 +2628,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       background: 'transparent',
                     }}
                     placeholder={
-                      focusedBlock
+                      wbAgentMode
+                        ? '输入智能体协同指令（如：生成教案与4题巩固卷）…'
+                        : focusedBlock
                         ? `针对「${focusedBlock.heading.slice(0, 12)}」提问…`
                         : classroomRole === 'teaching'
                         ? '输入备课指令或设问…'

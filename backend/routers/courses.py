@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import io
 import json
@@ -602,6 +603,13 @@ class WhiteboardChatReq(BaseModel):
     message: str
     focus_block_id: str = ""
     teaching_mode: str = "self_study"
+
+
+class LectureAgentAssistReq(BaseModel):
+    message: str = ""
+    focused_block_id: str = ""
+    focus_block_id: str = ""
+    quick_intent: str = ""
 
 
 class TeachStepReq(BaseModel):
@@ -1431,6 +1439,8 @@ def _save_course_units(
     *,
     last_lecture_id: str | None = None,
     weekly_sessions: dict[str, int] | None = None,
+    linked_ids: dict[str, Any] | None = None,
+    cheatsheet: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Recompute progress and persist mutated units back to SQLite."""
     pct, status, _ = _recompute_progress(units)
@@ -1443,6 +1453,12 @@ def _save_course_units(
     if weekly_sessions is not None:
         set_clauses.append("weekly_sessions_json = ?")
         params.append(json.dumps(weekly_sessions, ensure_ascii=False))
+    if linked_ids is not None:
+        set_clauses.append("linked_ids_json = ?")
+        params.append(json.dumps(linked_ids, ensure_ascii=False))
+    if cheatsheet is not None:
+        set_clauses.append("cheatsheet_json = ?")
+        params.append(json.dumps(cheatsheet, ensure_ascii=False))
     params.append(course_id)
     with get_conn() as conn:
         if not conn.in_transaction:
@@ -1985,6 +2001,435 @@ async def whiteboard_teach_step_stream(course_id: str, lecture_id: str, req: Tea
             yield sse_event("error", {"message": hex_err.detail})
         except Exception as exc:
             yield sse_event("error", {"message": f"讲课动作执行失败：{exc}"})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+_WHITEBOARD_AGENT_PLANNER_PROMPT = """你是白板课堂内嵌的跨模块协同助手。
+请根据当前课程讲次、白板板书内容以及用户的协同指令，从可用工具中挑选 1~3 个最匹配的工具协同完成任务，并尽量将互不依赖的步骤标为同一整数 `parallel_group: 1`。
+
+可用工具名（tool 必须严格匹配以下之一）：
+- "create_or_edit_lesson": 生成或修改本课配套教案。args: {"topic": "...", "subject": "...", "grade_level": "...", "mode": "create|edit", "instruction": "..."}
+- "create_or_edit_slides": 生成或修改本课配套演示课件。args: {"title": "...", "subject": "...", "grade_level": "...", "slide_count": 6, "mode": "create|edit", "instruction": "..."}
+- "assemble_exam": 组配本讲随堂测验卷或换题。args: {"knowledge_points": "...", "subject": "...", "grade_level": "...", "count": 5, "mode": "create|edit", "instruction": "..."}
+- "build_remediation_quiz": 针对当前讲次易错点生成 4 题靶向巩固小测。args: {"topics": ["..."], "count": 4}
+- "create_mindmap": 绘制本讲知识结构思维导图。args: {"topic": "...", "subject": "..."}
+- "generate_cheatsheet": 整理本讲一页高密度重点速查表。args: {"topic": "...", "subject": "...", "grade_level": "..."}
+- "schedule_study_plan": 制定 7 日复习计划并排入学习日历。args: {"title": "...", "goal": "...", "weak_topics": ["..."], "daily_minutes": 35}
+- "verify_math": 对算式或导数方程执行符号验算。args: {"expression": "..."}
+- "solve_question": 分步解答具体题目。args: {"question": "...", "subject": "...", "grade_level": "..."}
+- "search_materials": 检索已上传讲义资料库。args: {"query": "..."}
+- "search_topics": 检索全学科教学专题库。args: {"query": "..."}
+
+严格输出合法 JSON：
+{
+  "thought": "简明说明如何结合当前板书调用工具协同完成",
+  "plan_summary": "一句话概括执行计划",
+  "steps": [
+    {"tool": "build_remediation_quiz", "step_label": "生成本讲易错点靶向小测", "args": {"topics": ["..."], "count": 4}, "parallel_group": 1}
+  ]
+}"""
+
+
+def _fallback_whiteboard_agent_steps(
+    msg_text: str,
+    *,
+    crs_title: str,
+    lec_title: str,
+    subj: str,
+    grade: str,
+    lecture_context: str,
+    key_concepts: list[str],
+) -> tuple[str, list[dict[str, Any]]]:
+    low = (msg_text or "").lower()
+    steps: list[dict[str, Any]] = []
+    if any(k in low for k in ("教案", "教学设计")):
+        steps.append(
+            {
+                "tool": "create_or_edit_lesson",
+                "step_label": f"生成《{lec_title[:14]}》配套教案",
+                "args": {"topic": f"{crs_title}：{lec_title}", "subject": subj, "grade_level": grade, "source_context": lecture_context},
+                "parallel_group": 1,
+            }
+        )
+    if any(k in low for k in ("课件", "ppt", "幻灯片")):
+        steps.append(
+            {
+                "tool": "create_or_edit_slides",
+                "step_label": f"制作《{lec_title[:14]}》6 页演示课件",
+                "args": {"title": lec_title[:18], "subject": subj, "grade_level": grade, "slide_count": 6, "source_material": lecture_context},
+                "parallel_group": 1,
+            }
+        )
+    if any(k in low for k in ("导图", "图谱", "脑图")):
+        steps.append(
+            {
+                "tool": "create_mindmap",
+                "step_label": f"梳理《{lec_title[:14]}》思维导图",
+                "args": {"topic": f"{crs_title}：{lec_title}", "subject": subj, "source_context": lecture_context},
+                "parallel_group": 1,
+            }
+        )
+    if any(k in low for k in ("日历", "计划", "打卡")):
+        steps.append(
+            {
+                "tool": "schedule_study_plan",
+                "step_label": f"排定《{lec_title[:14]}》7 日复习日历",
+                "args": {"title": f"{lec_title[:18]}·7日复习", "goal": f"巩固《{lec_title}》核心要点", "weak_topics": key_concepts[:3], "daily_minutes": 35},
+                "parallel_group": 1,
+            }
+        )
+    if any(k in low for k in ("速查", "备忘", "一页")):
+        steps.append(
+            {
+                "tool": "generate_cheatsheet",
+                "step_label": f"整理《{lec_title[:14]}》重点速查表",
+                "args": {"topic": f"{crs_title}：{lec_title}", "subject": subj, "grade_level": grade},
+                "parallel_group": 1,
+            }
+        )
+    if not steps or any(k in low for k in ("题", "测验", "卷", "巩固", "练习")):
+        steps.append(
+            {
+                "tool": "build_remediation_quiz",
+                "step_label": f"生成《{lec_title[:14]}》4 题靶向巩固测验",
+                "args": {"topics": key_concepts[:3], "count": 4},
+                "parallel_group": 1,
+            }
+        )
+    return f"结合本讲《{lec_title}》板书上下文匹配所需工具并同步挂载课程资源。", steps[:3]
+
+
+@router.post("/{course_id}/lectures/{lecture_id}/agent-assist")
+async def whiteboard_lecture_agent_assist_stream(
+    course_id: str,
+    lecture_id: str,
+    req: LectureAgentAssistReq,
+) -> StreamingResponse:
+    """Whiteboard-embedded cross-module Agent Tool Bus streaming thoughts, parallel traces, and linked artifacts."""
+    quick_intent = (req.quick_intent or "").strip()
+    raw_msg = (req.message or "").strip()
+    if not quick_intent and not raw_msg:
+        raise HTTPException(status_code=400, detail="请输入协同指令或选择快捷动作")
+
+    eff_block_id = (req.focused_block_id or req.focus_block_id or "").strip()
+
+    async def gen():
+        try:
+            from engines.agent_orchestrator import _execute_step_isolated, _group_into_batches, _merge_linked_item
+            from engines.agent_tools import TOOL_REGISTRY
+
+            t0 = time.time()
+            course, units, target_lec = _load_course_and_lecture(course_id, lecture_id)
+            board_pages = list(target_lec.get("board_pages") or [{"page_index": 1, "roadmap_title": "本节课路线图", "blocks": []}])
+            _, focus_blk = _find_block_by_id(board_pages, eff_block_id)
+
+            board_lines: list[str] = []
+            block_headings: list[str] = []
+            trap_headings: list[str] = []
+            for pg in board_pages:
+                for blk in pg.get("blocks") or []:
+                    h = str(blk.get("heading") or "").strip()
+                    clean_h = re.sub(r"^[一二三四五六七八九十0-9]+[.、\s]*", "", h).strip()
+                    if clean_h:
+                        block_headings.append(clean_h)
+                    lns = "；".join(str(x) for x in (blk.get("lines") or [])[:3])
+                    note = str(blk.get("highlight_note") or "").strip()
+                    board_lines.append(f"- {h}：{lns}" + (f"（提示：{note}）" if note else ""))
+                    if blk.get("block_type") == "trap" and clean_h:
+                        trap_headings.append(clean_h)
+
+            crs_title = str(course.get("title") or "专题课程")
+            lec_title = str(target_lec.get("title") or crs_title)
+            subj = str(course.get("subject") or "高中数学")
+            grade = str(course.get("grade_level") or "高二年级")
+
+            focus_line = ""
+            if focus_blk:
+                focus_line = f"当前聚焦板书块：{focus_blk.get('heading', '')} -> {'；'.join(focus_blk.get('lines') or [])}\n"
+
+            lecture_context = (
+                f"课程：《{crs_title}》（{subj} · {grade}）\n"
+                f"当前讲次：《{lec_title}》\n"
+                f"讲次概要：{target_lec.get('summary', '')}\n"
+                f"{focus_line}"
+                "板书核心要点：\n" + "\n".join(board_lines[:8])
+            )
+            key_concepts = list(dict.fromkeys([crs_title, lec_title, *trap_headings[:2], *block_headings[:2]]))
+
+            yield sse_event("stage", {"stage": "planning", "message": f"正在结合《{lec_title}》板书编排跨模块协同工具…"})
+
+            if quick_intent == "sync_lesson_ppt":
+                user_display = raw_msg or f"围绕本讲《{lec_title}》板书同步生成配套教案与 6 页演示课件"
+                thought_text = (
+                    f"已提取本讲《{lec_title}》板书结构与重难点提示，配套教案与演示课件均以当前板书为源材料且彼此无阻塞依赖，采用并行批次（parallel_group=1）同时编译。"
+                )
+                plan_summary = f"围绕《{lec_title}》并行生成配套教案与演示课件："
+                planned_steps: list[dict[str, Any]] = [
+                    {
+                        "tool": "create_or_edit_lesson",
+                        "step_label": f"同步生成《{lec_title[:14]}》配套教案",
+                        "args": {
+                            "topic": f"{crs_title}：{lec_title}",
+                            "subject": subj,
+                            "grade_level": grade,
+                            "lesson_type": "45分钟新授课" if course.get("mode") == "teaching" else "专题精讲导学",
+                            "mode": "create",
+                            "source_context": lecture_context,
+                        },
+                        "parallel_group": 1,
+                    },
+                    {
+                        "tool": "create_or_edit_slides",
+                        "step_label": f"同步制作《{lec_title[:14]}》6 页演示课件",
+                        "args": {
+                            "title": lec_title[:18],
+                            "subject": subj,
+                            "grade_level": grade,
+                            "slide_count": 6,
+                            "mode": "create",
+                            "source_material": lecture_context,
+                        },
+                        "parallel_group": 1,
+                    },
+                ]
+            elif quick_intent == "remediation_quiz":
+                user_display = raw_msg or f"针对本讲《{lec_title}》概念边界与易错反例生成 4 题靶向巩固测验"
+                thought_text = (
+                    f"聚焦本讲《{lec_title}》核心概念与反例警示，直接从学科题库与诊断引擎抽选生成 4 道靶向巩固测验卷并挂载至本课。"
+                )
+                plan_summary = f"生成《{lec_title}》4 题靶向巩固测验卷："
+                planned_steps = [
+                    {
+                        "tool": "build_remediation_quiz",
+                        "step_label": f"生成《{lec_title[:14]}》4 题靶向巩固测验",
+                        "args": {"topics": key_concepts[:3], "count": 4},
+                        "parallel_group": 1,
+                    }
+                ]
+            elif quick_intent == "study_calendar":
+                user_display = raw_msg or f"制定本讲《{lec_title}》7 日复习计划并整理一页重点速查表"
+                thought_text = (
+                    f"提炼本讲《{lec_title}》关键推演步骤与避坑提示，并发生成 7 日学习流日历待办与高密度速查表（parallel_group=1）。"
+                )
+                plan_summary = f"并行排定《{lec_title}》7 日复习日历与重点速查表："
+                planned_steps = [
+                    {
+                        "tool": "schedule_study_plan",
+                        "step_label": f"排定《{lec_title[:14]}》7 日复习日历",
+                        "args": {
+                            "title": f"{lec_title[:18]}·7日巩固",
+                            "goal": f"分日掌握《{crs_title}·{lec_title}》核心推导与边界检验",
+                            "weak_topics": key_concepts[:3],
+                            "daily_minutes": 35,
+                        },
+                        "parallel_group": 1,
+                    },
+                    {
+                        "tool": "generate_cheatsheet",
+                        "step_label": f"整理《{lec_title[:14]}》一页重点速查表",
+                        "args": {
+                            "topic": f"{crs_title}：{lec_title}",
+                            "subject": subj,
+                            "grade_level": grade,
+                        },
+                        "parallel_group": 1,
+                    },
+                ]
+            else:
+                user_display = raw_msg
+                plan_obj: dict[str, Any] = {}
+                try:
+                    raw_plan, _ = await call_llm_json(
+                        system_prompt=_WHITEBOARD_AGENT_PLANNER_PROMPT,
+                        user_prompt=(
+                            f"{lecture_context}\n"
+                            f"本课已关联资源 ID：{json.dumps(course.get('linked_ids') or {}, ensure_ascii=False)}\n"
+                            f"用户指令：{user_display}\n"
+                        ),
+                        max_tokens=1500,
+                        temperature=0.15,
+                    )
+                    if isinstance(raw_plan, dict):
+                        plan_obj = raw_plan
+                except Exception:
+                    plan_obj = {}
+
+                cand_steps = [
+                    st
+                    for st in (plan_obj.get("steps") or [])
+                    if isinstance(st, dict) and str(st.get("tool") or "") in TOOL_REGISTRY
+                ][:3]
+                if cand_steps:
+                    thought_text = str(plan_obj.get("thought") or f"结合《{lec_title}》板书上下文编排跨模块工具协同执行。").strip()
+                    plan_summary = str(plan_obj.get("plan_summary") or "按以下协同步骤处理：").strip()
+                    planned_steps = cand_steps
+                else:
+                    thought_text, planned_steps = _fallback_whiteboard_agent_steps(
+                        user_display,
+                        crs_title=crs_title,
+                        lec_title=lec_title,
+                        subj=subj,
+                        grade=grade,
+                        lecture_context=lecture_context,
+                        key_concepts=key_concepts,
+                    )
+                    plan_summary = f"围绕《{lec_title}》协同执行以下步骤："
+
+            yield sse_event("thought", {"round": 1, "thought": thought_text})
+            yield sse_event("plan", {"summary": plan_summary, "steps": planned_steps})
+
+            ctx: dict[str, Any] = {
+                "goal": user_display,
+                "shared_context": lecture_context,
+                "artifacts": dict(course.get("linked_ids") or {}),
+            }
+            traces: list[dict[str, Any]] = []
+            linked_items: list[dict[str, Any]] = []
+            new_cheatsheet: dict[str, Any] | None = None
+            step_counter = 0
+
+            for batch in _group_into_batches(planned_steps):
+                is_parallel = len(batch) > 1
+                batch_specs: list[tuple[int, str, str, dict[str, Any]]] = []
+                for st in batch:
+                    step_counter += 1
+                    t_name = str(st.get("tool") or "")
+                    s_label = str(st.get("step_label") or f"执行第 {step_counter} 步")
+                    s_args = dict(st.get("args") or {})
+                    batch_specs.append((step_counter, t_name, s_label, s_args))
+                    yield sse_event(
+                        "step_start",
+                        {
+                            "index": step_counter,
+                            "total": len(planned_steps),
+                            "tool": t_name,
+                            "label": s_label,
+                            "parallel": is_parallel,
+                            "round": 1,
+                        },
+                    )
+
+                snapshot_ctx = {
+                    "goal": ctx["goal"],
+                    "shared_context": ctx["shared_context"],
+                    "artifacts": dict(ctx["artifacts"]),
+                }
+                batch_results = await asyncio.gather(
+                    *(
+                        _execute_step_isolated(
+                            index=idx,
+                            tool_name=t_name,
+                            step_label=s_label,
+                            args=s_args,
+                            base_ctx=snapshot_ctx,
+                        )
+                        for idx, t_name, s_label, s_args in batch_specs
+                    )
+                )
+
+                for idx, t_name, s_label, res, dur_ms in batch_results:
+                    if res.get("context_text"):
+                        ctx["shared_context"] = (
+                            (ctx["shared_context"] + "\n\n" + str(res["context_text"])).strip()
+                        )[-7500:]
+                    if res.get("_artifact_updates"):
+                        ctx["artifacts"].update(res["_artifact_updates"])
+                    item = res.get("linked_item")
+                    if isinstance(item, dict):
+                        linked_items = _merge_linked_item(linked_items, item)
+                        if item.get("kind") == "cheatsheet" and isinstance(item.get("cheatsheet_data"), dict):
+                            new_cheatsheet = item["cheatsheet_data"]
+
+                    trace_entry = {
+                        "index": idx,
+                        "tool": t_name,
+                        "label": s_label,
+                        "ok": bool(res.get("ok")),
+                        "summary": str(res.get("summary") or ""),
+                        "auto_repaired": bool(res.get("auto_repaired")),
+                        "round": 1,
+                        "parallel": is_parallel,
+                        "duration_ms": dur_ms,
+                    }
+                    traces.append(trace_entry)
+                    yield sse_event("step_done", trace_entry)
+
+            linked_ids = dict(course.get("linked_ids") or {})
+            for key_name in ("lesson_id", "deck_id", "exam_id", "mindmap_id"):
+                if ctx["artifacts"].get(key_name):
+                    linked_ids[key_name] = ctx["artifacts"][key_name]
+            for li in linked_items:
+                kind = li.get("kind")
+                art_id = li.get("artifact_id")
+                if kind == "lesson" and art_id:
+                    linked_ids["lesson_artifact_id"] = art_id
+                elif kind == "ppt" and art_id:
+                    linked_ids["ppt_artifact_id"] = art_id
+                elif kind == "exam" and art_id:
+                    linked_ids["exam_artifact_id"] = art_id
+
+            summary_lines = "；".join(t["summary"] for t in traces if t.get("summary"))
+            reply_content = (
+                f"已结合本讲《{lec_title}》板书完成协同操作：{summary_lines}"
+                if summary_lines
+                else f"已完成《{lec_title}》跨模块协同任务，点击下方资源卡片可直接查看或作答。"
+            )
+
+            anchor_id = eff_block_id or str((focus_blk or {}).get("id") or "")
+            now = time.time()
+            u_msg = {
+                "id": new_id("wmsg"),
+                "role": "user",
+                "content": user_display,
+                "board_anchor_id": anchor_id,
+                "created_at": now,
+            }
+            a_msg = {
+                "id": new_id("wmsg"),
+                "role": "assistant",
+                "content": reply_content,
+                "board_anchor_id": anchor_id,
+                "tool_traces": traces,
+                "linked_items": linked_items,
+                "created_at": now + 0.01,
+            }
+            msgs = list(target_lec.get("messages") or [])
+            msgs.extend([u_msg, a_msg])
+            target_lec["messages"] = msgs
+            if target_lec.get("mastery") == "unstarted":
+                target_lec["mastery"] = "attempted"
+
+            updated_course = _save_course_units(
+                course_id,
+                units,
+                last_lecture_id=lecture_id,
+                linked_ids=linked_ids,
+                cheatsheet=new_cheatsheet,
+            )
+            dur_total = int((time.time() - t0) * 1000)
+            log_telemetry(
+                "course",
+                "whiteboard_agent_assist",
+                duration_ms=dur_total,
+                verified_ok=all(t["ok"] for t in traces),
+                meta={"course_id": course_id, "lecture_id": lecture_id, "quick_intent": quick_intent, "steps": len(traces)},
+            )
+            yield sse_event(
+                "result",
+                {
+                    "ok": True,
+                    "reply": a_msg,
+                    "tool_traces": traces,
+                    "linked_items": linked_items,
+                    "course": updated_course,
+                    "duration_ms": dur_total,
+                },
+            )
+        except HTTPException as hex_err:
+            yield sse_event("error", {"message": hex_err.detail})
+        except Exception as exc:
+            yield sse_event("error", {"message": f"白板协同助手执行失败：{exc}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
