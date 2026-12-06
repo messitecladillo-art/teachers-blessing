@@ -829,13 +829,26 @@ body,
   top: calc(100% + 8px);
   left: 0;
   min-width: 196px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: 14px;
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.12);
+  box-shadow: var(--shadow-float);
   padding: 6px;
   z-index: 60;
-  animation: hk-pop 0.15s ease-out;
+  transform-origin: top right;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 150ms var(--ease-out-expo), transform 150ms var(--ease-spring);
+}
+.hk-popover-menu:not(.enter):not(.leave) {
+  animation: hk-pop 0.15s var(--ease-out-expo);
+}
+.hk-popover-menu.leave {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.97);
+  pointer-events: none;
+  transition: opacity 130ms var(--ease-in-fast), transform 130ms var(--ease-in-fast);
 }
 .hk-popover-menu.right {
   left: auto;
@@ -1675,12 +1688,25 @@ body,
 
 .hk-cheatsheet-card {
   break-inside: avoid;
-  background: #ffffff;
-  border: 1px solid #e2e6ee;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: 14px;
   padding: 14px 16px;
   margin-bottom: 16px;
   box-shadow: var(--shadow-paper);
+  transition: border-color 200ms var(--ease-out-expo), box-shadow 200ms var(--ease-out-expo);
+}
+.hk-cheatsheet-card.flash-target {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.hk-cs-term-yellow {
+  background: var(--marker-yellow);
+  color: #181a1f;
+}
+:root[data-theme="dark"] .hk-cs-term-yellow {
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 /* ================================
@@ -2993,7 +3019,7 @@ body,
   }
   .hk-ticket-stub {
     border-left: none;
-    border-top: 1.5px dashed #e2e6ee;
+    border-top: 1.5px dashed var(--border-strong);
   }
   .hk-ticket-stub::before,
   .hk-ticket-stub::after {
@@ -3130,7 +3156,13 @@ body,
   .hk-cheatsheet-card {
     break-inside: avoid;
     page-break-inside: avoid;
+    background: #ffffff !important;
+    border-color: #e2e6ee !important;
     box-shadow: none !important;
+  }
+  .hk-cs-term-yellow {
+    background: #fef08a !important;
+    color: #181a1f !important;
   }
   .paper-folio,
   .paper-folio-sheet {

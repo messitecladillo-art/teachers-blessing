@@ -23,7 +23,13 @@ import { TrustBadgeBar } from '../components/TrustBadgeBar';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { InterdisciplinaryMatrixSection } from '../components/InterdisciplinaryMatrixSection';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
-import { cleanUserFacingText, smoothScrollBehavior, usePersistedDraft } from '../utils/motion';
+import {
+  cleanUserFacingText,
+  isAbortError,
+  smoothScrollBehavior,
+  useAutoDismiss,
+  usePersistedDraft,
+} from '../utils/motion';
 import {
   IconUnlockStep,
   IconVerifyCheck,
@@ -37,6 +43,7 @@ import {
   IconCompassBook,
   IconStarBadge,
   IconFunctionCurve,
+  IconEditPen,
 } from '../components/EduIcons';
 
 const FunctionPlotCard = lazy(() =>
@@ -93,10 +100,12 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [stageMsg, setStageMsg] = useState('');
   const [thinkingText, setThinkingText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const solveAbortRef = useRef<AbortController | null>(null);
 
   const [solution, setSolution] = useState<TutorSolution | null>(null);
   const [sessionId, setSessionId] = useState<string>('');
-  const [studentAttempt, setStudentAttempt] = usePersistedDraft('eduforge_draft_tutor_att_v1', '');
+  const [studentAttempt, setStudentAttempt, clearAttemptDraft] = usePersistedDraft('eduforge_draft_tutor_att_v1', '');
   const [draftImages, setDraftImages] = useState<string[]>([]);
   const draftImgInputRef = useRef<HTMLInputElement | null>(null);
   const [followups, setFollowups] = useState<TutorFollowupMsg[]>([]);
@@ -130,12 +139,34 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const masteryLockRef = useRef<Set<string>>(new Set());
   const [mistakeNote, setMistakeNote] = useState('');
   const [savedToast, setSavedToast] = useState('');
+  const [editingErrId, setEditingErrId] = useState<string | null>(null);
+  const [editMistakeVal, setEditMistakeVal] = useState('');
+  const [editTakeawayVal, setEditTakeawayVal] = useState('');
+  const [savingErrEdit, setSavingErrEdit] = useState(false);
   const [studyPlans, setStudyPlans] = useState<StudyPlanRecord[]>([]);
   const [planTitle, setPlanTitle] = useState('导数单调性与极值专项巩固');
   const [planGoal, setPlanGoal] = useState('7 天内彻底攻克定义域优先陷阱与含参分类讨论');
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [planNotice, setPlanNotice] = useState('');
+  const [planNoticeSeq, setPlanNoticeSeq] = useState(0);
+  const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
   const [generatingErrQuiz, setGeneratingErrQuiz] = useState(false);
   const userTouchedMetaRef = useRef(Boolean(externalPrompt));
+  useAutoDismiss(savedToast, () => setSavedToast(''), 3500);
+  useAutoDismiss(planNotice, () => setPlanNotice(''), 3800, planNoticeSeq);
+
+  useEffect(() => {
+    return () => {
+      const c = solveAbortRef.current;
+      solveAbortRef.current = null;
+      c?.abort();
+    };
+  }, []);
+
+  const existingErrorEntry = useMemo(
+    () => errorBook.find((it) => it.question_text.trim() === question.trim()),
+    [errorBook, question]
+  );
 
   const errorBookSubjects = useMemo(
     () => Array.from(new Set(errorBook.map((it) => it.subject).filter(Boolean))),
@@ -153,6 +184,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   }, [errorBook, errorSubjectFilter, errorKeyword]);
 
   const clearCurrentSolutionState = () => {
+    const activeCtrl = solveAbortRef.current;
+    solveAbortRef.current = null;
+    activeCtrl?.abort();
+    setIsStreaming(false);
     setSolution(null);
     setVerification(null);
     setFollowups([]);
@@ -163,9 +198,35 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     setUnlockedHints(1);
     setShowFullSolution(false);
     setErrorMsg('');
+    setStopNote('');
     setThinkingText('');
     setStageMsg('');
     setDraftImages([]);
+    clearAttemptDraft();
+  };
+
+  const handleSaveErrNote = async (itemId: string) => {
+    if (savingErrEdit) return;
+    setSavingErrEdit(true);
+    setErrorMsg('');
+    try {
+      await apiJson(`/api/tutor/error-book/${itemId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ my_mistake: editMistakeVal, key_takeaway: editTakeawayVal }),
+      });
+      setErrorBook((prev) =>
+        prev.map((x) =>
+          x.id === itemId
+            ? { ...x, my_mistake: editMistakeVal.trim(), key_takeaway: editTakeawayVal.trim() }
+            : x
+        )
+      );
+      setEditingErrId(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存错题笔记失败');
+    } finally {
+      setSavingErrEdit(false);
+    }
   };
 
   const handleAttachDraftImages = async (files: FileList | File[]) => {
@@ -261,6 +322,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       void refreshPlans();
     }
     setErrorMsg('');
+    setStopNote('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSubTab]);
 
@@ -294,6 +356,23 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   const handleSolve = async () => {
     if ((!question.trim() && draftImages.length === 0) || isStreaming) return;
+    const prevCtrl = solveAbortRef.current;
+    solveAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    solveAbortRef.current = controller;
+    const prevSnapshot = {
+      solution,
+      sessionId,
+      followups,
+      verification,
+      pedagogyRefs,
+      plotData,
+      unlockedHints,
+      showFullSolution,
+      variantAnswers,
+    };
+
     const hasDraft = draftImages.length > 0 || studentAttempt.trim().length > 0;
     const autoTask: OmniEduTaskId = hasDraft
       ? 'diagnose_and_correct'
@@ -311,6 +390,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     );
     setThinkingText('');
     setErrorMsg('');
+    setStopNote('');
     setSolution(null);
     setSessionId('');
     setFollowups([]);
@@ -342,9 +422,14 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           images: draftImages,
         },
         {
-          onStage: (_, msg) => setStageMsg(msg),
-          onThinking: (delta) => setThinkingText((prev) => prev + delta),
+          onStage: (_, msg) => {
+            if (solveAbortRef.current === controller) setStageMsg(msg);
+          },
+          onThinking: (delta) => {
+            if (solveAbortRef.current === controller) setThinkingText((prev) => prev + delta);
+          },
           onResult: (data) => {
+            if (solveAbortRef.current !== controller) return;
             if (data.session_id) setSessionId(data.session_id);
             setSolution(data.solution);
             setVerification(data.verification);
@@ -354,13 +439,35 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             onSolutionReady(data.solution, question, subject, gradeLevel);
             onArtifactsChanged();
           },
-          onError: (msg) => setErrorMsg(msg),
-        }
+          onError: (msg) => {
+            if (solveAbortRef.current === controller) setErrorMsg(msg);
+          },
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '请求失败');
+      if (isAbortError(err)) {
+        if (solveAbortRef.current === controller) {
+          setSolution(prevSnapshot.solution);
+          setSessionId(prevSnapshot.sessionId);
+          setFollowups(prevSnapshot.followups);
+          setVerification(prevSnapshot.verification);
+          setPedagogyRefs(prevSnapshot.pedagogyRefs);
+          setPlotData(prevSnapshot.plotData);
+          setUnlockedHints(prevSnapshot.unlockedHints);
+          setShowFullSolution(prevSnapshot.showFullSolution);
+          setVariantAnswers(prevSnapshot.variantAnswers);
+          setErrorMsg('');
+          setStopNote('已停止本次解答，原输入草稿与上一份解析均已保留。');
+        }
+      } else if (solveAbortRef.current === controller) {
+        setErrorMsg(err instanceof Error ? err.message : '请求失败');
+      }
     } finally {
-      setIsStreaming(false);
+      if (solveAbortRef.current === controller) {
+        solveAbortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -440,8 +547,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           solution_json: solution,
         }),
       });
-      setSavedToast('已加入错题本。');
-      window.setTimeout(() => setSavedToast(''), 3500);
+      setSavedToast(existingErrorEntry ? '已更新错题本笔记。' : '已加入错题本。');
+      setMistakeNote('');
       await refreshErrorBook();
       onArtifactsChanged();
     } catch (err) {
@@ -489,6 +596,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         }),
       });
       setStudyPlans((prev) => [res.plan, ...prev]);
+      setPlanNotice('✓ 已生成 7 日复习计划并同步写入学习动态日历');
+      setPlanNoticeSeq((n) => n + 1);
       onArtifactsChanged();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '生成复习计划失败');
@@ -569,7 +678,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             }
           >
             {fullWorkbenchMode === 'mindmap' ? (
-              <div className="paper-folio" style={{ padding: '16px 20px' }}>
+              <div key="wb-mindmap" className="paper-folio hk-stage-swap" style={{ padding: '16px 20px' }}>
                 <MindMapDrawioWorkbench
                   subject={subject}
                   domainId={domainId}
@@ -579,17 +688,19 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 />
               </div>
             ) : (
-              <FunctionPlotCard
-                initialExpr={activePlotExpr}
-                initialPlotData={plotData}
-                activePreset={activePreset}
-                activePresetNonce={activePresetNonce}
-                subject={subject}
-                domainId={domainId}
-                branch={branch}
-                externalMindmap={inlineMindmap}
-                onArtifactsChanged={onArtifactsChanged}
-              />
+              <div key="wb-space" className="hk-stage-swap">
+                <FunctionPlotCard
+                  initialExpr={activePlotExpr}
+                  initialPlotData={plotData}
+                  activePreset={activePreset}
+                  activePresetNonce={activePresetNonce}
+                  subject={subject}
+                  domainId={domainId}
+                  branch={branch}
+                  externalMindmap={inlineMindmap}
+                  onArtifactsChanged={onArtifactsChanged}
+                />
+              </div>
             )}
           </Suspense>
         </div>
@@ -661,7 +772,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     return (
       <>
         {tutorTopTabs}
-        <div className="pane-stage" style={{ height: 'calc(100vh - 102px)' }}>
+        <div key="sub-errorbook" className="pane-stage hk-stage-swap" style={{ height: 'calc(100vh - 102px)' }}>
         <div className="stage-inner" style={{ maxWidth: 900 }}>
           {errorMsg && (
             <div className="callout-danger" style={{ marginBottom: 12, fontSize: 12.5 }}>
@@ -788,7 +899,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 未找到匹配的错题记录，请调整学科或关键词筛选条件。
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div key={`${errorSubjectFilter}-${Boolean(errorKeyword.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {filteredErrorBook.map((item) => (
                   <div key={item.id} style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -796,14 +907,14 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         <span className="stamp-badge stamp-accent">{item.subject}</span>
                         <span className="stamp-badge stamp-warn">{item.topic_tag}</span>
                       </div>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 6 }} title="掌握程度">
                           {[1, 2, 3].map((lvl) => (
                             <button
                               key={lvl}
                               type="button"
                               className="btn btn-ghost btn-sm"
-                              style={{ padding: 3 }}
+                              style={{ padding: 3, transition: 'transform 160ms var(--ease-spring)' }}
                               disabled={updatingMasteryId === item.id}
                               onClick={() => handleSetMastery(item.id, lvl)}
                               aria-label={`标记为 ${lvl} 星掌握`}
@@ -819,6 +930,22 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             {(item.mastery_level || 1) >= 3 ? '已掌握' : (item.mastery_level || 1) === 2 ? '较熟悉' : '待巩固'}
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            if (editingErrId === item.id) {
+                              setEditingErrId(null);
+                            } else {
+                              setEditingErrId(item.id);
+                              setEditMistakeVal(item.my_mistake || '');
+                              setEditTakeawayVal(item.key_takeaway || '');
+                            }
+                          }}
+                          data-testid={`err-edit-btn-${item.id}`}
+                        >
+                          <IconEditPen size={13} color="var(--accent)" /> {editingErrId === item.id ? '收起编辑' : '编辑笔记'}
+                        </button>
                         <CopyActionBtn
                           text={`【错题】${item.question_text}\n【错因】${item.my_mistake}\n【要点】${item.key_takeaway}`}
                           compact
@@ -877,12 +1004,80 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       </div>
                     </div>
                     <MathText text={item.question_text} />
-                    <div className="callout-danger" style={{ fontSize: 12.5 }}>
-                      <strong>我的错因：</strong><MathText text={item.my_mistake} />
-                    </div>
-                    <div className="callout-verified" style={{ fontSize: 12.5 }}>
-                      <strong>要点总结：</strong><MathText text={item.key_takeaway} />
-                    </div>
+                    {editingErrId === item.id ? (
+                      <div className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', borderRadius: 8, background: 'var(--bg-subtle)', border: '1px solid var(--border-strong)' }}>
+                        <div>
+                          <label className="field-label">我的错因</label>
+                          <input
+                            className="input"
+                            value={editMistakeVal}
+                            onChange={(e) => setEditMistakeVal(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingErrId(null);
+                              } else if (
+                                e.key === 'Enter' &&
+                                (e.ctrlKey || e.metaKey) &&
+                                !e.nativeEvent.isComposing &&
+                                !savingErrEdit
+                              ) {
+                                e.preventDefault();
+                                void handleSaveErrNote(item.id);
+                              }
+                            }}
+                            data-testid={`err-mistake-input-${item.id}`}
+                          />
+                        </div>
+                        <div>
+                          <label className="field-label">要点总结</label>
+                          <textarea
+                            className="textarea"
+                            rows={2}
+                            value={editTakeawayVal}
+                            onChange={(e) => setEditTakeawayVal(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingErrId(null);
+                              } else if (
+                                e.key === 'Enter' &&
+                                (e.ctrlKey || e.metaKey) &&
+                                !e.nativeEvent.isComposing &&
+                                !savingErrEdit
+                              ) {
+                                e.preventDefault();
+                                void handleSaveErrNote(item.id);
+                              }
+                            }}
+                            data-testid={`err-takeaway-input-${item.id}`}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingErrId(null)}>
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={savingErrEdit}
+                            data-testid={`err-save-note-btn-${item.id}`}
+                            onClick={() => void handleSaveErrNote(item.id)}
+                          >
+                            {savingErrEdit ? '保存中…' : '保存笔记'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="callout-danger" style={{ fontSize: 12.5 }}>
+                          <strong>我的错因：</strong><MathText text={item.my_mistake} />
+                        </div>
+                        <div className="callout-verified" style={{ fontSize: 12.5 }}>
+                          <strong>要点总结：</strong><MathText text={item.key_takeaway} />
+                        </div>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -898,7 +1093,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     return (
       <>
         {tutorTopTabs}
-        <div className="desk-split">
+        <div key="sub-plan" className="desk-split hk-stage-swap">
         <div className="pane-intent">
           <div className="pane-intent-scroll">
             <div>
@@ -909,11 +1104,32 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
             <div className="pane-section-div">
               <label className="field-label">计划标题</label>
-              <input className="input" value={planTitle} onChange={(e) => setPlanTitle(e.target.value)} />
+              <input
+                className="input"
+                value={planTitle}
+                onChange={(e) => setPlanTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !creatingPlan) {
+                    e.preventDefault();
+                    void handleCreatePlan();
+                  }
+                }}
+              />
             </div>
             <div>
               <label className="field-label">7 日验收目标</label>
-              <textarea className="textarea" rows={4} value={planGoal} onChange={(e) => setPlanGoal(e.target.value)} />
+              <textarea
+                className="textarea"
+                rows={4}
+                value={planGoal}
+                onChange={(e) => setPlanGoal(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !creatingPlan) {
+                    e.preventDefault();
+                    void handleCreatePlan();
+                  }
+                }}
+              />
             </div>
           </div>
           <div className="pane-sticky-cta">
@@ -938,6 +1154,11 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 {errorMsg}
               </div>
             )}
+            {planNotice && (
+              <div className="callout-verified hk-stage-swap" style={{ marginBottom: 12, fontSize: 12.5 }}>
+                {planNotice}
+              </div>
+            )}
             <div className="paper-folio-sheet">
               <h2 className="serif-heading" style={{ margin: '0 0 14px', fontSize: 19 }}>可执行 7 日复习档案</h2>
               {studyPlans.length === 0 ? (
@@ -952,7 +1173,18 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         <div className="serif-heading" style={{ fontWeight: 700, fontSize: 16.5 }}>{pl.title}</div>
                         <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>{pl.goal}</div>
                       </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <CopyActionBtn
+                          getText={() =>
+                            [
+                              `【7日复习计划】${pl.title}`,
+                              `【目标】${pl.goal}`,
+                              ...pl.days.map((d) => `${d.day}｜${d.focus}：${d.task}（验收：${d.checkpoint}）`),
+                            ].join('\n')
+                          }
+                          label="复制计划"
+                          compact
+                        />
                         {pl.ics_artifact && (
                           <a
                             href={resolveApiUrl(pl.ics_artifact.download_url)}
@@ -974,6 +1206,38 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           >
                             <IconDownloadBox size={13} /> 导出计划表
                           </a>
+                        )}
+                        {confirmDeletePlanId === pl.id ? (
+                          <span className="hk-inline-confirm">
+                            <button
+                              type="button"
+                              className="btn btn-danger-soft btn-sm"
+                              onClick={async () => {
+                                setConfirmDeletePlanId(null);
+                                try {
+                                  await apiJson(`/api/tutor/study-plans/${pl.id}`, { method: 'DELETE' });
+                                  setStudyPlans((prev) => prev.filter((x) => x.id !== pl.id));
+                                  onArtifactsChanged();
+                                } catch (err) {
+                                  setErrorMsg(err instanceof Error ? err.message : '删除复习计划失败');
+                                }
+                              }}
+                            >
+                              确认删除
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeletePlanId(null)}>
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-label="删除复习计划"
+                            onClick={() => setConfirmDeletePlanId(pl.id)}
+                          >
+                            <IconTrashClean size={14} color="var(--seal)" />
+                          </button>
                         )}
                       </div>
                     </div>
@@ -1037,7 +1301,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         </div>
       </div>
 
-      <div className="desk-split">
+      <div key="sub-solve" className="desk-split hk-stage-swap">
         {/* Left Intent Column: Minimalist Hairline Sections + Sticky Primary CTA */}
         <div className={`pane-intent ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
           <div className="pane-intent-scroll">
@@ -1172,7 +1436,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     setMobilePane('stage');
                     void handleSolve();
@@ -1192,8 +1456,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         height: 66,
                         borderRadius: 8,
                         overflow: 'hidden',
-                        border: '1px solid #cbd5e1',
-                        background: '#f8fafc',
+                        border: '1px solid var(--border-strong)',
+                        background: 'var(--bg-subtle)',
                       }}
                     >
                       <img src={src} alt={`草稿图 ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -1252,7 +1516,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 }}
                 onChange={(e) => setStudentAttempt(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     setMobilePane('stage');
                     void handleSolve();
@@ -1301,7 +1565,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       value={quickExpr}
                       onChange={(e) => setQuickExpr(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                           e.preventDefault();
                           void handleQuickVerify();
                           if (!quickExpr.includes('=')) setActivePlotExpr(quickExpr);
@@ -1332,20 +1596,32 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           </div>
 
           <div className="pane-sticky-cta">
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ width: '100%', padding: '9px 14px' }}
-              onClick={() => {
-                setMobilePane('stage');
-                handleSolve();
-              }}
-              disabled={isStreaming || (!question.trim() && draftImages.length === 0)}
-              data-testid="btn-tutor-solve"
-            >
-              <IconFunctionCurve size={15} />
-              {isStreaming ? '正在解答…' : '开始解答'}
-            </button>
+            {isStreaming ? (
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                style={{ width: '100%', padding: '9px 14px' }}
+                onClick={() => solveAbortRef.current?.abort()}
+                data-testid="tutor-stop-btn"
+              >
+                ⏹ 停止解答（保留原草稿）
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: '100%', padding: '9px 14px' }}
+                onClick={() => {
+                  setMobilePane('stage');
+                  void handleSolve();
+                }}
+                disabled={!question.trim() && draftImages.length === 0}
+                data-testid="btn-tutor-solve"
+              >
+                <IconFunctionCurve size={15} />
+                开始解答
+              </button>
+            )}
           </div>
         </div>
 
@@ -1357,6 +1633,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               stageMessage={stageMsg}
               thinkingText={thinkingText}
               errorMessage={errorMsg}
+              stopNote={stopNote}
+              onStop={() => solveAbortRef.current?.abort()}
             />
 
             {/* Interactive Plot Card (only when a plottable curve or science preset is active) */}
@@ -1550,6 +1828,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   {(solution.hints || []).slice(0, unlockedHints).map((h) => (
                     <div
                       key={h.level}
+                      className="hk-stage-swap"
                       style={{
                         padding: '10px 14px',
                         borderRadius: 8,
@@ -1637,7 +1916,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       <input
                         className="input"
                         style={{ flex: 1, minWidth: 220 }}
-                        placeholder="记录出错步骤或原因…"
+                        placeholder={existingErrorEntry ? '补充或修改错因笔记后点击更新…' : '记录出错步骤或原因…'}
                         value={mistakeNote}
                         onChange={(e) => setMistakeNote(e.target.value)}
                         onKeyDown={(e) => {
@@ -1647,16 +1926,28 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           }
                         }}
                       />
-                      <button
-                        type="button"
-                        className="btn btn-surface"
-                        disabled={savingErrorBook}
-                        onClick={handleSaveToErrorBook}
-                        data-testid="btn-save-errorbook"
-                      >
-                        <IconBookmarkPlus size={15} color="var(--accent)" /> {savingErrorBook ? '保存中…' : '收入错题本'}
-                      </button>
-                      {savedToast && <span style={{ fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>{savedToast}</span>}
+                      {existingErrorEntry && !mistakeNote.trim() ? (
+                        <button
+                          type="button"
+                          className="btn btn-surface"
+                          onClick={() => onChangeSubTab('errorbook')}
+                          data-testid="btn-view-in-errorbook"
+                        >
+                          <IconVerifyCheck size={15} color="var(--success)" /> 已在错题本 · 查看
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-surface"
+                          disabled={savingErrorBook}
+                          onClick={handleSaveToErrorBook}
+                          data-testid="btn-save-errorbook"
+                        >
+                          <IconBookmarkPlus size={15} color="var(--accent)" />{' '}
+                          {savingErrorBook ? '保存中…' : existingErrorEntry ? '更新错因笔记' : '收入错题本'}
+                        </button>
+                      )}
+                      {savedToast && <span className="hk-stage-swap" style={{ fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>{savedToast}</span>}
                     </div>
                   </div>
                 </div>
@@ -1713,7 +2004,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         )}
 
                         {picked && (
-                          <div className={isCorrect || !v.options?.length ? 'callout-verified' : 'callout-danger'} style={{ marginTop: 10, fontSize: 12.5 }}>
+                          <div className={`${isCorrect || !v.options?.length ? 'callout-verified' : 'callout-danger'} hk-stage-swap`} style={{ marginTop: 10, fontSize: 12.5 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, marginBottom: 3, flexWrap: 'wrap' }}>
                               {isCorrect || !v.options?.length ? (
                                 <IconVerifyCheck size={14} color="var(--success)" />
@@ -1757,6 +2048,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     {followups.map((f) => (
                       <div
                         key={f.id}
+                        className="hk-stage-swap"
                         style={{
                           alignSelf: f.role === 'user' ? 'flex-end' : 'stretch',
                           maxWidth: f.role === 'user' ? '82%' : '100%',
@@ -1786,9 +2078,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     value={followupInput}
                     onChange={(e) => setFollowupInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                         e.preventDefault();
-                        handleSendFollowup();
+                        void handleSendFollowup();
                       }
                     }}
                     placeholder="对某一步推导有疑问？直接输入继续追问…"

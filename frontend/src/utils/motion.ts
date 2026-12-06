@@ -204,6 +204,13 @@ export function cleanUserFacingText(raw: string | undefined | null): string {
     .trim();
 }
 
+export function isAbortError(err: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  );
+}
+
 export type ThemePreference = 'light' | 'dark' | 'system';
 const THEME_STORAGE_KEY = 'eduforge_theme_pref_v1';
 
@@ -214,7 +221,26 @@ export function getSavedThemePreference(): ThemePreference {
   return 'light';
 }
 
+let systemThemeListenerBound = false;
+
+function bindSystemThemeListener(): void {
+  if (systemThemeListenerBound || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return;
+  }
+  const mql = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSysChange = () => {
+    if (getSavedThemePreference() === 'system') {
+      applyThemePreference('system');
+    }
+  };
+  if (typeof mql.addEventListener === 'function') {
+    mql.addEventListener('change', onSysChange);
+  }
+  systemThemeListenerBound = true;
+}
+
 export function applyThemePreference(pref: ThemePreference): 'light' | 'dark' {
+  bindSystemThemeListener();
   if (typeof window !== 'undefined' && window.localStorage) {
     window.localStorage.setItem(THEME_STORAGE_KEY, pref);
   }
@@ -242,6 +268,13 @@ export function applyThemePreference(pref: ThemePreference): 'light' | 'dark' {
     } else {
       root.dataset.theme = resolved;
     }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent('eduforge:theme-change', {
+        detail: { pref, resolved },
+      })
+    );
   }
   return resolved;
 }

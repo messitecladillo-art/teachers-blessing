@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { HkRoute, HomeTab, LLMStatusSummary } from '../types';
 import { UI_LABELS } from '../utils/i18n';
-import { applyThemePreference, getSavedThemePreference, useAnimatedNumber } from '../utils/motion';
+import { applyThemePreference, getSavedThemePreference, useAnimatedNumber, useAnimatedPresence } from '../utils/motion';
 import { HkScholarAvatar } from './HkAssets';
 
 interface HkTopBarProps {
@@ -42,6 +42,8 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   onOpenCommandPalette,
 }) => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const { mounted: avatarMenuMounted, phase: avatarMenuPhase } = useAnimatedPresence(avatarMenuOpen, 140, false);
+  const avatarBtnRef = useRef<HTMLButtonElement | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof document !== 'undefined' && document.documentElement.dataset.theme) {
       return document.documentElement.dataset.theme === 'dark';
@@ -61,12 +63,35 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   const { value: animatedCredits, pulsing: creditsPulsing } = useAnimatedNumber(rawBalance, 360);
 
   useEffect(() => {
+    const syncFromDom = () => {
+      if (typeof document !== 'undefined' && document.documentElement.dataset.theme) {
+        setIsDark(document.documentElement.dataset.theme === 'dark');
+      }
+    };
+    window.addEventListener('eduforge:theme-change', syncFromDom);
+    let obs: MutationObserver | null = null;
+    if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+      obs = new MutationObserver(syncFromDom);
+      obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+    return () => {
+      window.removeEventListener('eduforge:theme-change', syncFromDom);
+      obs?.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!avatarMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAvatarMenuOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setAvatarMenuOpen(false);
+        avatarBtnRef.current?.focus();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [avatarMenuOpen]);
 
   const toggleTheme = () => {
@@ -224,21 +249,24 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
 
         <div style={{ position: 'relative' }}>
           <button
+            ref={avatarBtnRef}
             type="button"
             aria-label="用户账户与设置"
+            aria-haspopup="menu"
+            aria-expanded={avatarMenuOpen}
             style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', display: 'flex', borderRadius: '999px' }}
             onClick={() => setAvatarMenuOpen((v) => !v)}
           >
             <HkScholarAvatar size={34} />
           </button>
 
-          {avatarMenuOpen && (
+          {avatarMenuMounted && (
             <>
               <div
                 style={{ position: 'fixed', inset: 0, zIndex: 55 }}
                 onClick={() => setAvatarMenuOpen(false)}
               />
-              <div className="hk-popover-menu right" style={{ minWidth: 215 }}>
+              <div role="menu" className={`hk-popover-menu right ${avatarMenuPhase}`} style={{ minWidth: 215 }}>
                 <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-hairline)', marginBottom: 4 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>知学研习者</div>
                   <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>

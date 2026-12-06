@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson } from '../services/api';
 import { TelemetrySummary } from '../types';
-import { cleanUserFacingText, useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, useAnimatedNumber, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import {
   IconCloseX,
   IconVerifyCheck,
@@ -34,53 +35,94 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
   const [data, setData] = useState<TelemetryResp | null>(null);
   const [purging, setPurging] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'restore' | 'purge' | null>(null);
+  const [notice, setNotice] = useState('');
+  const [noticeSeq, setNoticeSeq] = useState(0);
+  const [errorMsg, setErrorMsg] = useState('');
+  useAutoDismiss(notice, () => setNotice(''), 4000, noticeSeq);
+
+  const tel = data?.telemetry;
+  const { value: animTotalArts } = useAnimatedNumber(tel?.total_artifacts ?? 0, 280);
+  const { value: animPassRate } = useAnimatedNumber(Math.round(tel?.verification_pass_rate ?? 100), 280);
+  const { value: animRevRate } = useAnimatedNumber(Math.round(tel?.human_revision_rate ?? 0), 280);
 
   useEffect(() => {
     if (!open) {
       setConfirmAction(null);
       return;
     }
+    setNotice('');
+    setErrorMsg('');
     apiJson<TelemetryResp>('/api/system/telemetry').then(setData).catch(() => {});
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
   const handlePurge = async (restoreShowcase: boolean) => {
     setPurging(true);
+    setNotice('');
+    setErrorMsg('');
     try {
       await apiJson(`/api/system/privacy/purge?restore_showcase=${restoreShowcase}`, { method: 'POST' });
       const fresh = await apiJson<TelemetryResp>('/api/system/telemetry');
       setData(fresh);
       onPurged();
+      setNotice(
+        restoreShowcase
+          ? '✓ 已重置并恢复全套示范课程与样本文件'
+          : '✓ 已彻底清除全部本机保存记录与生成文件'
+      );
+      setNoticeSeq((n) => n + 1);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '数据清理操作失败，请稍后重试');
     } finally {
       setPurging(false);
     }
   };
 
-  const tel = data?.telemetry;
   const bench = data?.survey_benchmarks;
 
-  return (
+  return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="survey-insights-modal">
-      <div className={`modal-panel ${phase}`} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`modal-panel ${phase}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="survey-insights-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
+            <h2 id="survey-insights-modal-title" style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
               使用统计与本地数据管理
             </h2>
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
               实时汇总学习与备课产出，随时导出或一键清理本机记录
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭问卷面板" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭统计面板" onClick={onClose}>
             <IconCloseX size={20} />
           </button>
         </div>
+
+        {errorMsg && (
+          <div className="callout-danger hk-stage-swap" style={{ marginBottom: 14, fontSize: 12.5 }}>
+            {errorMsg}
+          </div>
+        )}
+        {notice && (
+          <div className="callout-verified hk-stage-swap" style={{ marginBottom: 14, fontSize: 12.5 }}>
+            {notice}
+          </div>
+        )}
 
         {/* Live Telemetry Cards */}
         <div
@@ -94,21 +136,21 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
           <div className="card-compact" style={{ background: 'var(--accent-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>已生成文件</div>
             <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--accent)', marginTop: 4 }} className="mono-num">
-              {tel?.total_artifacts ?? 0}
+              {animTotalArts}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>课件 / 教案 / 试卷 / 导图</div>
           </div>
           <div className="card-compact" style={{ background: 'var(--success-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>计算与版式核对率</div>
             <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--success)', marginTop: 4 }} className="mono-num">
-              {tel?.verification_pass_rate ?? 100}%
+              {animPassRate}%
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>自动验算与排版检查</div>
           </div>
           <div className="card-compact" style={{ background: 'var(--warn-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>人工修订比例</div>
             <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--warn)', marginTop: 4 }} className="mono-num">
-              {tel?.human_revision_rate ?? 0}%
+              {animRevRate}%
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>支持逐段与画布修改</div>
           </div>
@@ -162,7 +204,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
                 </div>
                 <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-subtle)' }}>
                   <div style={{ fontWeight: 700, fontSize: 13 }}>知学教研尊享</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--ink-primary)', margin: '4px 0' }}>¥69/月</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--ink-primary)', margin: '4px 0' }}>¥69/学期</div>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>日常答疑免扣积分 + 6,000 课程与诊断积分</div>
                 </div>
               </div>
@@ -264,6 +306,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -1,7 +1,16 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson } from '../services/api';
 import { BillingSummary, LLMStatusSummary, LearnerWeakTopic, TeacherPreferences } from '../types';
-import { cleanUserFacingText, useAnimatedNumber, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import {
+  ThemePreference,
+  applyThemePreference,
+  cleanUserFacingText,
+  getSavedThemePreference,
+  useAnimatedNumber,
+  useAnimatedPresence,
+  useAutoDismiss,
+} from '../utils/motion';
 import { IconCloseX } from './EduIcons';
 import { HkScholarAvatar } from './HkAssets';
 
@@ -34,6 +43,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     preferred_difficulty: '阶梯递进',
   });
   const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [themePref, setThemePref] = useState<ThemePreference>(() => getSavedThemePreference());
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [noticeSeq, setNoticeSeq] = useState(0);
@@ -71,6 +81,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     if (!open) return;
     setNotice('');
     setErrorMsg('');
+    setThemePref(getSavedThemePreference());
     apiJson<{ weak_topics: LearnerWeakTopic[]; preferences: TeacherPreferences }>('/api/agent/memory')
       .then((res) => {
         setWeakTopics(res.weak_topics || []);
@@ -89,14 +100,23 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    const syncPref = () => setThemePref(getSavedThemePreference());
+    window.addEventListener('eduforge:theme-change', syncPref);
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('eduforge:theme-change', syncPref);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [open, onClose]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
   const savePrefs = async (next: TeacherPreferences) => {
     setSaving(true);
@@ -176,7 +196,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose}>
       <div
         className={`hk-settings-split modal-panel ${phase}`}
@@ -253,6 +273,45 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
           <div key={tab} className="hk-stage-swap">
           {tab === 'general' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>界面外观模式</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    实时同步工作台、互动板书与函数三维几何画板配色
+                  </div>
+                </div>
+                <div
+                  className="hk-segmented"
+                  style={{
+                    '--seg-count': 3,
+                    '--seg-index': themePref === 'light' ? 0 : themePref === 'dark' ? 1 : 2,
+                  } as React.CSSProperties}
+                  data-testid="settings-theme-segmented"
+                >
+                  {(
+                    [
+                      { id: 'light', label: '浅色' },
+                      { id: 'dark', label: '深色' },
+                      { id: 'system', label: '跟随系统' },
+                    ] as { id: ThemePreference; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`hk-segmented-btn ${themePref === opt.id ? 'active' : ''}`}
+                      style={{ padding: '5px 12px', fontSize: 12.5 }}
+                      onClick={() => {
+                        setThemePref(opt.id);
+                        applyThemePreference(opt.id);
+                      }}
+                      data-testid={`settings-theme-${opt.id}`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 14 }}>对话与薄弱点记忆</div>
@@ -567,6 +626,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

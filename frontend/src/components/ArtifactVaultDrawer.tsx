@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { handleSafeDownload, resolveApiUrl } from '../services/api';
 import { ArtifactItem } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
@@ -75,16 +76,17 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         if (query) {
-          e.preventDefault();
           setQuery('');
         } else {
           onClose();
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose, query]);
 
   const filteredArtifacts = useMemo(() => {
@@ -114,11 +116,17 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
     return () => window.clearTimeout(timer);
   }, [confirmDeleteId]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div className={`drawer-backdrop ${phase}`} onClick={onClose} data-testid="artifact-vault-drawer">
-      <div className={`drawer-panel ${phase}`} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`drawer-panel ${phase}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="artifact-vault-drawer-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div
           style={{
             padding: '18px 22px',
@@ -129,7 +137,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
           }}
         >
           <div>
-            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>已生成文件</h3>
+            <h3 id="artifact-vault-drawer-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>已生成文件</h3>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
               随时下载或管理保存的课件、教案、试卷与导图
             </div>
@@ -212,7 +220,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
               </button>
             </div>
           ) : (
-            <div key={catFilter} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div key={`${catFilter}-${Boolean(query.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {filteredArtifacts.map((art) => {
                 const meta = categoryMeta(art.category);
                 const isConfirming = confirmDeleteId === art.id;
@@ -328,6 +336,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -23,14 +23,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.4"
+        aria-label="版本更新 · v7.5"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.4</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.4 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.5</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.5 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -39,21 +39,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 函数与三维几何画板深色模式适配与双击视角复位</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 解题答疑随时停止恢复、错题笔记原地编辑与复习计划复制</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              平面函数、循环群、三维曲面及动力系统画布全面跟随深浅色主题无缝切换，告别深色下的刺眼白底；三维画布支持双击一键复位视角，条件概率与立体构型表达更直观。
+              分步答疑过程中可随时停止解答并无损恢复输入草稿与上一份解析；已收录错题自动识别防重，错题本支持原地编辑错因与要点总结，7 日复习计划支持一键复制全文或移除。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 首页拖拽传讲义、随时停止建课与全局快捷键速查</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 学科速查表页内查找定位与学习动态月历交互升级</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              首页打造课程与即时协助输入框均支持直接拖入文档导入，建课过程中可随时停止并保留输入草稿；按下 <kbd className="mono-num">?</kbd> 或在 <kbd className="mono-num">Ctrl+K</kbd> 底部可随时打开全局快捷键指南。
+              多栏学科速查表新增页内关键词实时筛选、章节胶囊一键速跳与深色高对比荧光标签；学习动态月历支持薄弱点组卷防连点保护、弹性勾选动效与键盘方向选日。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 课件窄屏横向缩略图条、试卷选项原地精修与自动存稿</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 浅色 / 深色 / 跟随系统三态实时同步与全站无障碍细节</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课件工坊在平板与窄窗口下自动切换为紧凑横向缩略图胶片条，换肤或重写单页前自动保存未存文字；试卷编辑支持逐项修改选择题选项，学科专题弹窗支持一键复制核心要点。
+              设置中心新增浅色、深色与跟随系统三态切换并与顶栏及几何画板实时联动；头像菜单、文件抽屉与数据统计面板全面补齐丝滑过渡、清理确认回执与键盘焦点保护。
             </div>
           </div>
 

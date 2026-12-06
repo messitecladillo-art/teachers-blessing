@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
 import { CheatsheetData, CourseRecord } from '../types';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { HkIcon } from '../components/HkAssets';
+import { smoothScrollBehavior } from '../utils/motion';
 
 interface HkCheatsheetViewProps {
   course: CourseRecord | null;
@@ -96,14 +97,47 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   const [topicInput, setTopicInput] = useState(initialTopic);
   const [generating, setGenerating] = useState(false);
   const [sheetRevision, setSheetRevision] = useState(0);
+  const [filterQuery, setFilterQuery] = useState('');
+  const [flashSecIdx, setFlashSecIdx] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const reqIdRef = useRef(0);
+  const secRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const filteredSections = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    const rawSections = data.sections || [];
+    if (!q) return rawSections.map((sec, origIdx) => ({ sec, origIdx }));
+    return rawSections
+      .map((sec, origIdx) => {
+        const secTitleHit = (sec.title || '').toLowerCase().includes(q) || (sec.badge || '').toLowerCase().includes(q);
+        if (secTitleHit) return { sec, origIdx };
+        const matchedItems = (sec.items || []).filter(
+          (it) =>
+            (it.term || '').toLowerCase().includes(q) ||
+            (it.formula_or_rule || '').toLowerCase().includes(q) ||
+            (it.trap_note || '').toLowerCase().includes(q)
+        );
+        if (!matchedItems.length) return null;
+        return { sec: { ...sec, items: matchedItems }, origIdx };
+      })
+      .filter((x): x is { sec: CheatsheetData['sections'][number]; origIdx: number } => Boolean(x));
+  }, [data.sections, filterQuery]);
 
   useEffect(() => {
     reqIdRef.current += 1;
     setGenerating(false);
     setSelectedCourse(course);
     setFocusUnit(null);
+    setFilterQuery('');
     setErrorMsg('');
     if (hasSections(initialData)) {
       setData(initialData);
@@ -268,6 +302,33 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               }}
             />
           )}
+          <div className="hk-input-clear-wrap" style={{ width: 176 }}>
+            <input
+              className="input"
+              style={{ width: '100%', height: 34, borderRadius: 999, padding: '0 28px 0 12px', fontSize: 12.5 }}
+              placeholder="页内查找公式/概念…"
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && filterQuery) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFilterQuery('');
+                }
+              }}
+              data-testid="cheatsheet-filter-input"
+            />
+            {filterQuery && (
+              <button
+                type="button"
+                className="hk-input-clear-btn"
+                aria-label="清空页内查找"
+                onClick={() => setFilterQuery('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
           <div
             className="hk-segmented"
             style={{ '--seg-count': 2, '--seg-index': cols === 2 ? 0 : 1 } as React.CSSProperties}
@@ -319,6 +380,36 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
         </div>
       )}
 
+      {!filterQuery.trim() && (data.sections || []).length >= 2 && (
+        <div
+          className="no-print"
+          style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}
+          aria-label="章节快速跳转"
+        >
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>章节速跳：</span>
+          {(data.sections || []).map((sec, sIdx) => (
+            <button
+              key={sIdx}
+              type="button"
+              className="hk-chip-btn"
+              style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+              onClick={() => {
+                secRefs.current[sIdx]?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                setFlashSecIdx(sIdx);
+                if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+                flashTimerRef.current = window.setTimeout(() => {
+                  flashTimerRef.current = null;
+                  setFlashSecIdx(null);
+                }, 1200);
+              }}
+              data-testid={`cheatsheet-jump-${sIdx}`}
+            >
+              {sec.title}
+            </button>
+          ))}
+        </div>
+      )}
+
       {errorMsg && (
         <div className="callout-danger no-print" style={{ marginBottom: 14, fontSize: 13 }}>
           {errorMsg}
@@ -352,9 +443,25 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
           </span>
         </div>
 
-        <div className="hk-cheatsheet-cols" data-cols={cols}>
-          {(data.sections || []).map((sec, sIdx) => (
-            <div key={sIdx} className="hk-cheatsheet-card">
+        {filteredSections.length === 0 ? (
+          <div className="hk-stage-swap no-print" style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)', marginBottom: 8 }}>
+              本页未找到包含「{filterQuery.trim()}」的公式或要点
+            </div>
+            <button type="button" className="btn btn-surface btn-sm" onClick={() => setFilterQuery('')}>
+              清空页内查找
+            </button>
+          </div>
+        ) : (
+        <div key={Boolean(filterQuery.trim()) ? 'filtered' : 'all'} className="hk-cheatsheet-cols hk-stage-swap" data-cols={cols}>
+          {filteredSections.map(({ sec, origIdx }) => (
+            <div
+              key={origIdx}
+              ref={(el) => {
+                secRefs.current[origIdx] = el;
+              }}
+              className={`hk-cheatsheet-card ${flashSecIdx === origIdx ? 'flash-target' : ''}`}
+            >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-hairline)', paddingBottom: 8, marginBottom: 10 }}>
                 <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>
                   <MathText text={sec.title} inline />
@@ -366,19 +473,20 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
                 {(sec.items || []).map((it, iIdx) => (
                   <div key={iIdx} style={{ fontSize: 13 }}>
                     <div
+                      className={it.highlight_color === 'yellow' ? 'hk-cs-term-yellow' : undefined}
                       style={{
                         display: 'inline-block',
                         fontWeight: 700,
                         marginBottom: 4,
                         padding: '1px 6px',
                         borderRadius: 5,
-                        background:
-                          it.highlight_color === 'blue'
-                            ? 'var(--accent-soft)'
-                            : it.highlight_color === 'yellow'
-                            ? 'var(--marker-yellow)'
-                            : 'var(--bg-muted)',
-                        color: 'var(--ink-primary)',
+                        ...(it.highlight_color === 'yellow'
+                          ? {}
+                          : {
+                              background:
+                                it.highlight_color === 'blue' ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                              color: 'var(--ink-primary)',
+                            }),
                       }}
                     >
                       <MathText text={it.term} inline />
@@ -397,6 +505,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             </div>
           ))}
         </div>
+        )}
       </div>
     </div>
   );

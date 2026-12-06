@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core.database import get_conn, log_telemetry, new_id, upsert_artifact
+from core.database import delete_artifact, get_conn, list_artifacts, log_telemetry, new_id, upsert_artifact
 from core.llm_gateway import call_llm, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.credits_engine import consume_action_credits
@@ -128,7 +128,9 @@ class PlotSurface3DRequest(BaseModel):
 
 
 class ErrorBookMasteryUpdate(BaseModel):
-    mastery_level: int
+    mastery_level: int | None = None
+    my_mistake: str | None = None
+    key_takeaway: str | None = None
 
 
 class ErrorBookCreate(BaseModel):
@@ -349,12 +351,36 @@ async def plot_surface_3d_endpoint(req: PlotSurface3DRequest) -> dict[str, Any]:
 
 @router.patch("/error-book/{item_id}")
 async def update_error_book_mastery(item_id: str, body: ErrorBookMasteryUpdate) -> dict[str, Any]:
-    lvl = max(1, min(3, int(body.mastery_level)))
     with get_conn() as conn:
-        cur = conn.execute("UPDATE error_book SET mastery_level = ? WHERE id = ?", (lvl, item_id))
-    if cur.rowcount == 0:
-        raise HTTPException(status_code=404, detail="错题记录不存在")
-    return {"ok": True, "mastery_level": lvl}
+        row = conn.execute("SELECT * FROM error_book WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="错题记录不存在")
+        lvl = (
+            max(1, min(3, int(body.mastery_level)))
+            if body.mastery_level is not None
+            else int(row["mastery_level"] or 1)
+        )
+        next_mistake = (
+            body.my_mistake.strip()
+            if body.my_mistake is not None
+            else str(row["my_mistake"] or "")
+        )
+        next_takeaway = (
+            body.key_takeaway.strip()
+            if body.key_takeaway is not None
+            else str(row["key_takeaway"] or "")
+        )
+        conn.execute(
+            "UPDATE error_book SET mastery_level = ?, my_mistake = ?, key_takeaway = ? WHERE id = ?",
+            (lvl, next_mistake, next_takeaway, item_id),
+        )
+        updated = conn.execute("SELECT * FROM error_book WHERE id = ?", (item_id,)).fetchone()
+    entry = dict(updated)
+    try:
+        entry["solution"] = json.loads(entry.pop("solution_json") or "{}")
+    except Exception:
+        entry["solution"] = {}
+    return {"ok": True, "mastery_level": lvl, "item": entry}
 
 
 @router.get("/error-book")
@@ -552,10 +578,30 @@ async def delete_error_book_item(item_id: str) -> dict[str, Any]:
 async def list_study_plans() -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM study_plans ORDER BY created_at DESC").fetchall()
+    tutor_arts = list_artifacts("tutor")
+    art_by_id = {a["id"]: a for a in tutor_arts}
+    ics_by_plan: dict[str, dict[str, Any]] = {}
+    docx_by_plan: dict[str, dict[str, Any]] = {}
+    for a in tutor_arts:
+        pid = str((a.get("meta") or {}).get("plan_id") or "")
+        if not pid:
+            continue
+        if a.get("category") == "ics" and pid not in ics_by_plan:
+            ics_by_plan[pid] = a
+        elif a.get("category") in ("docx_lesson", "docx_plan") and pid not in docx_by_plan:
+            docx_by_plan[pid] = a
     plans = []
     for r in rows:
         d = dict(r)
         d["days"] = json.loads(d.pop("days_json") or "[]")
+        pid = str(d.get("id") or "")
+        ics_id = str(d.get("ics_artifact_id") or "")
+        ics_art = art_by_id.get(ics_id) or ics_by_plan.get(pid)
+        docx_art = docx_by_plan.get(pid)
+        if ics_art:
+            d["ics_artifact"] = ics_art
+        if docx_art:
+            d["docx_artifact"] = docx_art
         plans.append(d)
     return {"ok": True, "plans": plans}
 
@@ -657,10 +703,15 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
 @router.delete("/study-plans/{plan_id}")
 async def delete_study_plan_endpoint(plan_id: str) -> dict[str, Any]:
     with get_conn() as conn:
-        cur = conn.execute("DELETE FROM study_plans WHERE id = ?", (plan_id,))
+        row = conn.execute("SELECT ics_artifact_id FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="学习计划不存在")
+        ics_id = str(row["ics_artifact_id"] or "")
+        conn.execute("DELETE FROM study_plans WHERE id = ?", (plan_id,))
         conn.execute("DELETE FROM calendar_tasks WHERE plan_id = ?", (plan_id,))
-    if cur.rowcount == 0:
-        raise HTTPException(status_code=404, detail="学习计划不存在")
+    for a in list_artifacts("tutor"):
+        if a["id"] == ics_id or str((a.get("meta") or {}).get("plan_id") or "") == plan_id:
+            delete_artifact(a["id"])
     return {"ok": True, "plan_id": plan_id}
 
 

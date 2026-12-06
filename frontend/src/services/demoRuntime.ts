@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v74';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v75';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +80,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v7.4';
+      snapshotCache.system_status.version = 'v7.5';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.4' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.5' };
     }
   }
 
@@ -2491,7 +2491,7 @@ function createOfflineStudyPlanRecord(
   const docxArtifact: Record<string, unknown> = {
     id: docxId,
     title: `计划表：${planTitleStr}`,
-    category: 'docx_plan',
+    category: 'docx_lesson',
     module: 'tutor',
     filename: `${planTitleStr}.docx`,
     file_path: '',
@@ -2664,9 +2664,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.1' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.5' });
     const billing = loadDemoBilling();
-    st.version = 'v7.1';
+    st.version = 'v7.5';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -3527,81 +3527,56 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   }
 
   if (path === '/api/tutor/study-plans' && method === 'GET') {
-    return { ok: true, plans: cloneJson(state.study_plans) } as T;
+    const enriched = state.study_plans.map((p) => {
+      const pid = String(p.id || '');
+      const icsId = String(p.ics_artifact_id || '');
+      const icsArt =
+        p.ics_artifact ||
+        state.artifacts.find(
+          (a) =>
+            a.id === icsId ||
+            (a.category === 'ics' && String((a.meta as { plan_id?: string } | undefined)?.plan_id || '') === pid)
+        );
+      const docxArt =
+        p.docx_artifact ||
+        state.artifacts.find(
+          (a) =>
+            (a.category === 'docx_lesson' || a.category === 'docx_plan') &&
+            String((a.meta as { plan_id?: string } | undefined)?.plan_id || '') === pid
+        );
+      return {
+        ...cloneJson(p),
+        ...(icsArt ? { ics_artifact: cloneJson(icsArt) } : {}),
+        ...(docxArt ? { docx_artifact: cloneJson(docxArt) } : {}),
+      };
+    });
+    return { ok: true, plans: enriched } as T;
   }
   if (path === '/api/tutor/study-plans' && method === 'POST') {
-    const pid = makeId('pln');
     const topics = (body.weak_topics as string[]) || [String(body.title || '专项突破')];
     const mins = Number(body.daily_minutes || 35);
-    const phases = [
-      '概念溯源与边界梳理',
-      '核心例题脱稿复演',
-      '同型变式专项巩固',
-      '跨知识点结构串联',
-      '错题二次闭卷复测',
-      '限时微测综合检验',
-      '学转教微格讲授复盘',
-    ];
-    const days = phases.map((ph, idx) => ({
-      day: `第 ${idx + 1} 天`,
-      focus: `${topics[idx % topics.length]} · ${ph}`,
-      task: '先默写核心前提再完成对应巩固任务',
-      minutes: mins,
-      checkpoint: '步骤无跳步且特例检验通过',
-    }));
-    const nowSec = Date.now() / 1000;
-    const planTitleStr = String(body.title || '7日学习计划');
-    const icsId = makeId('art');
-    const icsArtifact = {
-      id: icsId,
-      title: `日程：${planTitleStr}`,
-      category: 'ics',
-      module: 'tutor',
-      filename: `${planTitleStr}.ics`,
-      file_path: '',
-      mime_type: 'text/calendar',
-      size_bytes: 2048,
-      verified_status: 'verified',
-      revision_count: 0,
-      download_url: `/api/artifacts/${icsId}/download`,
-      created_at: nowSec,
-      updated_at: nowSec,
-      meta: { plan_id: pid },
-    };
-    state.artifacts.unshift(icsArtifact);
-    const plan = {
-      id: pid,
-      title: planTitleStr,
+    const created = createOfflineStudyPlanRecord(state, {
+      title: String(body.title || '7日学习计划'),
       goal: String(body.goal || ''),
-      days,
-      ics_artifact_id: icsId,
-      ics_artifact: icsArtifact,
-    };
-    state.study_plans.unshift(plan);
-    const today = new Date();
-    days.forEach((d, idx) => {
-      const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + idx);
-      const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-      state.calendar_tasks.push({
-        id: makeId('ctsk'),
-        date_str: iso,
-        title: d.focus,
-        course_title: plan.title,
-        subject: topics[0] || '',
-        minutes: mins,
-        completed: false,
-        plan_id: pid,
-        created_at: nowSec + idx * 0.001,
-      });
+      subject: topics[0] || '高中数学',
+      topics,
+      dailyMinutes: mins,
     });
     persistState();
-    return { ok: true, plan } as T;
+    return { ok: true, plan: cloneJson(created.plan) } as T;
   }
   const studyPlanDelMatch = path.match(/^\/api\/tutor\/study-plans\/([^/]+)$/);
   if (studyPlanDelMatch && method === 'DELETE') {
     const pid = decodeURIComponent(studyPlanDelMatch[1]);
+    const removed = state.study_plans.find((p) => p.id === pid);
+    const removedIcsId = String(removed?.ics_artifact_id || '');
     state.study_plans = state.study_plans.filter((p) => p.id !== pid);
     state.calendar_tasks = state.calendar_tasks.filter((t) => t.plan_id !== pid);
+    state.artifacts = state.artifacts.filter(
+      (a) =>
+        a.id !== removedIcsId &&
+        String((a.meta as { plan_id?: string } | undefined)?.plan_id || '') !== pid
+    );
     persistState();
     return { ok: true, plan_id: pid } as T;
   }
@@ -3647,11 +3622,25 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   if (errItemMatch && (method === 'PATCH' || method === 'DELETE')) {
     const eid = decodeURIComponent(errItemMatch[1]);
     if (method === 'PATCH') {
-      const lvl = Math.max(1, Math.min(3, Number(body.mastery_level || 2)));
       const item = state.error_book.find((x) => x.id === eid);
-      if (item) item.mastery_level = lvl;
+      if (item) {
+        if (body.mastery_level !== undefined && body.mastery_level !== null) {
+          item.mastery_level = Math.max(1, Math.min(3, Number(body.mastery_level || 2)));
+        }
+        if (typeof body.my_mistake === 'string') {
+          item.my_mistake = body.my_mistake.trim();
+        }
+        if (typeof body.key_takeaway === 'string') {
+          item.key_takeaway = body.key_takeaway.trim();
+          item.takeaway = body.key_takeaway.trim();
+        }
+      }
       persistState();
-      return { ok: true, mastery_level: item?.mastery_level || lvl } as T;
+      return {
+        ok: true,
+        mastery_level: Number(item?.mastery_level || body.mastery_level || 1),
+        item: item ? cloneJson(item) : null,
+      } as T;
     }
     if (method === 'DELETE') {
       state.error_book = state.error_book.filter((x) => x.id !== eid);
@@ -5902,8 +5891,25 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
         icsLines.push('END:VCALENDAR');
         content = icsLines.join('\r\n');
       } else if (art) {
+        const planId = String(art.meta?.plan_id || '');
+        const pl = planId
+          ? ((state.study_plans.find((p) => p.id === planId) || snap.study_plans.find((p) => p.id === planId)) as
+              | { title?: string; goal?: string; days?: { day: string; focus: string; task: string; minutes: number; checkpoint?: string }[] }
+              | undefined)
+          : undefined;
         filename = `${String(art.filename || art.title || 'demo_export').replace(/\.[^.]+$/, '')}_演示版.md`;
-        content = `# ${art.title || '导出内容'}\n\n在在线静态演示模式下，系统已为您导出清晰文稿预览版。\n`;
+        if (pl?.days?.length) {
+          content = [
+            `# ${pl.title || art.title || '7日复习打卡表'}`,
+            '',
+            `- **验收目标**：${pl.goal || '系统突破核心薄弱专题'}`,
+            '',
+            ...pl.days.map((d) => `- [ ] **${d.day}｜${d.focus}**（${d.minutes} 分钟）：${d.task}${d.checkpoint ? `｜验收：${d.checkpoint}` : ''}`),
+            '',
+          ].join('\n');
+        } else {
+          content = `# ${art.title || '导出内容'}\n\n在在线静态演示模式下，系统已为您导出清晰文稿预览版。\n`;
+        }
       }
     }
   }

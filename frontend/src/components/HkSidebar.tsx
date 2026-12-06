@@ -138,7 +138,19 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
           {/* Featured Studio Highlights (always visible by default) */}
           <div>
-            <div className="hk-sidebar-section-label" onClick={() => setStudiosExpanded((v) => !v)}>
+            <div
+              className="hk-sidebar-section-label"
+              role="button"
+              tabIndex={0}
+              aria-expanded={studiosExpanded}
+              onClick={() => setStudiosExpanded((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setStudiosExpanded((v) => !v);
+                }
+              }}
+            >
               <span>{t.navStudiosTitle}</span>
               <span className={`hk-chevron-rot ${studiosExpanded ? 'open' : ''}`} style={{ fontSize: 11 }}>
                 ▸
@@ -211,20 +223,32 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
           {/* Recent Activity */}
           <div>
-            <div className="hk-sidebar-section-label" onClick={() => setRecentExpanded((v) => !v)}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <div className="hk-sidebar-section-label" style={{ cursor: 'default' }}>
+              <button
+                type="button"
+                aria-expanded={recentExpanded}
+                onClick={() => setRecentExpanded((v) => !v)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  color: 'inherit',
+                  font: 'inherit',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
                 <span>{t.recentActivity}</span>
                 <span className={`hk-chevron-rot ${recentExpanded ? 'open' : ''}`} style={{ fontSize: 10 }}>
                   ▸
                 </span>
-              </span>
+              </button>
               <button
                 type="button"
                 className={`hk-section-link ${route === 'history' ? 'active' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleNav('history');
-                }}
+                onClick={() => handleNav('history')}
               >
                 {t.viewAllHistory} ›
               </button>

@@ -927,6 +927,7 @@ export const App: React.FC = () => {
 
           {route === 'calendar' && (
             <HkLearningFeedView
+              onArtifactsChanged={refreshSystemAndArtifacts}
               onStartRemediationExam={(examId) => {
                 setExternalExamId(examId);
                 setExternalExamView('take');

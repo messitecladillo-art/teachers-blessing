@@ -6,6 +6,7 @@ import { useAutoDismiss } from '../utils/motion';
 
 interface HkLearningFeedViewProps {
   onStartRemediationExam: (examId: string) => void;
+  onArtifactsChanged?: () => void;
 }
 
 const WEEKDAYS_SHORT = ['日', '一', '二', '三', '四', '五', '六'];
@@ -15,7 +16,10 @@ function formatIsoDate(y: number, m0: number, d: number): string {
   return `${y}-${String(m0 + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartRemediationExam }) => {
+export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
+  onStartRemediationExam,
+  onArtifactsChanged,
+}) => {
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0-indexed
@@ -29,10 +33,12 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
   const [newTaskMinutes, setNewTaskMinutes] = useState(30);
   const [addingTask, setAddingTask] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [remediatingKey, setRemediatingKey] = useState<string | null>(null);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
   const [planTopic, setPlanTopic] = useState('导数单调性与含参极值');
   const [feedNotice, setFeedNotice] = useState('');
   const [feedNoticeSeq, setFeedNoticeSeq] = useState(0);
+  const [errorMsg, setErrorMsg] = useState('');
   useAutoDismiss(feedNotice, () => setFeedNotice(''), 3600, feedNoticeSeq);
 
   const loadFeed = async () => {
@@ -70,6 +76,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
     const titleVal = newTaskTitle.trim();
     if (!titleVal || addingTask) return;
     setAddingTask(true);
+    setErrorMsg('');
     try {
       const res = await apiJson<{ task: CalendarTaskItem }>('/api/tutor/calendar-tasks', {
         method: 'POST',
@@ -83,6 +90,8 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
         setCalendarTasks((prev) => [...prev, res.task]);
         setNewTaskTitle('');
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '添加待办失败，请稍后重试');
     } finally {
       setAddingTask(false);
     }
@@ -90,6 +99,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
 
   const toggleTaskDone = async (task: CalendarTaskItem) => {
     const nextDone = !task.completed;
+    setErrorMsg('');
     setCalendarTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: nextDone } : t)));
     try {
       const res = await apiJson<{ task: CalendarTaskItem }>(`/api/tutor/calendar-tasks/${task.id}`, {
@@ -99,22 +109,26 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
       if (res.task) {
         setCalendarTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
       }
-    } catch {
+    } catch (err) {
       setCalendarTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: task.completed } : t)));
+      setErrorMsg(err instanceof Error ? err.message : '更新任务状态失败');
     }
   };
 
   const handleDeleteTask = async (taskId: string) => {
+    setErrorMsg('');
     try {
       await apiJson(`/api/tutor/calendar-tasks/${taskId}`, { method: 'DELETE' });
       setCalendarTasks((prev) => prev.filter((t) => t.id !== taskId));
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '删除待办失败');
     }
   };
 
   const handleGeneratePlan = async () => {
+    if (creatingPlan) return;
     setCreatingPlan(true);
+    setErrorMsg('');
     try {
       const topics = weakTopics.length
         ? weakTopics.slice(0, 3).map((w) => w.topic_tag)
@@ -129,29 +143,39 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
         }),
       });
       await loadFeed();
+      onArtifactsChanged?.();
       setTaskTab('confirmed');
       jumpToToday();
       setFeedNotice('✓ 已生成 7 日学习计划并排入日历');
       setFeedNoticeSeq((n) => n + 1);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成 7 日计划失败');
     } finally {
       setCreatingPlan(false);
     }
   };
 
   const handleQuickRemediation = async (targetTopics?: string[]) => {
+    if (remediatingKey) return;
+    const lockKey = targetTopics && targetTopics.length === 1 ? targetTopics[0] : 'all';
     const chosen =
       targetTopics && targetTopics.length > 0
         ? targetTopics
         : weakTopics.slice(0, 3).map((w) => w.topic_tag);
+    setRemediatingKey(lockKey);
+    setErrorMsg('');
     try {
       const res = await apiJson<{ exam_record?: { id: string }; exam_id?: string }>('/api/agent/memory/remediation-quiz', {
         method: 'POST',
         body: JSON.stringify({ topics: chosen, weak_topics: chosen, count: 4 }),
       });
       const examId = res.exam_record?.id || res.exam_id;
+      onArtifactsChanged?.();
       if (examId) onStartRemediationExam(examId);
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成强化测验失败，请稍后重试');
+    } finally {
+      setRemediatingKey(null);
     }
   };
 
@@ -245,7 +269,10 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                 value={newTaskTitle}
                 onChange={(e) => setNewTaskTitle(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAddTask();
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleAddTask();
+                  }
                 }}
               />
               <select
@@ -296,6 +323,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                       <button
                         type="button"
                         onClick={() => toggleTaskDone(tk)}
+                        aria-pressed={tk.completed}
                         style={{
                           flex: 1,
                           border: 'none',
@@ -303,17 +331,42 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                           padding: 0,
                           textAlign: 'left',
                           cursor: 'pointer',
-                          textDecoration: tk.completed ? 'line-through' : 'none',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
                           color: tk.completed ? 'var(--ink-faint)' : 'var(--ink-primary)',
                         }}
                       >
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>
-                          {tk.completed ? '☑ ' : '☐ '}
-                          {tk.title}
-                        </div>
-                        <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                          {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
-                        </div>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 17,
+                            height: 17,
+                            marginTop: 2,
+                            borderRadius: '999px',
+                            border: tk.completed ? '1.5px solid var(--success)' : '1.5px solid var(--border-strong)',
+                            background: tk.completed ? 'var(--success)' : 'transparent',
+                            color: '#ffffff',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            flexShrink: 0,
+                            transform: tk.completed ? 'scale(1)' : 'scale(0.94)',
+                            transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
+                          }}
+                        >
+                          {tk.completed ? '✓' : ''}
+                        </span>
+                        <span style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, textDecoration: tk.completed ? 'line-through' : 'none' }}>
+                            {tk.title}
+                          </div>
+                          <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                            {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
+                          </div>
+                        </span>
                       </button>
                       {confirmDeleteTaskId === tk.id ? (
                         <span className="hk-inline-confirm">
@@ -449,6 +502,11 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
             </div>
           </div>
 
+          {errorMsg && (
+            <div className="callout-danger hk-stage-swap" style={{ marginBottom: 12, fontSize: 12.5 }}>
+              {errorMsg}
+            </div>
+          )}
           {feedNotice && (
             <div className="callout-verified hk-stage-swap" style={{ marginBottom: 12, fontSize: 12.5 }}>
               {feedNotice}
@@ -473,8 +531,14 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
               {creatingPlan ? '生成中…' : '+ 生成7日学习计划'}
             </button>
             {weakTopics.length > 0 && (
-              <button type="button" className="btn btn-surface btn-sm" onClick={() => handleQuickRemediation()}>
-                薄弱点立刻强化测验
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                disabled={remediatingKey !== null}
+                onClick={() => handleQuickRemediation()}
+                data-testid="feed-remediation-all-btn"
+              >
+                {remediatingKey === 'all' ? '组卷中…' : '薄弱点立刻强化测验'}
               </button>
             )}
           </div>
@@ -499,9 +563,10 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
+                        disabled={remediatingKey !== null}
                         onClick={() => handleQuickRemediation([w.topic_tag])}
                       >
-                        安排专项练习
+                        {remediatingKey === w.topic_tag ? '组卷中…' : '安排专项练习'}
                       </button>
                     </div>
                   ))
@@ -524,8 +589,18 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                     return (
                       <div
                         key={idx}
+                        role={cell.inMonth ? 'button' : undefined}
+                        tabIndex={cell.inMonth ? 0 : -1}
+                        aria-pressed={cell.inMonth ? selected : undefined}
+                        aria-label={cell.inMonth ? `${viewMonth + 1}月${cell.day}日，${dayTasks.length}项任务` : undefined}
                         className={`hk-cal-cell ${!cell.inMonth ? 'muted' : ''} ${cell.isToday ? 'today' : ''} ${selected ? 'selected' : ''}`}
                         onClick={() => cell.inMonth && setSelectedDay(cell.day)}
+                        onKeyDown={(e) => {
+                          if (cell.inMonth && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            setSelectedDay(cell.day);
+                          }
+                        }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                           <span
