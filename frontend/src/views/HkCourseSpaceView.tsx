@@ -96,6 +96,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   }, [course.id]);
 
   const allLectures = course.units.flatMap((u) => u.lectures.map((l) => ({ unit: u.unit_index, lecture: l })));
+  const isCourseAllMastered =
+    allLectures.length > 0 && allLectures.every((x) => x.lecture.mastery === 'mastered');
   const nextStepTarget =
     allLectures.find((x) => x.lecture.id === course.next_lecture?.id) || allLectures[0] || null;
 
@@ -188,13 +190,13 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     }
   };
 
-  const handleGenerateCompanion = async (kind: 'lesson' | 'ppt' | 'exam') => {
+  const handleGenerateCompanion = async (kind: 'lesson' | 'ppt' | 'exam', openOnReady = false) => {
     if (generatingCompanion) return;
     setGeneratingCompanion(kind);
     setNotice('');
     setErrorMsg('');
     try {
-      const res = await apiJson<{ course: CourseRecord; linked_item?: { title?: string } }>(
+      const res = await apiJson<{ course: CourseRecord; linked_item?: { id?: string; title?: string } }>(
         `/api/courses/${course.id}/generate-companion`,
         {
           method: 'POST',
@@ -205,6 +207,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         onCourseUpdated(res.course);
         const label = kind === 'lesson' ? '配套教学教案' : kind === 'ppt' ? '同步演示课件' : '配套随堂测验卷';
         pushNotice(`已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`);
+        const newExamId = res.course.linked_ids?.exam_id || res.linked_item?.id;
+        if (openOnReady && kind === 'exam' && newExamId) {
+          onOpenLinkedTool('exam', newExamId);
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '配套资源生成失败');
@@ -690,7 +696,41 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             ))}
           </div>
 
-          {nextStepTarget && (
+          {isCourseAllMastered ? (
+            <div
+              className="callout-verified hk-stage-swap"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+              data-testid="course-mastered-banner"
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--success)' }}>
+                  🎉 已掌握本课程全部 {allLectures.length} 节讲次！
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                  建议通过整卷综合自测检验知识迁移，或打开速查表做结课复盘。
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={generatingCompanion === 'exam'}
+                  onClick={() => {
+                    if (course.linked_ids?.exam_id) {
+                      onOpenLinkedTool('exam', course.linked_ids.exam_id);
+                    } else {
+                      void handleGenerateCompanion('exam', true);
+                    }
+                  }}
+                >
+                  {generatingCompanion === 'exam' ? '正在组卷…' : '开始结课综合测评'}
+                </button>
+                <button type="button" className="btn btn-surface btn-sm" onClick={onOpenCheatsheet}>
+                  整课速查表
+                </button>
+              </div>
+            </div>
+          ) : nextStepTarget ? (
             <div>
               <button
                 type="button"
@@ -705,7 +745,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 <span>›</span>
               </button>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Unit Lecture Timeline Cards */}

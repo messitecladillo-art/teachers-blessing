@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CalendarTaskItem, LearnerWeakTopic, StudyPlanRecord } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import { useAutoDismiss } from '../utils/motion';
 
 interface HkLearningFeedViewProps {
   onStartRemediationExam: (examId: string) => void;
@@ -30,6 +31,9 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
   const [planTopic, setPlanTopic] = useState('导数单调性与含参极值');
+  const [feedNotice, setFeedNotice] = useState('');
+  const [feedNoticeSeq, setFeedNoticeSeq] = useState(0);
+  useAutoDismiss(feedNotice, () => setFeedNotice(''), 3600, feedNoticeSeq);
 
   const loadFeed = async () => {
     try {
@@ -50,7 +54,17 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
     loadFeed();
   }, []);
 
+  const todayIso = formatIsoDate(today.getFullYear(), today.getMonth(), today.getDate());
   const selectedIso = formatIsoDate(viewYear, viewMonth, selectedDay);
+  const isViewingNonToday =
+    selectedIso !== todayIso || viewMonth !== today.getMonth() || viewYear !== today.getFullYear();
+
+  const jumpToToday = () => {
+    const now = new Date();
+    setViewYear(now.getFullYear());
+    setViewMonth(now.getMonth());
+    setSelectedDay(now.getDate());
+  };
 
   const handleAddTask = async () => {
     const titleVal = newTaskTitle.trim();
@@ -115,6 +129,10 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
         }),
       });
       await loadFeed();
+      setTaskTab('confirmed');
+      jumpToToday();
+      setFeedNotice('✓ 已生成 7 日学习计划并排入日历');
+      setFeedNoticeSeq((n) => n + 1);
     } finally {
       setCreatingPlan(false);
     }
@@ -408,6 +426,17 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {isViewingNonToday && (
+                <button
+                  type="button"
+                  className="hk-chip-btn hk-stage-swap"
+                  style={{ height: 30, fontSize: 12 }}
+                  onClick={jumpToToday}
+                  data-testid="calendar-jump-today"
+                >
+                  回到今天
+                </button>
+              )}
               <button type="button" className="hk-circle-btn" style={{ width: 30, height: 30 }} onClick={prevMonth} aria-label="上个月">
                 ‹
               </button>
@@ -419,6 +448,12 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
               </button>
             </div>
           </div>
+
+          {feedNotice && (
+            <div className="callout-verified hk-stage-swap" style={{ marginBottom: 12, fontSize: 12.5 }}>
+              {feedNotice}
+            </div>
+          )}
 
           {/* Quick 7-day generator bar */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { handleSafeDownload, resolveApiUrl } from '../services/api';
 import { ArtifactItem } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
@@ -19,6 +19,7 @@ interface ArtifactVaultDrawerProps {
   open: boolean;
   onClose: () => void;
   artifacts: ArtifactItem[];
+  onOpenArtifact?: (art: ArtifactItem) => void;
   onDelete: (id: string) => void;
 }
 
@@ -57,22 +58,55 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   open,
   onClose,
   artifacts,
+  onOpenArtifact,
   onDelete,
 }) => {
   const { mounted, phase } = useAnimatedPresence(open, 180);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [catFilter, setCatFilter] = useState<'all' | 'ppt' | 'lesson' | 'exam' | 'other'>('all');
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     if (!open) {
       setConfirmDeleteId(null);
+      setQuery('');
+      setCatFilter('all');
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (query) {
+          e.preventDefault();
+          setQuery('');
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, query]);
+
+  const filteredArtifacts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return artifacts.filter((art) => {
+      const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
+      if (catFilter === 'ppt' && art.category !== 'pptx' && art.category !== 'mp3') return false;
+      if (catFilter === 'lesson' && (art.category !== 'docx_lesson' || isPlanDoc)) return false;
+      if (catFilter === 'exam' && !art.category.startsWith('docx_exam')) return false;
+      if (
+        catFilter === 'other' &&
+        art.category !== 'drawio' &&
+        art.category !== 'ics' &&
+        art.category !== 'docx_analytics' &&
+        !isPlanDoc
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return art.title.toLowerCase().includes(q) || art.filename.toLowerCase().includes(q);
+    });
+  }, [artifacts, catFilter, query]);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -106,111 +140,191 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {artifacts.length > 4 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="hk-input-clear-wrap" style={{ width: '100%' }}>
+                <input
+                  className="input"
+                  style={{ height: 34, fontSize: 12.5, borderRadius: 999, paddingLeft: 14 }}
+                  placeholder="筛选文件名或课题…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && query) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setQuery('');
+                    }
+                  }}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="hk-input-clear-btn"
+                    aria-label="清空筛选词"
+                    onClick={() => setQuery('')}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    { id: 'all', label: `全部 (${artifacts.length})` },
+                    { id: 'ppt', label: '课件' },
+                    { id: 'lesson', label: '教案' },
+                    { id: 'exam', label: '试卷' },
+                    { id: 'other', label: '导图/其他' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`hk-chip-btn ${catFilter === tab.id ? 'active' : ''}`}
+                    style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                    onClick={() => setCatFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {artifacts.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--ink-muted)', fontSize: 13.5 }}>
               暂无已生成的文件，制作教案、课件、试卷或成绩报告后会自动保存在这里。
             </div>
+          ) : filteredArtifacts.length === 0 ? (
+            <div className="hk-stage-swap" style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--ink-muted)', fontSize: 13 }}>
+              <div>没有匹配当前筛选条件的文件</div>
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                style={{ marginTop: 10 }}
+                onClick={() => {
+                  setQuery('');
+                  setCatFilter('all');
+                }}
+              >
+                清除筛选
+              </button>
+            </div>
           ) : (
-            artifacts.map((art) => {
-              const meta = categoryMeta(art.category);
-              const isConfirming = confirmDeleteId === art.id;
-              return (
-                <div
-                  key={art.id}
-                  className="card-compact"
-                  style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          width: 36,
-                          height: 36,
-                          borderRadius: 10,
-                          background: 'var(--bg-subtle)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {meta.icon}
-                      </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)', lineHeight: 1.35 }}>
-                          {art.title}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                          {meta.label} · {formatBytes(art.size_bytes)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                      {!isConfirming && (
-                        <a
-                          href={resolveApiUrl(art.download_url)}
-                          download={art.filename}
-                          onClick={(e) => handleSafeDownload(e, art.download_url, art.filename)}
-                          className="btn btn-primary btn-sm"
-                          style={{ textDecoration: 'none' }}
+            <div key={catFilter} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {filteredArtifacts.map((art) => {
+                const meta = categoryMeta(art.category);
+                const isConfirming = confirmDeleteId === art.id;
+                const openLabel = art.category === 'docx_exam_student' ? '在线作答' : art.category === 'ics' ? '查看日历' : '打开';
+                return (
+                  <div
+                    key={art.id}
+                    className="card-compact"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 10,
+                            background: 'var(--bg-subtle)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
                         >
-                          <IconDownloadBox size={13} /> 下载
-                        </a>
-                      )}
-                      {isConfirming ? (
-                        <span className="hk-inline-confirm">
+                          {meta.icon}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)', lineHeight: 1.35 }}>
+                            {art.title}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                            {meta.label} · {formatBytes(art.size_bytes)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        {!isConfirming && onOpenArtifact && (
                           <button
                             type="button"
-                            className="btn btn-danger-soft btn-sm"
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              onDelete(art.id);
-                            }}
+                            className="btn btn-primary btn-sm"
+                            onClick={() => onOpenArtifact(art)}
+                            data-testid={`vault-open-${art.id}`}
                           >
-                            确认删除
+                            {openLabel}
                           </button>
+                        )}
+                        {!isConfirming && (
+                          <a
+                            href={resolveApiUrl(art.download_url)}
+                            download={art.filename}
+                            onClick={(e) => handleSafeDownload(e, art.download_url, art.filename)}
+                            className={`btn btn-sm ${onOpenArtifact ? 'btn-surface' : 'btn-primary'}`}
+                            style={{ textDecoration: 'none' }}
+                          >
+                            <IconDownloadBox size={13} /> 下载
+                          </a>
+                        )}
+                        {isConfirming ? (
+                          <span className="hk-inline-confirm">
+                            <button
+                              type="button"
+                              className="btn btn-danger-soft btn-sm"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                onDelete(art.id);
+                              }}
+                            >
+                              确认删除
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            onClick={() => setConfirmDeleteId(null)}
+                            onClick={() => setConfirmDeleteId(art.id)}
+                            aria-label="删除文件"
+                            title="删除此文件"
                           >
-                            取消
+                            <IconTrashClean size={14} color="var(--danger)" />
                           </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span className="badge badge-info">{meta.label}</span>
+                      <span className="badge badge-neutral mono-num">{formatBytes(art.size_bytes)}</span>
+                      {art.verified_status === 'verified' ? (
+                        <span className="badge badge-verified">
+                          <IconVerifyCheck size={12} /> 已核对
                         </span>
                       ) : (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setConfirmDeleteId(art.id)}
-                          aria-label="删除文件"
-                          title="删除此文件"
-                        >
-                          <IconTrashClean size={14} color="var(--danger)" />
-                        </button>
+                        <span className="badge badge-warn">
+                          <IconAlertWarn size={12} /> 待复核
+                        </span>
+                      )}
+                      {art.revision_count > 0 && (
+                        <span className="badge badge-neutral mono-num">修改 {art.revision_count} 次</span>
                       )}
                     </div>
                   </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span className="badge badge-info">{meta.label}</span>
-                    <span className="badge badge-neutral mono-num">{formatBytes(art.size_bytes)}</span>
-                    {art.verified_status === 'verified' ? (
-                      <span className="badge badge-verified">
-                        <IconVerifyCheck size={12} /> 已核对
-                      </span>
-                    ) : (
-                      <span className="badge badge-warn">
-                        <IconAlertWarn size={12} /> 待复核
-                      </span>
-                    )}
-                    {art.revision_count > 0 && (
-                      <span className="badge badge-neutral mono-num">修改 {art.revision_count} 次</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

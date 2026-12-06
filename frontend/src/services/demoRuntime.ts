@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v71';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v72';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +80,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v7.1';
+      snapshotCache.system_status.version = 'v7.2';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.1' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.2' };
     }
   }
 

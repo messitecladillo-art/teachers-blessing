@@ -263,7 +263,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
           <button
             type="button"
             className="hk-nav-item"
-            style={{ fontSize: 12, color: '#6b7280', padding: '7px 10px' }}
+            style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '7px 10px' }}
             onClick={() => {
               onOpenChangelog();
               onCloseMobile();

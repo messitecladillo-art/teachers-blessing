@@ -96,14 +96,14 @@ function parseHashLocation(hashStr: string): ParsedHashState {
   if (parts[0] === 'home' && parts[1] === 'instant') {
     return { route: 'home', homeTab: 'instant', threadId: parts[2] };
   }
+  if ((parts[0] === 'course' || parts[0] === 'courses') && parts[1]) {
+    return { route: 'course_space', homeTab: 'craft', courseId: decodeURIComponent(parts[1]) };
+  }
   if (parts[0] === 'courses') return { route: 'courses', homeTab: 'craft' };
   if (parts[0] === 'calendar') return { route: 'calendar', homeTab: 'craft' };
   if (parts[0] === 'history') return { route: 'history', homeTab: 'craft' };
   if (parts[0] === 'marketplace') return { route: 'marketplace', homeTab: 'craft' };
   if (parts[0] === 'kb') return { route: 'kb', homeTab: 'craft' };
-  if (parts[0] === 'course' && parts[1]) {
-    return { route: 'course_space', homeTab: 'craft', courseId: decodeURIComponent(parts[1]) };
-  }
   if (parts[0] === 'whiteboard' && parts[1]) {
     return {
       route: 'whiteboard',
@@ -119,7 +119,7 @@ function parseHashLocation(hashStr: string): ParsedHashState {
       courseId: parts[1] ? decodeURIComponent(parts[1]) : undefined,
     };
   }
-  if (parts[0] === 'tool' && parts[1] && VALID_TOOL_ROUTES.has(parts[1])) {
+  if ((parts[0] === 'tool' || parts[0] === 'tools' || parts[0] === 'studio') && parts[1] && VALID_TOOL_ROUTES.has(parts[1])) {
     return { route: `tool_${parts[1]}` as HkRoute, homeTab: 'craft' };
   }
   return { route: 'home', homeTab: 'craft' };
@@ -229,6 +229,35 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdkOpen((v) => !v);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target;
+        if (
+          target instanceof HTMLButtonElement &&
+          target.classList.contains('hk-segmented-btn') &&
+          (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End')
+        ) {
+          const group = target.closest('.hk-segmented');
+          if (group) {
+            const btns = Array.from(group.querySelectorAll<HTMLButtonElement>('button.hk-segmented-btn:not(:disabled)'));
+            const idx = btns.indexOf(target);
+            if (idx !== -1 && btns.length > 1) {
+              e.preventDefault();
+              const nextIdx =
+                e.key === 'Home'
+                  ? 0
+                  : e.key === 'End'
+                  ? btns.length - 1
+                  : e.key === 'ArrowRight'
+                  ? (idx + 1) % btns.length
+                  : (idx - 1 + btns.length) % btns.length;
+              const nextBtn = btns[nextIdx];
+              nextBtn.focus();
+              nextBtn.click();
+            }
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -459,6 +488,79 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleOpenArtifact = useCallback(
+    async (art: ArtifactItem) => {
+      setVaultOpen(false);
+      setCmdkOpen(false);
+      const meta = art.meta || {};
+      if (art.category === 'pptx' || art.category === 'mp3' || art.module === 'ppt') {
+        if (typeof meta.deck_id === 'string' && meta.deck_id) {
+          setExternalDeckId(meta.deck_id);
+        }
+        navigateTo('tool_ppt');
+        return;
+      }
+      if (typeof meta.plan_id === 'string' && meta.plan_id) {
+        if (art.category === 'ics') {
+          navigateTo('calendar');
+        } else {
+          setTutorTab('plan');
+          navigateTo('tool_tutor');
+        }
+        return;
+      }
+      if (art.category === 'docx_lesson' || art.module === 'lesson') {
+        if (typeof meta.lesson_id === 'string' && meta.lesson_id) {
+          setExternalLessonId(meta.lesson_id);
+        }
+        navigateTo('tool_lesson');
+        return;
+      }
+      if (art.category === 'docx_exam_student' || art.category === 'docx_exam_teacher' || art.module === 'exam') {
+        let examId = typeof meta.exam_id === 'string' ? meta.exam_id : '';
+        if (!examId) {
+          try {
+            const exRes = await apiJson<{ exams: { id: string; student_artifact_id?: string; teacher_artifact_id?: string }[] }>('/api/exam/list');
+            const matched = (exRes.exams || []).find(
+              (x) => x.student_artifact_id === art.id || x.teacher_artifact_id === art.id
+            );
+            if (matched) examId = matched.id;
+          } catch {
+            /* ignore */
+          }
+        }
+        if (examId) setExternalExamId(examId);
+        setExternalExamView(art.category === 'docx_exam_student' ? 'take' : 'teacher');
+        navigateTo('tool_exam');
+        return;
+      }
+      if (art.category === 'drawio' || art.module === 'mindmap') {
+        const mmId = typeof meta.mindmap_id === 'string' ? meta.mindmap_id : '';
+        if (mmId) {
+          try {
+            const res = await apiJson<{ mindmaps: MindMapRecord[] }>('/api/mindmap/list');
+            const hit = (res.mindmaps || []).find((m) => m.id === mmId);
+            if (hit) setExternalMindmap(hit);
+          } catch {
+            /* ignore */
+          }
+        }
+        navigateTo('tool_mindmap');
+        return;
+      }
+      if (art.category === 'docx_analytics' || art.module === 'analytics') {
+        navigateTo('tool_analytics');
+        return;
+      }
+      if (art.category === 'ics') {
+        navigateTo('calendar');
+        return;
+      }
+      navigateTo('tool_tutor');
+    },
+    [navigateTo]
+  );
+
   const formatPedagogyContext = (t: PedagogyTopic) =>
     `【主题】${t.title}\n【直观模型】${t.intuition_models.map((m) => `${m.name}: ${m.desc}`).join('；')}\n【讲解脉络】${t.teaching_flow.join(' -> ')}\n【微格开场】${t.micro_teaching_hook}\n【易错反例】${t.pitfalls_and_counterexamples.join('；')}\n【板书金句】${t.board_punchline}`;
 
@@ -538,7 +640,7 @@ export const App: React.FC = () => {
         <main key={route} className="hk-view-enter" style={{ flex: 1, minHeight: 0 }}>
           {restoringDeepRoute && (route === 'course_space' || route === 'whiteboard') && !activeCourse && (
             <div className="hk-page-wrap">
-              <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: '#6b7280' }}>
+              <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
                 正在恢复课程进度与白板内容…
               </div>
             </div>
@@ -583,9 +685,22 @@ export const App: React.FC = () => {
               onOpenCourseSpace={openCourseSpace}
               onOpenWhiteboard={openWhiteboard}
               onOpenCheatsheet={async (cid) => {
+                const reqSeq = ++cheatsheetCourseSeqRef.current;
                 setExternalCheatsheetData(null);
-                await openCourseSpace(cid);
+                const local = courses.find((c) => c.id === cid) || null;
+                if (local) setActiveCourse(local);
+                setPrevRoute('courses');
                 setRoute('cheatsheet');
+                try {
+                  const res = await apiJson<{ course: CourseRecord; materials: SourceDocMeta[] }>(`/api/courses/${cid}`);
+                  if (reqSeq !== cheatsheetCourseSeqRef.current) return;
+                  if (res.course) {
+                    setActiveCourse(res.course);
+                    setActiveCourseMaterials(res.materials || []);
+                  }
+                } catch {
+                  /* ignore */
+                }
               }}
               onOpenMarketplace={() => navigateTo('marketplace')}
               onGoCreateCourse={() => {
@@ -654,7 +769,7 @@ export const App: React.FC = () => {
             <Suspense
               fallback={
                 <div className="hk-page-wrap">
-                  <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: '#6b7280' }}>
+                  <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
                     正在载入互动白板课堂…
                   </div>
                 </div>
@@ -690,7 +805,13 @@ export const App: React.FC = () => {
               courses={courses}
               initialTopic={cheatsheetTopic}
               initialData={externalCheatsheetData}
-              backLabel={prevRoute === 'whiteboard' && activeCourse ? '返回白板课堂' : undefined}
+              backLabel={
+                prevRoute === 'whiteboard' && activeCourse
+                  ? '返回白板课堂'
+                  : prevRoute === 'courses'
+                  ? '返回我的课程'
+                  : undefined
+              }
               onSelectCourse={(cid) => {
                 const reqSeq = ++cheatsheetCourseSeqRef.current;
                 setExternalCheatsheetData(null);
@@ -744,6 +865,8 @@ export const App: React.FC = () => {
                 setExternalCheatsheetData(null);
                 if (prevRoute === 'whiteboard' && activeCourse) {
                   setRoute('whiteboard');
+                } else if (prevRoute === 'courses') {
+                  setRoute('courses');
                 } else if (activeCourse) {
                   setRoute('course_space');
                 } else {
@@ -818,6 +941,14 @@ export const App: React.FC = () => {
                 setExternalCraftDraft(`请围绕个人知识库资料《${doc.title}》打造一门结构化课程，自动生成单元讲次、板书路线与巩固测验`);
                 navigateTo('home');
               }}
+              onAskFromChunk={(docTitle, chapterTitle, snippet) => {
+                setHomeTab('instant');
+                setActiveThreadId(null);
+                setExternalInstantPrompt(
+                  `请结合知识库讲义《${docTitle}》中的「${chapterTitle}」帮我深入梳理核心要点与易错点：\n${snippet.slice(0, 260)}`
+                );
+                navigateTo('home');
+              }}
             />
           )}
 
@@ -825,7 +956,7 @@ export const App: React.FC = () => {
           <Suspense
             fallback={
               <div className="hk-page-wrap">
-                <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: '#6b7280' }}>
+                <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
                   正在载入专项工作台…
                 </div>
               </div>
@@ -843,6 +974,12 @@ export const App: React.FC = () => {
                 externalMindmap={externalMindmap}
                 onConsumeExternalMindmap={() => setExternalMindmap(null)}
                 onOpenPedagogyVault={() => setPedagogyOpen(true)}
+                onStartRemediationExam={(examId) => {
+                  setExternalExamId(examId);
+                  setExternalExamView('take');
+                  setPrevRoute('tool_tutor');
+                  setRoute('tool_exam');
+                }}
               />
             )}
 
@@ -946,6 +1083,9 @@ export const App: React.FC = () => {
         open={vaultOpen}
         onClose={() => setVaultOpen(false)}
         artifacts={artifacts}
+        onOpenArtifact={(art) => {
+          void handleOpenArtifact(art);
+        }}
         onDelete={async (id) => {
           try {
             await apiJson(`/api/artifacts/${id}`, { method: 'DELETE' });
@@ -1020,6 +1160,21 @@ export const App: React.FC = () => {
         onClose={() => setCmdkOpen(false)}
         artifacts={artifacts}
         courses={courses}
+        threads={threads}
+        onOpenArtifact={(art) => {
+          void handleOpenArtifact(art);
+        }}
+        onOpenThread={(tid) => {
+          setActiveThreadId(tid);
+          setHomeTab('instant');
+          navigateTo('home');
+        }}
+        onAskInstant={(prompt) => {
+          setHomeTab('instant');
+          setActiveThreadId(null);
+          setExternalInstantPrompt(prompt);
+          navigateTo('home');
+        }}
         onNavigateRoute={(r, tab) => {
           if (r === 'whiteboard') {
             handleOpenContinueWhiteboard();

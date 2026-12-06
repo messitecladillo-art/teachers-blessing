@@ -23,7 +23,7 @@ import { TrustBadgeBar } from '../components/TrustBadgeBar';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { InterdisciplinaryMatrixSection } from '../components/InterdisciplinaryMatrixSection';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
-import { cleanUserFacingText, smoothScrollBehavior } from '../utils/motion';
+import { cleanUserFacingText, smoothScrollBehavior, usePersistedDraft } from '../utils/motion';
 import {
   IconUnlockStep,
   IconVerifyCheck,
@@ -58,6 +58,7 @@ interface TutorWorkspaceProps {
   externalMindmap?: MindMapRecord | null;
   onConsumeExternalMindmap?: () => void;
   onOpenPedagogyVault?: () => void;
+  onStartRemediationExam?: (examId: string) => void;
 }
 
 export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
@@ -72,6 +73,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   externalMindmap,
   onConsumeExternalMindmap,
   onOpenPedagogyVault,
+  onStartRemediationExam,
 }) => {
   const [domainId, setDomainId] = useState('math');
   const [branch, setBranch] = useState('初等与高中数学');
@@ -79,7 +81,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [gradeLevel, setGradeLevel] = useState('高二年级');
   const [mode, setMode] = useState<'progressive' | 'walkthrough'>('progressive');
   const [omniTask, setOmniTask] = useState<OmniEduTaskId>('standard');
-  const [question, setQuestion] = useState(DOMAIN_QUICK_PRESETS[0].question);
+  const [question, setQuestion] = usePersistedDraft('eduforge_draft_tutor_q_v1', DOMAIN_QUICK_PRESETS[0].question);
   const [mobilePane, setMobilePane] = useState<'input' | 'stage'>('stage');
   const [activePlotExpr, setActivePlotExpr] = useState('x^3 - 3*x^2 + 2');
   const [activePreset, setActivePreset] = useState<SandboxPresetConfig | null>(null);
@@ -94,11 +96,11 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   const [solution, setSolution] = useState<TutorSolution | null>(null);
   const [sessionId, setSessionId] = useState<string>('');
-  const [studentAttempt, setStudentAttempt] = useState<string>('');
+  const [studentAttempt, setStudentAttempt] = usePersistedDraft('eduforge_draft_tutor_att_v1', '');
   const [draftImages, setDraftImages] = useState<string[]>([]);
   const draftImgInputRef = useRef<HTMLInputElement | null>(null);
   const [followups, setFollowups] = useState<TutorFollowupMsg[]>([]);
-  const [followupInput, setFollowupInput] = useState<string>('');
+  const [followupInput, setFollowupInput, clearFollowupDraft] = usePersistedDraft('eduforge_draft_tutor_fu_v1', '');
   const [sendingFollowup, setSendingFollowup] = useState<boolean>(false);
   const followupInFlightRef = useRef<boolean>(false);
   const [verification, setVerification] = useState<VerificationReport | null>(null);
@@ -132,6 +134,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [planTitle, setPlanTitle] = useState('导数单调性与极值专项巩固');
   const [planGoal, setPlanGoal] = useState('7 天内彻底攻克定义域优先陷阱与含参分类讨论');
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [generatingErrQuiz, setGeneratingErrQuiz] = useState(false);
+  const userTouchedMetaRef = useRef(Boolean(externalPrompt));
 
   const errorBookSubjects = useMemo(
     () => Array.from(new Set(errorBook.map((it) => it.subject).filter(Boolean))),
@@ -206,6 +210,48 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         if (res.domains?.length) setDomains(res.domains);
       })
       .catch(() => {});
+    if (!externalPrompt) {
+      apiJson<{ preferences?: { preferred_subject?: string; preferred_grade?: string } }>('/api/agent/memory')
+        .then((res) => {
+          if (userTouchedMetaRef.current) return;
+          const prefSub = res.preferences?.preferred_subject;
+          const prefGrd = res.preferences?.preferred_grade;
+          if (prefGrd) setGradeLevel(prefGrd);
+          if (prefSub) {
+            setSubject(prefSub);
+            const subMap: Record<string, { d: string; b: string }> = {
+              高中物理: { d: 'physics', b: '经典力学与运动学' },
+              高中化学: { d: 'chemistry', b: '化学反应原理与平衡' },
+              高中生物: { d: 'biology', b: '细胞与分子生物学' },
+              高中语文: { d: 'humanities', b: '汉语言文学与古诗文' },
+              高中英语: { d: 'humanities', b: '英语语言与跨文化思辨' },
+              初中数学: { d: 'math', b: '初等与高中数学' },
+              高中数学: { d: 'math', b: '初等与高中数学' },
+              大学基础课: { d: 'math', b: '高等数学与数学分析' },
+            };
+            const hit = subMap[prefSub];
+            if (hit) {
+              setDomainId(hit.d);
+              setBranch(hit.b);
+              const hasSavedDraft =
+                typeof window !== 'undefined' &&
+                window.sessionStorage?.getItem('eduforge_draft_tutor_q_v1') !== null;
+              if (!hasSavedDraft) {
+                const domainPreset = DOMAIN_QUICK_PRESETS.find((p) => p.domainId === hit.d);
+                if (domainPreset) {
+                  setQuestion(domainPreset.question);
+                  if (domainPreset.plotExpr) {
+                    setQuickExpr(domainPreset.plotExpr);
+                    setActivePlotExpr(domainPreset.plotExpr);
+                  }
+                }
+              }
+            }
+          }
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -234,6 +280,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   useEffect(() => {
     if (externalPrompt) {
+      userTouchedMetaRef.current = true;
       setSubject(externalPrompt.subject);
       setGradeLevel(externalPrompt.grade);
       setQuestion(externalPrompt.question);
@@ -321,7 +368,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     const qText = (overrideText ?? followupInput).trim();
     if (!qText || sendingFollowup || followupInFlightRef.current || !solution) return;
     followupInFlightRef.current = true;
-    if (!overrideText) setFollowupInput('');
+    if (!overrideText) clearFollowupDraft();
     setSendingFollowup(true);
     const optimisticUser: TutorFollowupMsg = {
       id: `local_${Date.now()}`,
@@ -354,6 +401,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         }, 50);
       }
     } catch (err) {
+      if (!overrideText) setFollowupInput((curr) => (curr.trim() ? curr : qText));
       setErrorMsg(err instanceof Error ? err.message : '追问请求失败');
     } finally {
       followupInFlightRef.current = false;
@@ -628,11 +676,49 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   点击星标记录掌握程度，支持按学科与关键词检索巩固
                 </div>
               </div>
-              <span className="stamp-badge stamp-accent mono-num">
-                {filteredErrorBook.length === errorBook.length
-                  ? `共 ${errorBook.length} 题`
-                  : `筛选 ${filteredErrorBook.length} / ${errorBook.length} 题`}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="stamp-badge stamp-accent mono-num">
+                  {filteredErrorBook.length === errorBook.length
+                    ? `共 ${errorBook.length} 题`
+                    : `筛选 ${filteredErrorBook.length} / ${errorBook.length} 题`}
+                </span>
+                {filteredErrorBook.length > 0 && onStartRemediationExam && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={generatingErrQuiz}
+                    data-testid="btn-errorbook-quiz"
+                    onClick={async () => {
+                      if (generatingErrQuiz) return;
+                      setGeneratingErrQuiz(true);
+                      setErrorMsg('');
+                      try {
+                        const topics = Array.from(
+                          new Set(filteredErrorBook.map((x) => x.topic_tag).filter(Boolean))
+                        ).slice(0, 4);
+                        const res = await apiJson<{ exam_record?: { id: string }; exam_id?: string }>(
+                          '/api/agent/memory/remediation-quiz',
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({ topics, weak_topics: topics, count: 4 }),
+                          }
+                        );
+                        const examId = res.exam_record?.id || res.exam_id;
+                        if (examId) {
+                          onArtifactsChanged();
+                          onStartRemediationExam(examId);
+                        }
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : '生成错题巩固卷失败');
+                      } finally {
+                        setGeneratingErrQuiz(false);
+                      }
+                    }}
+                  >
+                    {generatingErrQuiz ? '组卷中…' : '生成错题巩固卷'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {errorBook.length > 0 && (
@@ -733,10 +819,15 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             {(item.mastery_level || 1) >= 3 ? '已掌握' : (item.mastery_level || 1) === 2 ? '较熟悉' : '待巩固'}
                           </span>
                         </div>
+                        <CopyActionBtn
+                          text={`【错题】${item.question_text}\n【错因】${item.my_mistake}\n【要点】${item.key_takeaway}`}
+                          compact
+                        />
                         <button
                           type="button"
                           className="btn btn-surface btn-sm"
                           onClick={() => {
+                            userTouchedMetaRef.current = true;
                             setSubject(item.subject);
                             setGradeLevel(item.grade_level);
                             setQuestion(item.question_text);
@@ -962,6 +1053,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     type="button"
                     className="preset-chip"
                     onClick={() => {
+                      userTouchedMetaRef.current = true;
                       setDomainId(s.domainId);
                       setBranch(s.branch);
                       setSubject(s.subject);
@@ -990,6 +1082,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 gradeLevel={gradeLevel}
                 domains={domains}
                 onChange={(next) => {
+                  userTouchedMetaRef.current = true;
                   setDomainId(next.domainId);
                   setBranch(next.branch);
                   setSubject(next.subject);
@@ -1297,6 +1390,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 onLoadSandbox={handlePushSandboxPreset}
                 onCreateMindmap={handleBuildMindmapFromTopic}
                 onApplyToTutor={(ft) => {
+                  userTouchedMetaRef.current = true;
                   if (ft.domain_id) setDomainId(ft.domain_id);
                   if (ft.branch) setBranch(ft.branch);
                   setSubject(ft.subject);

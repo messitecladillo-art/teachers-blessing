@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiJson, uploadSourceFile } from '../services/api';
 import { SourceChunkHit, SourceDocMeta } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
-import { cleanUserFacingText, useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
 
 interface HkKnowledgeBaseViewProps {
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
+  onAskFromChunk?: (docTitle: string, chapterTitle: string, snippet: string) => void;
 }
 
 const MATH_TOKEN_RE =
@@ -148,7 +150,10 @@ function truncateMathSafe(text: string, maxChars = 260): string {
   return out.join('');
 }
 
-export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuildCourseFromDoc }) => {
+export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
+  onBuildCourseFromDoc,
+  onAskFromChunk,
+}) => {
   const [docs, setDocs] = useState<SourceDocMeta[]>([]);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SourceChunkHit[]>([]);
@@ -156,6 +161,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
   const [searching, setSearching] = useState(false);
   const [activeDoc, setActiveDoc] = useState<SourceDocMeta | null>(null);
   const [cachedDoc, setCachedDoc] = useState<SourceDocMeta | null>(null);
+  const [focusChunkId, setFocusChunkId] = useState<string | null>(null);
   const { mounted: docMounted, phase: docPhase } = useAnimatedPresence(Boolean(activeDoc));
   const [chunks, setChunks] = useState<SourceChunkHit[]>([]);
   const [loadingChunks, setLoadingChunks] = useState(false);
@@ -165,6 +171,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const chunkRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const searchReqRef = useRef(0);
 
   useEffect(() => {
@@ -249,9 +256,10 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
-  const handleInspectDoc = async (doc: SourceDocMeta) => {
+  const handleInspectDoc = async (doc: SourceDocMeta, targetChunkId: string | null = null) => {
     setActiveDoc(doc);
     setCachedDoc(doc);
+    setFocusChunkId(targetChunkId);
     setChunks([]);
     setLoadingChunks(true);
     try {
@@ -263,6 +271,17 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
       setLoadingChunks(false);
     }
   };
+
+  useEffect(() => {
+    if (!activeDoc || loadingChunks || !focusChunkId || chunks.length === 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      chunkRefs.current[focusChunkId]?.scrollIntoView({
+        behavior: smoothScrollBehavior(),
+        block: 'center',
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeDoc, loadingChunks, focusChunkId, chunks]);
 
   const handleInspectHit = (hit: SourceChunkHit) => {
     const parentDoc =
@@ -276,7 +295,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
         quality_note: '',
         created_at: 0,
       } satisfies SourceDocMeta);
-    void handleInspectDoc(parentDoc);
+    void handleInspectDoc(parentDoc, hit.id);
   };
 
   const uploadFileObject = async (f: File) => {
@@ -491,11 +510,10 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
                 查看章节
               </button>
               {confirmDeleteId === d.id ? (
-                <>
+                <span className="hk-inline-confirm">
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    style={{ background: '#dc2626', color: '#ffffff' }}
+                    className="btn btn-danger-soft btn-sm"
                     disabled={deletingId === d.id}
                     onClick={() => handleDeleteDoc(d.id)}
                   >
@@ -504,12 +522,12 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeleteId(null)}>
                     取消
                   </button>
-                </>
+                </span>
               ) : (
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  style={{ color: '#b91c1c' }}
+                  style={{ color: 'var(--seal)' }}
                   onClick={() => setConfirmDeleteId(d.id)}
                 >
                   删除
@@ -548,16 +566,56 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
               </div>
             ) : (
               <div key={cachedDoc.id} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {chunks.map((ch) => (
-                  <div key={ch.id} className="card-compact">
-                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)', marginBottom: 6 }}>
-                      <MathText text={cleanSnippet(ch.chapter_title)} inline />
+                {chunks.map((ch) => {
+                  const isFocused = focusChunkId === ch.id;
+                  const cleanedTitle = cleanSnippet(ch.chapter_title);
+                  const cleanedBody = cleanSnippet(ch.content);
+                  return (
+                    <div
+                      key={ch.id}
+                      ref={(el) => {
+                        chunkRefs.current[ch.id] = el;
+                      }}
+                      data-chunk-id={ch.id}
+                      className="card-compact"
+                      style={
+                        isFocused
+                          ? {
+                              borderColor: 'var(--accent)',
+                              background: 'var(--accent-soft)',
+                              borderLeft: '3px solid var(--accent)',
+                              transition: 'background-color 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo)',
+                            }
+                          : undefined
+                      }
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
+                          <MathText text={cleanedTitle} inline />
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
+                          {onAskFromChunk && (
+                            <button
+                              type="button"
+                              className="btn btn-surface btn-sm"
+                              style={{ padding: '2px 9px', fontSize: 11.5 }}
+                              onClick={() => {
+                                setActiveDoc(null);
+                                onAskFromChunk(cachedDoc.title, cleanedTitle, cleanedBody);
+                              }}
+                            >
+                              围绕此节提问
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+                        <MathText text={cleanedBody} />
+                      </div>
                     </div>
-                    <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
-                      <MathText text={cleanSnippet(ch.content)} />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

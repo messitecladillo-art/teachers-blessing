@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
-import { ArtifactItem, CourseRecord, HkRoute, HomeTab, PedagogyTopic, TeachTab, TutorSubTab } from '../types';
+import { AgentThread, ArtifactItem, CourseRecord, HkRoute, HomeTab, PedagogyTopic, SourceDocMeta, TeachTab, TutorSubTab } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
 import { MathText } from './MathText';
 import {
@@ -18,6 +18,10 @@ interface CommandPaletteModalProps {
   onClose: () => void;
   artifacts: ArtifactItem[];
   courses?: CourseRecord[];
+  threads?: AgentThread[];
+  onOpenArtifact?: (art: ArtifactItem) => void;
+  onOpenThread?: (tid: string) => void;
+  onAskInstant?: (prompt: string) => void;
   onNavigateRoute?: (r: HkRoute, tab?: HomeTab) => void;
   onOpenCourseSpace?: (cid: string) => void;
   onOpenWhiteboard?: (cid: string, lid?: string) => void;
@@ -70,6 +74,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onClose,
   artifacts,
   courses = [],
+  threads = [],
+  onOpenArtifact,
+  onOpenThread,
+  onAskInstant,
   onNavigateRoute,
   onOpenCourseSpace,
   onOpenWhiteboard,
@@ -82,6 +90,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const [query, setQuery] = useState('');
   const { mounted, phase } = useAnimatedPresence(open);
   const [topics, setTopics] = useState<PedagogyTopic[]>([]);
+  const [docs, setDocs] = useState<SourceDocMeta[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const itemRefs = useRef<Record<number, HTMLElement | null>>({});
   const artifactLinkRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
@@ -93,13 +102,29 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     apiJson<{ topics: PedagogyTopic[] }>('/api/pedagogy/topics')
       .then((res) => setTopics(res.topics || []))
       .catch(() => {});
+    apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list')
+      .then((res) => setDocs(res.documents || []))
+      .catch(() => {});
+  }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (query) {
+          setQuery('');
+          setActiveIndex(0);
+        } else {
+          onClose();
+        }
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose, query]);
 
   const q = query.trim().toLowerCase();
 
@@ -189,6 +214,27 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [topics, q]
   );
 
+  const matchedDocs = useMemo(
+    () =>
+      docs
+        .filter((d) => !q || d.title.toLowerCase().includes(q) || d.filename.toLowerCase().includes(q))
+        .slice(0, q ? 4 : 2),
+    [docs, q]
+  );
+
+  const matchedThreads = useMemo(
+    () =>
+      threads
+        .filter(
+          (th) =>
+            !q ||
+            th.title.toLowerCase().includes(q) ||
+            (th.messages || []).some((m) => m.content.toLowerCase().includes(q))
+        )
+        .slice(0, q ? 4 : 2),
+    [threads, q]
+  );
+
   const matchedArts = useMemo(
     () =>
       artifacts
@@ -247,7 +293,23 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
     for (const art of matchedArts) {
       actions.push(() => {
-        artifactLinkRefs.current[art.id]?.click();
+        if (onOpenArtifact) {
+          onOpenArtifact(art);
+        } else {
+          artifactLinkRefs.current[art.id]?.click();
+          onClose();
+        }
+      });
+    }
+    for (const doc of matchedDocs) {
+      actions.push(() => {
+        onNavigateRoute?.('kb');
+        onClose();
+      });
+    }
+    for (const th of matchedThreads) {
+      actions.push(() => {
+        onOpenThread?.(th.id);
         onClose();
       });
     }
@@ -257,9 +319,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     matchedCourseItems,
     matchedTopics,
     matchedArts,
+    matchedDocs,
+    matchedThreads,
     executeCmd,
     executeCourseItem,
     onApplyPedagogyToTutor,
+    onOpenArtifact,
+    onNavigateRoute,
+    onOpenThread,
     onClose,
   ]);
 
@@ -278,6 +345,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const courseOffset = cmdOffset + matchedCmds.length;
   const topicOffset = courseOffset + matchedCourseItems.length;
   const artOffset = topicOffset + matchedTopics.length;
+  const docOffset = artOffset + matchedArts.length;
+  const threadOffset = docOffset + matchedDocs.length;
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
@@ -298,7 +367,13 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      onClose();
+      e.stopPropagation();
+      if (query) {
+        setQuery('');
+        setActiveIndex(0);
+      } else {
+        onClose();
+      }
     }
   };
 
@@ -325,8 +400,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           <input
             autoFocus
             className="input"
-            style={{ border: 'none', boxShadow: 'none', padding: '4px 0', fontSize: 14 }}
-            placeholder="搜索功能页面、课程与讲次、学科专题或已保存文件（↑↓ 选择，Enter 跳转）…"
+            style={{ border: 'none', boxShadow: 'none', padding: '4px 0', fontSize: 14, flex: 1 }}
+            placeholder="搜索页面、课程讲次、学科专题、知识库讲义、对话或文件…"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -335,6 +410,20 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             onKeyDown={handleInputKeyDown}
             data-testid="cmdk-input"
           />
+          {query && (
+            <button
+              type="button"
+              className="hk-input-clear-btn"
+              style={{ position: 'static', flexShrink: 0 }}
+              aria-label="清空搜索词"
+              onClick={() => {
+                setQuery('');
+                setActiveIndex(0);
+              }}
+            >
+              ×
+            </button>
+          )}
           <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭指令面板" onClick={onClose}>
             <IconCloseX size={16} />
           </button>
@@ -540,26 +629,166 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
+                          gap: 8,
                           padding: '6px 10px',
                           borderRadius: 8,
                           border: active ? '1px solid var(--accent)' : '1px solid var(--border-hairline)',
                           background: active ? 'var(--accent-soft)' : undefined,
                         }}
                       >
-                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{a.title}</span>
-                        <a
-                          ref={(el) => {
-                            artifactLinkRefs.current[a.id] = el;
-                          }}
-                          href={resolveApiUrl(a.download_url)}
-                          download={a.filename}
-                          onClick={(e) => handleSafeDownload(e, a.download_url, a.filename)}
-                          className="btn btn-surface btn-sm"
-                          style={{ textDecoration: 'none' }}
+                        <span
+                          style={{ fontSize: 12.5, fontWeight: 600, flex: 1, minWidth: 0, cursor: onOpenArtifact ? 'pointer' : 'default', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          onClick={() => onOpenArtifact?.(a)}
                         >
-                          <IconDownloadBox size={12} /> 下载
-                        </a>
+                          {a.title}
+                        </span>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          {onOpenArtifact && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => onOpenArtifact(a)}
+                            >
+                              打开
+                            </button>
+                          )}
+                          <a
+                            ref={(el) => {
+                              artifactLinkRefs.current[a.id] = el;
+                            }}
+                            href={resolveApiUrl(a.download_url)}
+                            download={a.filename}
+                            onClick={(e) => handleSafeDownload(e, a.download_url, a.filename)}
+                            className="btn btn-surface btn-sm"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            <IconDownloadBox size={12} /> 下载
+                          </a>
+                        </div>
                       </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {matchedDocs.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, paddingLeft: 4 }}>
+                  个人知识库讲义（{matchedDocs.length}）
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {matchedDocs.map((doc, i) => {
+                    const flatIdx = docOffset + i;
+                    const active = flatIdx === safeIndex;
+                    return (
+                      <div
+                        key={doc.id}
+                        ref={(el) => {
+                          itemRefs.current[flatIdx] = el;
+                        }}
+                        data-active={active ? 'true' : 'false'}
+                        onMouseEnter={() => setActiveIndex(flatIdx)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          border: active ? '1px solid var(--accent)' : '1px solid var(--border-hairline)',
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                        }}
+                      >
+                        <div
+                          style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                          onClick={() => {
+                            onNavigateRoute?.('kb');
+                            onClose();
+                          }}
+                        >
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {doc.title}
+                          </div>
+                          <div className="tabular-nums" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                            {doc.chunk_count} 个章节段落 · {doc.char_count} 字
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          {onAskInstant && (
+                            <button
+                              type="button"
+                              className="btn btn-surface btn-sm"
+                              onClick={() => {
+                                onAskInstant(`请查阅讲义《${doc.title}》并梳理核心定理、易错点与典型例题`);
+                                onClose();
+                              }}
+                            >
+                              围绕提问
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              onNavigateRoute?.('kb');
+                              onClose();
+                            }}
+                          >
+                            查看讲义
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {matchedThreads.length > 0 && onOpenThread && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, paddingLeft: 4 }}>
+                  近期对话（{matchedThreads.length}）
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {matchedThreads.map((th, i) => {
+                    const flatIdx = threadOffset + i;
+                    const active = flatIdx === safeIndex;
+                    return (
+                      <button
+                        key={th.id}
+                        ref={(el) => {
+                          itemRefs.current[flatIdx] = el;
+                        }}
+                        type="button"
+                        data-active={active ? 'true' : 'false'}
+                        onMouseEnter={() => setActiveIndex(flatIdx)}
+                        onClick={() => {
+                          onOpenThread(th.id);
+                          onClose();
+                        }}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          border: active ? '1px solid var(--accent)' : '1px solid var(--border-hairline)',
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {th.title}
+                        </span>
+                        <span className="badge badge-neutral" style={{ flexShrink: 0 }}>
+                          继续对话 →
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
@@ -580,10 +809,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               gap: 8,
             }}
           >
-            <span>
-              {WORKBENCH_COMMANDS.length} 个功能 · {courses.length} 门课程 · {topics.length} 个专题 · {artifacts.length} 份文件
+            <span className="tabular-nums">
+              {WORKBENCH_COMMANDS.length} 个功能 · {courses.length} 门课程 · {docs.length} 份讲义 · {artifacts.length} 份文件
             </span>
-            <span className="mono-num">↑↓ 移动 · Enter 确认 · Esc 关闭</span>
+            <span className="mono-num">↑↓ 移动 · Enter 打开 · Esc {query ? '清空' : '关闭'}</span>
           </div>
         </div>
       </div>

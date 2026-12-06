@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -43,9 +43,38 @@ export function useAnimatedPresence(
 ): { mounted: boolean; phase: 'enter' | 'leave' } {
   const [mounted, setMounted] = useState(open);
   const [phase, setPhase] = useState<'enter' | 'leave'>(open ? 'enter' : 'leave');
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef<boolean>(open);
 
   useEffect(() => {
+    const restoreFocusSafely = () => {
+      if (!lockScroll || typeof document === 'undefined') return;
+      const saved = triggerRef.current;
+      triggerRef.current = null;
+      if (!saved || !document.contains(saved)) return;
+      const active = document.activeElement as HTMLElement | null;
+      const shouldRestore =
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        Boolean(active.closest('.modal-backdrop, .drawer-backdrop'));
+      if (shouldRestore) {
+        try {
+          saved.focus({ preventScroll: true });
+        } catch {
+          /* ignore focus failure */
+        }
+      }
+    };
+
     if (open) {
+      if (!wasOpenRef.current && lockScroll && typeof document !== 'undefined') {
+        const cur = document.activeElement;
+        if (cur instanceof HTMLElement && cur !== document.body && cur !== document.documentElement) {
+          triggerRef.current = cur;
+        }
+      }
+      wasOpenRef.current = true;
       setMounted(true);
       if (prefersReducedMotion()) {
         setPhase('enter');
@@ -64,16 +93,20 @@ export function useAnimatedPresence(
       };
     }
 
+    const closingFromOpen = wasOpenRef.current;
+    wasOpenRef.current = false;
     setPhase('leave');
     if (prefersReducedMotion()) {
       setMounted(false);
+      if (closingFromOpen) restoreFocusSafely();
       return;
     }
     const timer = window.setTimeout(() => {
       setMounted(false);
+      if (closingFromOpen) restoreFocusSafely();
     }, exitDurationMs);
     return () => window.clearTimeout(timer);
-  }, [open, exitDurationMs]);
+  }, [open, exitDurationMs, lockScroll]);
 
   useEffect(() => {
     if (!mounted || !lockScroll) return;
@@ -231,4 +264,48 @@ export function useAutoDismiss(
     }, delayMs);
     return () => window.clearTimeout(id);
   }, [message, delayMs, triggerKey]);
+}
+
+/**
+ * Persists unsent input drafts in sessionStorage so route switches or F5 reloads never lose user work.
+ */
+export function usePersistedDraft(
+  storageKey: string,
+  defaultValue = ''
+): [string, React.Dispatch<React.SetStateAction<string>>, () => void] {
+  const [value, setValue] = useState<string>(() => {
+    if (typeof window === 'undefined') return defaultValue;
+    try {
+      const saved = window.sessionStorage?.getItem(storageKey);
+      return saved !== null ? saved : defaultValue;
+    } catch {
+      return defaultValue;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (value === defaultValue || !value) {
+        window.sessionStorage?.removeItem(storageKey);
+      } else {
+        window.sessionStorage?.setItem(storageKey, value);
+      }
+    } catch {
+      /* ignore quota / sandbox errors */
+    }
+  }, [storageKey, value, defaultValue]);
+
+  const clearDraft = useCallback(() => {
+    setValue('');
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage?.removeItem(storageKey);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [storageKey]);
+
+  return [value, setValue, clearDraft];
 }

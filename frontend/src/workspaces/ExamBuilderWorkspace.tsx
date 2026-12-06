@@ -193,24 +193,76 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     return JSON.stringify(activeExam.exam) !== savedExamJson;
   }, [activeExam, savedExamJson]);
 
-  const selectAndSnapshotExam = (target: ExamRecord) => {
+  const getExamDraftKey = (examId: string) => `eduforge_exam_ans_${examId}`;
+
+  const readSavedExamAnswers = (examId: string): Record<string, unknown> => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.sessionStorage?.getItem(getExamDraftKey(examId));
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const clearSavedExamAnswers = (examId?: string | null) => {
+    if (!examId || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage?.removeItem(getExamDraftKey(examId));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const hasSelectedExamRef = useRef(false);
+
+  const selectAndSnapshotExam = (target: ExamRecord, preserveCurrentAnswers = false) => {
+    hasSelectedExamRef.current = true;
     setActiveExam(target);
     setSavedExamJson(JSON.stringify(target.exam));
     setPendingSwitchExam(null);
+    if (!preserveCurrentAnswers) {
+      setUserAnswers(readSavedExamAnswers(target.id));
+    }
   };
+
+  useEffect(() => {
+    if (!activeExam || submissionResult || typeof window === 'undefined') return;
+    try {
+      const hasAny = Object.values(userAnswers).some((v) => {
+        if (typeof v === 'string') return v.trim().length > 0;
+        if (v && typeof v === 'object') {
+          return Object.values(v as Record<string, unknown>).some((sv) => String(sv ?? '').trim().length > 0);
+        }
+        return false;
+      });
+      if (hasAny) {
+        window.sessionStorage?.setItem(getExamDraftKey(activeExam.id), JSON.stringify(userAnswers));
+      } else {
+        window.sessionStorage?.removeItem(getExamDraftKey(activeExam.id));
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [activeExam, userAnswers, submissionResult]);
 
   useEffect(() => {
     stageRef.current?.scrollTo({ top: 0 });
   }, [activeExam?.id, viewMode]);
 
-  const resetExamAttemptState = () => {
+  const resetExamAttemptState = (clearSavedStorage = false) => {
     examLoopAbortRef.current?.abort();
     examLoopAbortRef.current = null;
     setRunningExamLoop(false);
     setExamLoopStage('');
     setExamLoopTraces([]);
     setExamLoopItems([]);
-    setUserAnswers({});
+    if (clearSavedStorage) {
+      clearSavedExamAnswers(activeExam?.id);
+      setUserAnswers({});
+    }
     setSubmissionResult(null);
     setTakeSeconds(0);
     setReplaceTargetIdx(null);
@@ -243,11 +295,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         apiJson<{ ok: boolean } & BankCatalog>('/api/exam/bank/catalog').catch(() => null),
       ]);
       setExams(exRes.exams);
-      if (exRes.exams.length > 0 && !activeExam) {
-        const picked = externalExamId
-          ? exRes.exams.find((e) => e.id === externalExamId) || exRes.exams[0]
-          : exRes.exams[0];
-        selectAndSnapshotExam(picked);
+      if (exRes.exams.length > 0 && !hasSelectedExamRef.current && !externalExamId) {
+        selectAndSnapshotExam(exRes.exams[0]);
       }
       if (catRes?.chapters?.length) {
         setCatalog(catRes);
@@ -312,6 +361,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         }
       );
       setSubmissionResult(res.submission);
+      clearSavedExamAnswers(activeExam.id);
       setToastMsg(
         res.submission.logged_error_count > 0
           ? `批改完成：${res.submission.score}/${res.submission.total_score} 分，已将 ${res.submission.logged_error_count} 道错题记入错题本并同步学情记忆。`
@@ -555,7 +605,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         { method: 'PUT', body: JSON.stringify({ exam: activeExam.exam }) }
       );
       const updated = { ...activeExam, exam: res.exam, edit_count: res.edit_count };
-      selectAndSnapshotExam(updated);
+      selectAndSnapshotExam(updated, true);
       setExams((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setBatchRecords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setToastMsg('修改已保存，学生卷与教师卷同步更新。');
@@ -597,7 +647,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         }
       );
       const updated = { ...activeExam, exam: res.exam, edit_count: res.edit_count };
-      selectAndSnapshotExam(updated);
+      selectAndSnapshotExam(updated, true);
       setExams((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setBatchRecords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setReplaceTargetIdx(null);
@@ -1273,7 +1323,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               type="button"
                               className="btn btn-danger-soft btn-sm"
                               onClick={() => {
-                                resetExamAttemptState();
+                                resetExamAttemptState(true);
                                 setToastMsg('');
                                 setErrorMsg('');
                               }}

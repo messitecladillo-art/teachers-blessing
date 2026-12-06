@@ -17,7 +17,7 @@ import { HkIcon, HkMascot } from '../components/HkAssets';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
-import { cleanUserFacingText } from '../utils/motion';
+import { cleanUserFacingText, usePersistedDraft } from '../utils/motion';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -97,7 +97,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   onOpenCustomCheatsheet,
 }) => {
   // Craft state
-  const [craftPrompt, setCraftPrompt] = useState('');
+  const [craftPrompt, setCraftPrompt, clearCraftDraft] = usePersistedDraft('eduforge_draft_craft_v1', '');
   const [craftMode, setCraftMode] = useState<'self_study' | 'teaching'>('self_study');
   const [craftDepth, setCraftDepth] = useState<'deep' | 'fast'>('deep');
   const [craftModelMenu, setCraftModelMenu] = useState(false);
@@ -111,7 +111,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [swapSpinNonce, setSwapSpinNonce] = useState(0);
 
   // Instant assist state
-  const [instantPrompt, setInstantPrompt] = useState('');
+  const [instantPrompt, setInstantPrompt, clearInstantDraft] = usePersistedDraft('eduforge_draft_instant_v1', '');
   const [instantSpeed, setInstantSpeed] = useState<'standard' | 'fast'>('standard');
   const [confirmBeforeRun, setConfirmBeforeRun] = useState(false);
   const [hoveredSpeed, setHoveredSpeed] = useState<'standard' | 'fast' | null>(null);
@@ -302,6 +302,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           if (evt === 'stage') {
             setCraftStage(String(data.message || '正在生成…'));
           } else if (evt === 'result' && data.course) {
+            clearCraftDraft();
             onArtifactsChanged();
             onCourseCrafted(data.course as unknown as CourseRecord);
           } else if (evt === 'error') {
@@ -323,7 +324,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    setInstantPrompt('');
+    clearInstantDraft();
     setRunningAgent(true);
     setErrorMsg('');
     setStopNote('');

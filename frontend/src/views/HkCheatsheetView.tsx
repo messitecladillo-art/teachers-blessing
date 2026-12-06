@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
 import { CheatsheetData, CourseRecord } from '../types';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { HkIcon } from '../components/HkAssets';
 
@@ -60,6 +61,20 @@ const DEFAULT_CHEATSHEET = (topic: string): CheatsheetData => ({
 
 const hasSections = (cs?: CheatsheetData | null): cs is CheatsheetData => Boolean(cs?.sections?.length);
 
+function formatCheatsheetMarkdown(cs: CheatsheetData): string {
+  const lines: string[] = [`# ${cs.title}`];
+  if (cs.subtitle) lines.push(`> ${cs.subtitle}`, '');
+  for (const sec of cs.sections || []) {
+    lines.push(`## ${sec.title}${sec.badge ? `（${sec.badge}）` : ''}`);
+    for (const it of sec.items || []) {
+      lines.push(`- **${it.term}**：${it.formula_or_rule}`);
+      if (it.trap_note) lines.push(`  - 注意：${it.trap_note}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim();
+}
+
 export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   course,
   courses = [],
@@ -80,6 +95,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   const [focusUnit, setFocusUnit] = useState<number | null>(null);
   const [topicInput, setTopicInput] = useState(initialTopic);
   const [generating, setGenerating] = useState(false);
+  const [sheetRevision, setSheetRevision] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const reqIdRef = useRef(0);
 
@@ -124,6 +140,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       if (reqId !== reqIdRef.current) return;
       if (hasSections(res.cheatsheet)) {
         setData(res.cheatsheet);
+        setSheetRevision((r) => r + 1);
         if (unitFilter === null) {
           const updated = { ...targetCourse, cheatsheet: res.cheatsheet };
           setSelectedCourse(updated);
@@ -131,6 +148,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
         }
       } else if (res.cheatsheet) {
         setData(res.cheatsheet);
+        setSheetRevision((r) => r + 1);
       }
     } catch (err) {
       if (reqId !== reqIdRef.current) return;
@@ -158,8 +176,10 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       if (reqId !== reqIdRef.current) return;
       if (hasSections(res.cheatsheet)) {
         setData(res.cheatsheet);
+        setSheetRevision((r) => r + 1);
       } else if (res.cheatsheet) {
         setData(res.cheatsheet);
+        setSheetRevision((r) => r + 1);
       }
     } catch (err) {
       if (reqId !== reqIdRef.current) return;
@@ -262,6 +282,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
           <button type="button" className="btn btn-surface btn-sm" disabled={generating} onClick={handleRegenerate}>
             {generating ? '生成中…' : selectedCourse ? '刷新本课速查' : '生成主题速查'}
           </button>
+          <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
           <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}>
             打印 / 导出 PDF
           </button>
@@ -305,12 +326,14 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       )}
 
       <div
-        key={`${selectedCourse?.id || 'custom'}-${focusUnit ?? 'all'}`}
+        key={`${selectedCourse?.id || 'custom'}-${focusUnit ?? 'all'}-${sheetRevision}`}
         className="paper-folio hk-stage-swap"
         style={{
           background: 'var(--bg-paper)',
           borderRadius: 18,
           padding: '24px 28px',
+          opacity: generating ? 0.56 : 1,
+          transition: 'opacity 180ms var(--ease-out-expo)',
         }}
       >
         <div style={{ borderBottom: '2px solid var(--ink-primary)', paddingBottom: 12, marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
