@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HkRoute, HomeTab, LLMStatusSummary } from '../types';
 import { UI_LABELS } from '../utils/i18n';
+import { applyThemePreference, getSavedThemePreference, useAnimatedNumber } from '../utils/motion';
 import { HkScholarAvatar } from './HkAssets';
 
 interface HkTopBarProps {
@@ -9,6 +10,7 @@ interface HkTopBarProps {
   sidebarCollapsed: boolean;
   llmStatus: LLMStatusSummary | null;
   artifactCount: number;
+  backLabel?: string;
   onExpandSidebar: () => void;
   onOpenMobileMenu: () => void;
   onChangeHomeTab: (tab: HomeTab) => void;
@@ -27,6 +29,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   sidebarCollapsed,
   llmStatus,
   artifactCount,
+  backLabel = '返回首页',
   onExpandSidebar,
   onOpenMobileMenu,
   onChangeHomeTab,
@@ -39,8 +42,17 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   onOpenCommandPalette,
 }) => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    if (typeof document !== 'undefined' && document.documentElement.dataset.theme) {
+      return document.documentElement.dataset.theme === 'dark';
+    }
+    return getSavedThemePreference() === 'dark';
+  });
+
   const t = UI_LABELS.zh;
   const isToolRoute = route.startsWith('tool_');
+  const rawBalance = llmStatus?.billing?.balance ?? 360;
+  const { value: animatedCredits, pulsing: creditsPulsing } = useAnimatedNumber(rawBalance, 360);
 
   useEffect(() => {
     if (!avatarMenuOpen) return;
@@ -50,6 +62,12 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [avatarMenuOpen]);
+
+  const toggleTheme = () => {
+    const next = isDark ? 'light' : 'dark';
+    applyThemePreference(next);
+    setIsDark(next === 'dark');
+  };
 
   return (
     <header className="hk-topbar">
@@ -83,19 +101,24 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
         {isToolRoute && onBackFromTool && (
           <button type="button" className="hk-pill-control" onClick={onBackFromTool}>
             <span>←</span>
-            <span>返回工作台</span>
+            <span>{backLabel}</span>
           </button>
         )}
       </div>
 
       <div className="hk-topbar-center">
         {route === 'home' && (
-          <div className="hk-mode-switcher" role="tablist" aria-label="首页工作模式">
+          <div
+            className="hk-segmented"
+            role="tablist"
+            aria-label="首页工作模式"
+            style={{ '--seg-count': 2, '--seg-index': homeTab === 'craft' ? 0 : 1 } as React.CSSProperties}
+          >
             <button
               type="button"
               role="tab"
               aria-selected={homeTab === 'craft'}
-              className={`hk-mode-btn ${homeTab === 'craft' ? 'active' : ''}`}
+              className={`hk-segmented-btn ${homeTab === 'craft' ? 'active' : ''}`}
               onClick={() => onChangeHomeTab('craft')}
             >
               {t.modeCraft}
@@ -104,7 +127,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
               type="button"
               role="tab"
               aria-selected={homeTab === 'instant'}
-              className={`hk-mode-btn ${homeTab === 'instant' ? 'active' : ''}`}
+              className={`hk-segmented-btn ${homeTab === 'instant' ? 'active' : ''}`}
               onClick={() => onChangeHomeTab('instant')}
             >
               {t.modeInstant}
@@ -124,16 +147,16 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             onClick={onOpenCommandPalette}
           >
             <span aria-hidden="true">🔍</span>
-            <span>快速跳转</span>
+            <span className="hk-cmdk-text">快速跳转</span>
             <kbd
-              className="mono-num"
+              className="mono-num hk-cmdk-text"
               style={{
-                background: '#f1f3f6',
-                border: '1px solid #e2e6ee',
+                background: 'var(--bg-muted)',
+                border: '1px solid var(--border-strong)',
                 padding: '1px 6px',
                 borderRadius: 6,
                 fontSize: 11,
-                color: '#6b7280',
+                color: 'var(--ink-muted)',
               }}
             >
               Ctrl+K
@@ -143,21 +166,21 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
 
         <button
           type="button"
-          className="hk-pill-control hk-hide-mobile"
+          className={`hk-pill-control hk-hide-mobile ${creditsPulsing ? 'hk-num-pulse' : ''}`}
           data-testid="topbar-credits-btn"
-          title="查看订阅套餐与算力积分明细（内置 OmniEdu + DeepSeek 双核引擎）"
+          title="查看会员权益与学习积分明细"
           onClick={() => onOpenSettings('model')}
           style={{ gap: 6 }}
         >
           <span aria-hidden="true" style={{ fontSize: 13 }}>💎</span>
-          <span className="mono-num" style={{ fontWeight: 700, color: '#1e3a8a' }}>
-            {llmStatus?.billing?.balance ?? 360} 积分
+          <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+            {animatedCredits} 积分
           </span>
           {llmStatus?.billing?.plan_id && llmStatus.billing.plan_id !== 'free' && (
             <span
               style={{
-                background: '#eef2ff',
-                color: '#3730a3',
+                background: 'var(--accent-soft)',
+                color: 'var(--accent)',
                 padding: '1px 6px',
                 borderRadius: 999,
                 fontSize: 10.5,
@@ -169,15 +192,28 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           )}
         </button>
 
+        {artifactCount > 0 && (
+          <button
+            type="button"
+            className="hk-pill-control hk-hide-mobile hk-view-enter"
+            onClick={onOpenVault}
+          >
+            <span>{t.exportVault}</span>
+            <span className="mono-num" style={{ background: 'var(--bg-muted)', padding: '1px 6px', borderRadius: 999, fontSize: 11 }}>
+              {artifactCount}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
-          className="hk-pill-control hk-hide-mobile"
-          onClick={onOpenVault}
+          className="hk-icon-square-btn"
+          title={isDark ? '切换为浅色外观' : '切换为深色外观'}
+          aria-label={isDark ? '切换为浅色外观' : '切换为深色外观'}
+          onClick={toggleTheme}
+          data-testid="topbar-theme-toggle"
         >
-          <span>{t.exportVault}</span>
-          <span className="mono-num" style={{ background: '#f1f3f6', padding: '1px 6px', borderRadius: 999, fontSize: 11 }}>
-            {artifactCount}
-          </span>
+          <span aria-hidden="true" style={{ fontSize: 14 }}>{isDark ? '☀️' : '🌙'}</span>
         </button>
 
         <div style={{ position: 'relative' }}>
@@ -196,23 +232,23 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 style={{ position: 'fixed', inset: 0, zIndex: 55 }}
                 onClick={() => setAvatarMenuOpen(false)}
               />
-              <div className="hk-popover-menu right" style={{ minWidth: 210 }}>
-                <div style={{ padding: '8px 10px', borderBottom: '1px solid #eef0f3', marginBottom: 4 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: '#181a1f' }}>知学研习者</div>
-                  <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>
-                    {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {llmStatus?.billing?.balance ?? 360} 积分
+              <div className="hk-popover-menu right" style={{ minWidth: 215 }}>
+                <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-hairline)', marginBottom: 4 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>知学研习者</div>
+                  <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {rawBalance} 积分
                   </div>
                 </div>
                 <button
                   type="button"
                   className="hk-popover-row"
-                  style={{ color: '#1e3a8a', fontWeight: 600 }}
+                  style={{ color: 'var(--accent)', fontWeight: 600 }}
                   onClick={() => {
                     setAvatarMenuOpen(false);
                     onOpenSettings('model');
                   }}
                 >
-                  <span>💎 订阅套餐与积分</span>
+                  <span>💎 会员权益与学习积分</span>
                 </button>
                 <button
                   type="button"
@@ -222,7 +258,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                     onOpenSettings('general');
                   }}
                 >
-                  <span>常规设置</span>
+                  <span>常规偏好</span>
                 </button>
                 <button
                   type="button"
@@ -236,13 +272,13 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="hk-popover-row"
+                  className="hk-popover-row tabular-nums"
                   onClick={() => {
                     setAvatarMenuOpen(false);
                     onOpenVault();
                   }}
                 >
-                  <span>导出文件库 ({artifactCount})</span>
+                  <span>已生成文件 ({artifactCount})</span>
                 </button>
                 <button
                   type="button"
@@ -262,7 +298,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                     onOpenPedagogy();
                   }}
                 >
-                  <span>全学科教学法库 (52)</span>
+                  <span>学科专题知识库</span>
                 </button>
                 <button
                   type="button"
@@ -272,7 +308,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                     onOpenInsights();
                   }}
                 >
-                  <span>隐私控制与统计</span>
+                  <span>隐私清理与使用统计</span>
                 </button>
               </div>
             </>

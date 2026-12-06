@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AgentThread, HkRoute, WeeklyTracker } from '../types';
 import { UI_LABELS } from '../utils/i18n';
+import { useAnimatedPresence } from '../utils/motion';
 import { HkBrandLogo, HkIcon } from './HkAssets';
 
 interface HkSidebarProps {
@@ -32,6 +33,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 }) => {
   const [studiosExpanded, setStudiosExpanded] = useState(true);
   const [recentExpanded, setRecentExpanded] = useState(true);
+  const { mounted: mobileMounted, phase: mobilePhase } = useAnimatedPresence(mobileOpen, 220);
   const t = UI_LABELS.zh;
 
   const studioItems: { route: HkRoute; icon: 'solve' | 'quiz' | 'whiteboard' | 'lesson' | 'visual' | 'cheatsheet' | 'analytics'; label: string }[] = [
@@ -53,8 +55,8 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
   return (
     <>
-      {mobileOpen && <div className="hk-mobile-overlay" onClick={onCloseMobile} />}
-      <aside className={`hk-sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
+      {mobileMounted && <div className={`hk-mobile-overlay ${mobilePhase}`} onClick={onCloseMobile} />}
+      <aside className={`hk-sidebar ${collapsed ? 'collapsed' : ''} ${mobileMounted ? 'mobile-animating' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div>
           <div className="hk-sidebar-brand">
             <div className="hk-brand-left" onClick={() => handleNav('home')}>
@@ -138,25 +140,29 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
           <div>
             <div className="hk-sidebar-section-label" onClick={() => setStudiosExpanded((v) => !v)}>
               <span>{t.navStudiosTitle}</span>
-              <span style={{ fontSize: 11 }}>{studiosExpanded ? '▾' : '▸'}</span>
+              <span className={`hk-chevron-rot ${studiosExpanded ? 'open' : ''}`} style={{ fontSize: 11 }}>
+                ▸
+              </span>
             </div>
-            {studiosExpanded && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                {studioItems.map((item) => (
-                  <button
-                    key={item.route}
-                    type="button"
-                    className={`hk-studio-item ${route === item.route ? 'active' : ''}`}
-                    onClick={() => handleNav(item.route)}
-                  >
-                    <span className="hk-nav-item-left">
-                      <HkIcon name={item.icon} size={17} />
-                      <span>{item.label}</span>
-                    </span>
-                  </button>
-                ))}
+            <div className={`hk-accordion-wrap ${studiosExpanded ? 'open' : ''}`}>
+              <div className="hk-accordion-inner">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {studioItems.map((item) => (
+                    <button
+                      key={item.route}
+                      type="button"
+                      className={`hk-studio-item ${route === item.route ? 'active' : ''}`}
+                      onClick={() => handleNav(item.route)}
+                    >
+                      <span className="hk-nav-item-left">
+                        <HkIcon name={item.icon} size={17} />
+                        <span>{item.label}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            )}
+            </div>
           </div>
 
           {/* Continue Learning Card */}
@@ -179,7 +185,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
                     style={{
                       fontSize: 13,
                       fontWeight: 600,
-                      color: '#181a1f',
+                      color: 'var(--ink-primary)',
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -191,7 +197,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
                 <div
                   style={{
                     fontSize: 12,
-                    color: '#6b7280',
+                    color: 'var(--ink-muted)',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -208,7 +214,9 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
             <div className="hk-sidebar-section-label" onClick={() => setRecentExpanded((v) => !v)}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <span>{t.recentActivity}</span>
-                <span style={{ fontSize: 10 }}>{recentExpanded ? '▾' : '▸'}</span>
+                <span className={`hk-chevron-rot ${recentExpanded ? 'open' : ''}`} style={{ fontSize: 10 }}>
+                  ▸
+                </span>
               </span>
               <button
                 type="button"
@@ -221,31 +229,33 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
                 {t.viewAllHistory} ›
               </button>
             </div>
-            {recentExpanded && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                {threads.length === 0 ? (
-                  <div style={{ padding: '10px 8px', textAlign: 'center', fontSize: 12, color: '#9ca3af' }}>
-                    <div style={{ fontWeight: 600, color: '#6b7280', marginBottom: 3 }}>{t.noActivity}</div>
-                    <div>{t.noActivitySub}</div>
-                  </div>
-                ) : (
-                  threads.slice(0, 5).map((th) => (
-                    <button
-                      key={th.id}
-                      type="button"
-                      className="hk-recent-item"
-                      title={th.title}
-                      onClick={() => {
-                        onOpenThread(th.id);
-                        onCloseMobile();
-                      }}
-                    >
-                      {th.title}
-                    </button>
-                  ))
-                )}
+            <div className={`hk-accordion-wrap ${recentExpanded ? 'open' : ''}`}>
+              <div className="hk-accordion-inner">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {threads.length === 0 ? (
+                    <div style={{ padding: '10px 8px', textAlign: 'center', fontSize: 12, color: 'var(--ink-faint)' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 3 }}>{t.noActivity}</div>
+                      <div>{t.noActivitySub}</div>
+                    </div>
+                  ) : (
+                    threads.slice(0, 5).map((th) => (
+                      <button
+                        key={th.id}
+                        type="button"
+                        className="hk-recent-item"
+                        title={th.title}
+                        onClick={() => {
+                          onOpenThread(th.id);
+                          onCloseMobile();
+                        }}
+                      >
+                        {th.title}
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
-            )}
+            </div>
           </div>
         </div>
 

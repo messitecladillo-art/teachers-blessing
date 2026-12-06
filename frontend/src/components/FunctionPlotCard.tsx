@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { IconDimensionCube, IconFunctionCurve, IconLessonDoc, IconMindMap, IconSlideDeck } from './EduIcons';
 import { MathText } from './MathText';
+import { prefersReducedMotion } from '../utils/motion';
 
 const MindMapDrawioWorkbench = lazy(() =>
   import('./MindMapDrawioWorkbench').then((m) => ({ default: m.MindMapDrawioWorkbench }))
@@ -1239,7 +1240,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         ctx.textAlign = 'left';
       }
 
-      if (phasePlaying && phaseModel === 'lorenz') {
+      if (phasePlaying && phaseModel === 'lorenz' && !prefersReducedMotion()) {
         animId = window.requestAnimationFrame(drawFrame);
       }
     };

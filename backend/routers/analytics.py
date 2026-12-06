@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import extract_json_payload, stream_llm
+from core.llm_gateway import extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.analytics_engine import (
     SAMPLE_CSV_CONTENT,
@@ -19,12 +19,16 @@ from engines.analytics_engine import (
     desensitize_csv_text,
 )
 from engines.docx_compiler import compile_analytics_docx
+from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
-_ANALYTICS_SYSTEM_PROMPT = """你是一名教育测量与精准教学诊断专家。
-注意：所有学生 PII（姓名、学号、手机号）已在本地脱敏，且所有描述性统计指标（均值、中位数、标准差、及格率、各题掌握率、区分度）均已由确定性 Python 算法精确算好。
-你不得臆造任何未提供的新数值！请严格引用系统提供的统计结果，撰写教学归因诊断与靶向干预建议。
+_ANALYTICS_SYSTEM_PROMPT = (
+    "你是一名资深教学诊断顾问。\n"
+    "注意：所有学生个人身份信息（姓名、学号、手机号）已在本地匿名处理，且所有统计指标（均值、中位数、标准差、及格率、各题掌握率、区分度）均已精确计算完成。\n"
+    + OMNIEDU_MODULE_GUIDES["analytics"]
+    + """
+你不得臆造任何未提供的新数值！请严格引用系统提供的统计结果，撰写教学归因诊断与分层辅导建议。
 
 严格输出合法 JSON：
 {
@@ -36,6 +40,7 @@ _ANALYTICS_SYSTEM_PROMPT = """你是一名教育测量与精准教学诊断专�
     "微格试讲改进焦点3"
   ]
 }"""
+)
 
 
 class DesensitizePreviewReq(BaseModel):
@@ -44,7 +49,7 @@ class DesensitizePreviewReq(BaseModel):
 
 class AnalyzeReq(BaseModel):
     title: str = "单元测验学情诊断分析报告"
-    dataset_name: str = "成绩单.csv"
+    dataset_name: str = "成绩单"
     csv_text: str
     teacher_note: str = ""
 
@@ -58,7 +63,7 @@ class TeacherReviewReq(BaseModel):
 async def get_sample_csv() -> dict[str, Any]:
     return {
         "ok": True,
-        "dataset_name": "高二数学导数与极值单元测验_48人明细.csv",
+        "dataset_name": "高二数学导数与极值单元测验_48人明细",
         "csv_text": SAMPLE_CSV_CONTENT.strip(),
     }
 
@@ -119,7 +124,7 @@ async def analyze_scores_stream(req: AnalyzeReq) -> StreamingResponse:
             )
 
             full_text = ""
-            async for chunk in stream_llm(system_prompt=_ANALYTICS_SYSTEM_PROMPT, user_prompt=prompt):
+            async for chunk in stream_llm(system_prompt=_ANALYTICS_SYSTEM_PROMPT, user_prompt=prompt, role_hint="pedagogy"):
                 if chunk["type"] == "thinking":
                     yield sse_event("thinking", {"delta": chunk["delta"]})
                 elif chunk["type"] == "text":
@@ -179,7 +184,7 @@ async def analyze_scores_stream(req: AnalyzeReq) -> StreamingResponse:
             yield sse_event("result", {"report": report_obj, "artifact": art, "duration_ms": duration_ms})
         except Exception as exc:
             log_telemetry("analytics", "analyze_error", verified_ok=False, meta={"error": str(exc)})
-            yield sse_event("error", {"message": f"学情诊断失败：{exc}"})
+            yield sse_event("error", {"message": f"学情诊断失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 

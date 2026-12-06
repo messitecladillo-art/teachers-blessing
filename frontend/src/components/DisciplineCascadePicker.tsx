@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { DISCIPLINE_TAXONOMY } from '../data/disciplineTaxonomy';
 import { DisciplineDomain } from '../types';
+import { IconChevronRight } from './EduIcons';
 
 interface DisciplineCascadePickerProps {
   domainId: string;
@@ -8,6 +9,7 @@ interface DisciplineCascadePickerProps {
   subject: string;
   gradeLevel: string;
   domains?: DisciplineDomain[];
+  defaultExpanded?: boolean;
   onChange: (next: {
     domainId: string;
     domainName: string;
@@ -23,8 +25,10 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
   subject,
   gradeLevel,
   domains = DISCIPLINE_TAXONOMY,
+  defaultExpanded = false,
   onChange,
 }) => {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const activeDomain = domains.find((d) => d.id === domainId) || domains[0];
   const branches = activeDomain?.branches || [];
   const activeBranchObj = branches.find((b) => b.name === branch) || branches[0];
@@ -34,7 +38,7 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
     const firstBranch = dom.branches[0];
     const nextSubject =
       dom.id === 'interdisciplinary'
-        ? '跨学科主题学习 (PBL)'
+        ? '跨学科主题学习'
         : `${dom.short_name} · ${firstBranch?.name || dom.name}`;
     onChange({
       domainId: dom.id,
@@ -60,58 +64,95 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
     });
   };
 
+  const summaryText = `${activeBranchObj?.name || branch || activeDomain?.short_name || subject} · ${gradeLevel || '全学段'}`;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div>
-        <label className="field-label">一级学科门类（全科覆盖）</label>
-        <select
-          className="select"
-          value={activeDomain?.id || ''}
-          onChange={(e) => handleDomainChange(e.target.value)}
-          data-testid="cascade-domain-select"
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span className="field-label" style={{ margin: 0 }}>
+          适用学科与学段
+        </span>
+        <button
+          type="button"
+          className="hk-chip-btn"
+          style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          data-testid="cascade-toggle-btn"
         >
-          {domains.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-              {typeof d.topic_count === 'number' ? ` (${d.topic_count})` : ''}
-            </option>
-          ))}
-        </select>
+          <span style={{ maxWidth: 185, overflow: 'hidden', textOverflow: 'ellipsis' }}>{summaryText}</span>
+          <span className={`hk-chevron-rot ${expanded ? 'open' : ''}`}>
+            <IconChevronRight size={12} />
+          </span>
+        </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 8 }}>
-        <div>
-          <label className="field-label">二级细分分支</label>
-          <select
-            className="select"
-            value={activeBranchObj?.name || branch}
-            onChange={(e) => handleBranchChange(e.target.value)}
-            data-testid="cascade-branch-select"
+      <div className={`hk-accordion-wrap ${expanded ? 'open' : ''}`}>
+        <div className="hk-accordion-inner">
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              padding: '10px 11px',
+              marginTop: 2,
+              borderRadius: 10,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+            }}
           >
-            {branches.map((b) => (
-              <option key={b.id} value={b.name}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            <div>
+              <label className="field-label">学科门类</label>
+              <select
+                className="select"
+                value={activeDomain?.id || ''}
+                onChange={(e) => handleDomainChange(e.target.value)}
+                data-testid="cascade-domain-select"
+              >
+                {domains.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div>
-          <label className="field-label">适用学段</label>
-          <input
-            className="input"
-            value={gradeLevel}
-            onChange={(e) =>
-              onChange({
-                domainId: activeDomain.id,
-                domainName: activeDomain.name,
-                branch: activeBranchObj?.name || branch,
-                subject,
-                gradeLevel: e.target.value,
-              })
-            }
-            data-testid="cascade-grade-input"
-          />
+            <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 8 }}>
+              <div>
+                <label className="field-label">细分方向</label>
+                <select
+                  className="select"
+                  value={activeBranchObj?.name || branch}
+                  onChange={(e) => handleBranchChange(e.target.value)}
+                  data-testid="cascade-branch-select"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.name}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="field-label">适用学段</label>
+                <input
+                  className="input"
+                  value={gradeLevel}
+                  onChange={(e) =>
+                    onChange({
+                      domainId: activeDomain.id,
+                      domainName: activeDomain.name,
+                      branch: activeBranchObj?.name || branch,
+                      subject,
+                      gradeLevel: e.target.value,
+                    })
+                  }
+                  data-testid="cascade-grade-input"
+                />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

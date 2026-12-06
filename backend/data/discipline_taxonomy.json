@@ -3,7 +3,7 @@
     "id": "math",
     "name": "数理与逻辑科学",
     "short_name": "数理逻辑",
-    "tagline": "抽象符号 · 几何直观 · SymPy 符号互证",
+    "tagline": "抽象符号 · 几何直观 · 严密推导互证",
     "default_grades": ["初二/初三", "高一", "高二", "高三复习", "大一/数分", "考研数学"],
     "branches": [
       {"id": "math_hs", "name": "初等与高中数学", "default_grade": "高二年级"},

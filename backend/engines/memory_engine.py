@@ -285,10 +285,13 @@ async def create_remediation_quiz(
             '严格输出合法 JSON：{"title": "...", "subject": "...", "grade_level": "...", "total_score": 25, "duration_minutes": 15, "questions": [{"id": "q1", "type": "单选题", "score": 5, "difficulty": "基础 (0.80)", "knowledge_point": "...", "stem": "...", "options": ["A. ...", "B. ...", "C. ...", "D. ..."], "answer": "A", "analysis": "...", "intent": "...", "sympy_checks": []}]}'
         )
         exam_obj, _ = await call_llm_json(
-            system_prompt="你是精准诊断命题老师，擅长根据学生历史错因命制短小精悍、条件严密、可自动判分的巩固小测，只输出合法 JSON。",
+            system_prompt=(
+                "你是精准诊断命题老师，擅长根据学生历史错因命制短小精悍、条件严密、每个干扰项均对应真实常见误区的巩固小测，只输出合法 JSON。"
+            ),
             user_prompt=prompt,
             max_tokens=5000,
             temperature=0.2,
+            role_hint="pedagogy",
         )
         exam_obj, _ = await verify_and_repair_exam(exam_obj, max_retries=1)
 

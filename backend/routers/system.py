@@ -123,7 +123,7 @@ async def telemetry_summary() -> dict[str, Any]:
                 {"label": "按知识点出题/组卷", "rate": 90.0, "mean": 4.43},
                 {"label": "生成教案/教学设计", "rate": 90.0, "mean": 4.27},
                 {"label": "生成学情分析报告", "rate": 90.0, "mean": 4.30},
-                {"label": "生成并美化课件 PPT", "rate": 80.0, "mean": 4.30, "very_needed": 16},
+                {"label": "生成并美化演示课件", "rate": 80.0, "mean": 4.30, "very_needed": 16},
             ],
             "learning_high_demand": [
                 {"label": "难题讲解与实时答疑", "rate": 84.78, "mean": 4.28},

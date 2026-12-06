@@ -304,19 +304,19 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       <div
         className="paper-folio"
         style={{
-          background: '#ffffff',
+          background: 'var(--bg-paper)',
           borderRadius: 18,
           padding: '24px 28px',
         }}
       >
-        <div style={{ borderBottom: '2px solid #181a1f', paddingBottom: 12, marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ borderBottom: '2px solid var(--ink-primary)', paddingBottom: 12, marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
           <div>
             <h1 className="serif-heading" style={{ margin: 0, fontSize: 22 }}>
               <span className="hk-brush-blue">
                 <MathText text={data.title} inline />
               </span>
             </h1>
-            <div style={{ fontSize: 13, color: '#6b7280', marginTop: 5 }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 5 }}>
               <MathText text={data.subtitle} inline />
             </div>
           </div>
@@ -328,8 +328,8 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
         <div className="hk-cheatsheet-cols" data-cols={cols}>
           {(data.sections || []).map((sec, sIdx) => (
             <div key={sIdx} className="hk-cheatsheet-card">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #eef0f3', paddingBottom: 8, marginBottom: 10 }}>
-                <strong style={{ fontSize: 14.5, color: '#181a1f' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-hairline)', paddingBottom: 8, marginBottom: 10 }}>
+                <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>
                   <MathText text={sec.title} inline />
                 </strong>
                 {sec.badge && <span className="badge badge-info">{sec.badge}</span>}
@@ -347,20 +347,20 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
                         borderRadius: 5,
                         background:
                           it.highlight_color === 'blue'
-                            ? '#e8eef9'
+                            ? 'var(--accent-soft)'
                             : it.highlight_color === 'yellow'
-                            ? '#fef08a'
-                            : '#f3f4f6',
-                        color: '#181a1f',
+                            ? 'var(--marker-yellow)'
+                            : 'var(--bg-muted)',
+                        color: 'var(--ink-primary)',
                       }}
                     >
                       <MathText text={it.term} inline />
                     </div>
-                    <div style={{ color: '#374151', lineHeight: 1.55 }}>
+                    <div style={{ color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
                       <MathText text={it.formula_or_rule} />
                     </div>
                     {it.trap_note && (
-                      <div style={{ fontSize: 11.5, color: '#b43b2a', marginTop: 4 }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>
                         注意：<MathText text={it.trap_note} inline />
                       </div>
                     )}

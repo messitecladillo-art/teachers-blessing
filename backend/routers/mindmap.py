@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import extract_json_payload, stream_llm
+from core.llm_gateway import extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.mindmap_engine import (
     auto_layout_mindmap,
@@ -20,11 +20,15 @@ from engines.mindmap_engine import (
     parse_drawio_xml_to_graph,
 )
 from engines.pedagogy_kb import format_pedagogy_rag_context, load_pedagogy_corpus, retrieve_pedagogy_insights
+from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 router = APIRouter(prefix="/api/mindmap", tags=["mindmap"])
 
-_MINDMAP_SYSTEM_PROMPT = """你是集成于「师承智境」的跨学科知识图谱与思维导图架构师（兼容 Draw.io mxGraphModel 标准）。
-请针对用户的主题、学科与细分分支，设计一张结构深刻、含直观模型、推演骨架、反例警示与跨学科耦合连线的清晰思维导图。
+_MINDMAP_SYSTEM_PROMPT = (
+    "你是跨学科知识结构与思维导图设计师。\n"
+    "请针对用户的主题、学科与细分分支，设计一张层次清晰、含前置基础、核心原理、易混边界与迁移应用的知识导图。\n"
+    + OMNIEDU_MODULE_GUIDES["mindmap"]
+    + """
 
 必须严格输出合法 JSON：
 {
@@ -46,6 +50,7 @@ _MINDMAP_SYSTEM_PROMPT = """你是集成于「师承智境」的跨学科知识�
 1. 生成 12~18 个节点，每个一级分支下挂 2~3 个二级节点，`side` 在 `"left"` 和 `"right"` 间大致均衡。
 2. 节点 `label` 精炼在 4~18 字以内，`note` 写 1 句深度阐释或公式。
 3. 至少包含 1 条跨分支 `cross_links` 体现跨学科或反例互证联系。"""
+)
 
 
 class MindMapFromTopicReq(BaseModel):
@@ -212,7 +217,7 @@ async def generate_mindmap_stream(req: MindMapGenerateReq) -> StreamingResponse:
 
         full_text = ""
         try:
-            async for chunk in stream_llm(system_prompt=_MINDMAP_SYSTEM_PROMPT, user_prompt=prompt):
+            async for chunk in stream_llm(system_prompt=_MINDMAP_SYSTEM_PROMPT, user_prompt=prompt, role_hint="pedagogy"):
                 if chunk["type"] == "thinking":
                     yield sse_event("thinking", {"delta": chunk["delta"]})
                 elif chunk["type"] == "text":
@@ -236,7 +241,7 @@ async def generate_mindmap_stream(req: MindMapGenerateReq) -> StreamingResponse:
             yield sse_event("result", {"mindmap": rec})
         except Exception as exc:
             log_telemetry("tutor", "mindmap_error", verified_ok=False, meta={"error": str(exc)})
-            yield sse_event("error", {"message": f"思维导图生成失败：{exc}"})
+            yield sse_event("error", {"message": f"思维导图生成失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -254,7 +259,7 @@ async def update_mindmap(map_id: str, req: MindMapUpdateReq) -> dict[str, Any]:
     elif req.graph:
         graph = req.graph
     else:
-        raise HTTPException(status_code=400, detail="请提供 graph 或 drawio_xml")
+        raise HTTPException(status_code=400, detail="请提供有效的思维导图内容")
 
     title = str(graph.get("title") or existing["title"])
     rec = _persist_mindmap(
@@ -275,7 +280,7 @@ async def import_drawio_xml(req: MindMapImportReq) -> dict[str, Any]:
         fallback = req.filename.rsplit(".", 1)[0] or "导入思维导图"
         graph = parse_drawio_xml_to_graph(req.xml_content, fallback_title=fallback)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Draw.io XML 解析失败：{exc}") from exc
+        raise HTTPException(status_code=400, detail=f"导图文件解析失败：{exc}") from exc
 
     map_id = new_id("mmap")
     rec = _persist_mindmap(
@@ -283,7 +288,7 @@ async def import_drawio_xml(req: MindMapImportReq) -> dict[str, Any]:
         title=str(graph.get("title") or fallback),
         subject=req.subject,
         domain_id="interdisciplinary",
-        branch="Draw.io 导入导图",
+        branch="外部导入导图",
         graph=graph,
     )
     return {"ok": True, "mindmap": rec}

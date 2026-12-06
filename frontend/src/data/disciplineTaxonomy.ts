@@ -224,13 +224,13 @@ export const DOMAIN_QUICK_PRESETS: DomainQuickPreset[] = [
     sandboxPreset: { preset_id: 'marginal_econ', params: { alpha: 6, beta: 0.8 }, dimension: '2d' },
   },
   {
-    label: 'Khanmigo 脚手架与 Rubric 量规',
+    label: '启发式追问与课堂评价量表',
     domainId: 'pedagogy',
-    branch: '苏格拉底追问与错题诊断',
+    branch: '启发式追问与错题诊断',
     subject: '教师教育/微格教学',
     grade: '师范生通用',
-    topicTitle: '苏格拉底脚手架追问与跨学科表现性评价量规设计',
-    question: '面向 15 分钟微格试讲与跨学科 PBL 课堂，如何设计三阶“不剧透”苏格拉底追问链，并用四阶可观测 Rubric 指标杜绝主观模糊给分？',
+    topicTitle: '不剧透启发追问链与跨学科表现性评价量表设计',
+    question: '面向 15 分钟微格试讲与跨学科主题课堂，如何设计三阶“不直接给答案”的启发式追问链，并用四档可观测评价指标避免主观模糊给分？',
   },
   {
     label: '跨学科 PBL：AI 筛查 × 贝叶斯伦理',

@@ -161,9 +161,11 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   const [pan, setPan] = useState({ x: compact ? -20 : 10, y: 0 });
   const [dragState, setDragState] = useState<
     | { kind: 'pan'; startX: number; startY: number; origPanX: number; origPanY: number }
-    | { kind: 'node'; nodeId: string; startX: number; startY: number; origX: number; origY: number }
+    | { kind: 'node'; nodeId: string; startX: number; startY: number; origX: number; origY: number; moved: boolean }
     | null
   >(null);
+  const [undoStack, setUndoStack] = useState<MindMapGraph[]>([]);
+  const [confirmDeleteNodeId, setConfirmDeleteNodeId] = useState<string | null>(null);
 
   const loadMaps = async () => {
     try {
@@ -446,6 +448,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     if (!draftGraph) return;
     const target = draftGraph.nodes.find((n) => n.id === id);
     if (!target || target.level === 0 || !target.parent_id) return;
+    setUndoStack((prev) => [...prev.slice(-14), draftGraph]);
     const toRemove = new Set<string>([id]);
     let changed = true;
     while (changed) {
@@ -509,45 +512,46 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             ))}
           </select>
 
-          <div className="seg-switch">
-            <button
-              type="button"
-              className={`seg-switch-btn ${engineMode === 'local' ? 'active' : ''}`}
-              onClick={() => setEngineMode('local')}
-              data-testid="btn-mindmap-local"
-            >
-              标准画板
-            </button>
-            <button
-              type="button"
-              className={`seg-switch-btn ${engineMode === 'drawio' ? 'active' : ''}`}
-              onClick={() => setEngineMode('drawio')}
-              data-testid="btn-mindmap-drawio-embed"
-            >
-              扩展画布
-            </button>
-          </div>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={saving || !activeMap}
-            onClick={handleSaveMap}
-            data-testid="btn-save-mindmap"
-          >
-            <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存'}
-          </button>
-          <button type="button" className="btn btn-surface btn-sm" onClick={handleDownloadDrawio} disabled={!activeMap} data-testid="btn-export-drawio">
-            <IconDownloadBox size={13} /> 导出导图
-          </button>
-          {engineMode === 'local' && (
-            <button type="button" className="btn btn-surface btn-sm" onClick={handleDownloadSvg} disabled={!draftGraph}>
-              <IconDownloadBox size={13} /> 导出图片
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                const last = undoStack[undoStack.length - 1];
+                if (last) {
+                  setDraftGraph(last);
+                  setUndoStack((prev) => prev.slice(0, -1));
+                }
+              }}
+            >
+              ↶ 撤销
             </button>
           )}
-          <label className="btn btn-surface btn-sm" style={{ cursor: 'pointer' }}>
+          {activeMap && (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={saving}
+                onClick={handleSaveMap}
+                data-testid="btn-save-mindmap"
+              >
+                <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存'}
+              </button>
+              {engineMode === 'local' && draftGraph && (
+                <button type="button" className="btn btn-surface btn-sm" onClick={handleDownloadSvg}>
+                  <IconDownloadBox size={13} /> 导出图片
+                </button>
+              )}
+              <button type="button" className="btn btn-surface btn-sm" onClick={handleDownloadDrawio} data-testid="btn-export-drawio">
+                <IconDownloadBox size={13} /> 导出导图文件
+              </button>
+            </>
+          )}
+          <label className="btn btn-surface btn-sm" style={{ cursor: 'pointer' }} title="导入已导出的导图文件">
             <IconUploadCloud size={13} /> 导入
             <input type="file" hidden accept=".drawio,.xml" onChange={handleImportDrawio} />
           </label>
@@ -608,36 +612,13 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
       )}
       {errMsg && <div className="callout-danger" style={{ padding: '6px 10px', fontSize: 12 }}>{errMsg}</div>}
 
-      {/* Engine Body */}
-      {engineMode === 'drawio' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {drawioOfflineWarn && !drawioReady && (
-            <div className="callout-warn" style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span>在线扩展画布暂不可用，可切回标准画板编辑或直接导出文件。</span>
-              <button type="button" className="btn btn-surface btn-sm" onClick={() => setEngineMode('local')}>
-                切回标准画板
-              </button>
-            </div>
-          )}
-          <iframe
-            ref={iframeRef}
-            title="扩展思维导图画布"
-            src="https://embed.diagrams.net/?embed=1&proto=json&spin=1&ui=min&libraries=1"
-            style={{
-              width: '100%',
-              height: compact ? 440 : 590,
-              border: '1px solid var(--border-strong)',
-              borderRadius: 6,
-              background: '#FFFFFF',
-            }}
-          />
-        </div>
-      ) : (
+      {/* Mindmap Canvas */}
+      {(
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {/* Interactive SVG Canvas */}
-          <div style={{ position: 'relative', border: '1px solid var(--border-hairline)', borderRadius: 10, background: '#FFFFFF', overflow: 'hidden' }}>
+          <div style={{ position: 'relative', border: '1px solid var(--border-hairline)', borderRadius: 10, background: 'var(--bg-elevated)', overflow: 'hidden' }}>
             {/* Canvas zoom/fit HUD */}
-            <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, display: 'flex', gap: 4, background: 'rgba(255,255,255,0.92)', padding: '3px 5px', borderRadius: 8, border: '1px solid var(--border-hairline)' }}>
+            <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, display: 'flex', gap: 4, background: 'var(--bg-paper)', padding: '3px 5px', borderRadius: 8, border: '1px solid var(--border-hairline)' }}>
               <button type="button" className="btn btn-ghost btn-sm" style={{ padding: '2px 7px' }} onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.12).toFixed(2))))}>
                 −
               </button>
@@ -663,22 +644,31 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 width: '100%',
                 height: svgHeight,
                 display: 'block',
-                cursor: dragState?.kind === 'pan' ? 'grabbing' : 'grab',
+                cursor: dragState ? 'grabbing' : 'grab',
                 userSelect: 'none',
+                touchAction: 'none',
               }}
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 if ((e.target as SVGElement).tagName.toLowerCase() === 'svg' || (e.target as SVGElement).dataset.bg === '1') {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
                   setDragState({ kind: 'pan', startX: e.clientX, startY: e.clientY, origPanX: pan.x, origPanY: pan.y });
                 }
               }}
-              onMouseMove={(e) => {
+              onPointerMove={(e) => {
                 if (!dragState || !draftGraph) return;
-                const scale = 1120 / (svgRef.current?.clientWidth || 1120) / zoom;
-                const dx = (e.clientX - dragState.startX) * scale;
-                const dy = (e.clientY - dragState.startY) * scale;
+                const viewScale = 1120 / Math.max(1, svgRef.current?.clientWidth || 1120);
+                const rawDx = e.clientX - dragState.startX;
+                const rawDy = e.clientY - dragState.startY;
                 if (dragState.kind === 'pan') {
-                  setPan({ x: dragState.origPanX + (e.clientX - dragState.startX) * 0.7, y: dragState.origPanY + (e.clientY - dragState.startY) * 0.7 });
+                  setPan({ x: dragState.origPanX + rawDx * viewScale, y: dragState.origPanY + rawDy * viewScale });
                 } else if (dragState.kind === 'node') {
+                  if (!dragState.moved && Math.hypot(rawDx, rawDy) < 4) return;
+                  if (!dragState.moved) {
+                    setUndoStack((prev) => [...prev.slice(-14), draftGraph]);
+                    setDragState({ ...dragState, moved: true });
+                  }
+                  const dx = (rawDx * viewScale) / zoom;
+                  const dy = (rawDy * viewScale) / zoom;
                   setDraftGraph({
                     ...draftGraph,
                     layout: 'free',
@@ -688,8 +678,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                   });
                 }
               }}
-              onMouseUp={() => setDragState(null)}
-              onMouseLeave={() => setDragState(null)}
+              onPointerUp={() => setDragState(null)}
+              onPointerCancel={() => setDragState(null)}
             >
               <defs>
                 <pattern id={gridPatternId} width="24" height="24" patternUnits="userSpaceOnUse">
@@ -773,11 +763,15 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                     <g
                       key={n.id}
                       transform={`translate(${nx}, ${ny})`}
-                      style={{ cursor: 'pointer' }}
-                      onMouseDown={(e) => {
+                      style={{
+                        cursor: dragState?.kind === 'node' && dragState.nodeId === n.id ? 'grabbing' : 'pointer',
+                        transition: dragState ? 'none' : 'transform 200ms var(--ease-out-expo)',
+                      }}
+                      onPointerDown={(e) => {
                         e.stopPropagation();
                         setSelectedId(n.id);
-                        setDragState({ kind: 'node', nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: nx, origY: ny });
+                        setConfirmDeleteNodeId(null);
+                        setDragState({ kind: 'node', nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: nx, origY: ny, moved: false });
                       }}
                     >
                       {isSel && (
@@ -817,7 +811,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                       {cCount > 0 && (
                         <g
                           transform={`translate(${n.side === 'left' ? -w / 2 - 2 : w / 2 + 2}, 0)`}
-                          onMouseDown={(e) => {
+                          onPointerDown={(e) => {
                             e.stopPropagation();
                             mutateNode(n.id, { collapsed: !n.collapsed });
                           }}
@@ -837,7 +831,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
 
           {/* Selected Node Inspector */}
           {selectedNode && (
-            <div style={{ padding: '10px 14px', borderRadius: 6, border: '1px solid var(--border-hairline)', background: '#FAF8F4', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ padding: '10px 14px', borderRadius: 6, border: '1px solid var(--border-hairline)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
                   <IconEditPen size={13} color="var(--accent)" />
@@ -854,9 +848,44 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                     </button>
                   )}
                   {selectedNode.level > 0 && (
-                    <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--seal)' }} onClick={() => handleDeleteNode(selectedNode.id)}>
-                      删除
-                    </button>
+                    confirmDeleteNodeId === selectedNode.id ? (
+                      <span className="hk-inline-confirm">
+                        <button
+                          type="button"
+                          className="btn btn-danger-soft btn-sm"
+                          onClick={() => {
+                            setConfirmDeleteNodeId(null);
+                            handleDeleteNode(selectedNode.id);
+                          }}
+                        >
+                          {(childCounts.get(selectedNode.id) || 0) > 0
+                            ? `连同子节点一并删除`
+                            : '确认删除'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setConfirmDeleteNodeId(null)}
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: 'var(--seal)' }}
+                        onClick={() => {
+                          if ((childCounts.get(selectedNode.id) || 0) > 0) {
+                            setConfirmDeleteNodeId(selectedNode.id);
+                          } else {
+                            handleDeleteNode(selectedNode.id);
+                          }
+                        }}
+                      >
+                        删除
+                      </button>
+                    )
                   )}
                 </div>
               </div>

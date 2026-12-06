@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
 import { ArtifactItem, PptDeck, PptTheme, TeachingTransferPayload } from '../types';
+import { useAnimatedPresence } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -115,6 +116,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [narrating, setNarrating] = useState(false);
   const [audioArtifact, setAudioArtifact] = useState<ArtifactItem | null>(null);
   const [presenterMode, setPresenterMode] = useState(false);
+  const { mounted: presenterMounted, phase: presenterPhase } = useAnimatedPresence(presenterMode);
+  const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [timerPaused, setTimerPaused] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [toastMsg, setToastMsg] = useState('');
@@ -280,6 +283,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   const handleBrowserSpeak = () => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      if (browserSpeaking || window.speechSynthesis.speaking) {
+        window.speechSynthesis.cancel();
+        setBrowserSpeaking(false);
+        return;
+      }
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(
         editNotesValue ||
@@ -288,6 +296,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           '试讲示范文稿'
       );
       utter.lang = 'zh-CN';
+      utter.onend = () => setBrowserSpeaking(false);
+      utter.onerror = () => setBrowserSpeaking(false);
+      setBrowserSpeaking(true);
       window.speechSynthesis.speak(utter);
     }
   };
@@ -476,7 +487,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
               <h2 className="serif-heading" style={{ margin: 0, fontSize: 16.5 }}>课件生成设定</h2>
-              <span className="stamp-badge stamp-accent">DrawingML</span>
+              <span className="stamp-badge stamp-accent">可编辑形状</span>
             </div>
             <div className="preset-strip">
               {PPT_PRESETS.map((p) => (
@@ -527,22 +538,33 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           </div>
 
           <div>
-            <label className="field-label">参考资料（文档 / 课件 / LaTeX / 压缩包）</label>
+            <label className="field-label">参考资料（支持 Word、PDF、课件或文稿）</label>
             <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
               <IconUploadCloud size={14} />
               {uploadedName ? `已导入：${uploadedName}` : '上传参考资料'}
               <input type="file" hidden accept=".pdf,.docx,.pptx,.tex,.latex,.html,.zip,.md,.txt" onChange={handleUploadSource} />
             </label>
             {sourceMaterial && (
-              <div className="callout-pedagogy" style={{ fontSize: 11.5, marginTop: 6, padding: '6px 10px' }}>
-                已就绪上下文（{sourceMaterial.length} 字）
+              <div className="callout-pedagogy" style={{ fontSize: 11.5, marginTop: 6, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>已导入参考内容（{sourceMaterial.length} 字）</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '0 6px', fontSize: 11 }}
+                  onClick={() => {
+                    setSourceMaterial('');
+                    setUploadedName('');
+                  }}
+                >
+                  × 移除
+                </button>
               </div>
             )}
           </div>
 
           <div className="pane-section-div">
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
-              已编译课件 ({decks.length})
+            <div className="tabular-nums" style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: 'var(--ink-muted)' }}>
+              我的课件 ({decks.length})
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 170, overflowY: 'auto' }}>
               {decks.map((d) => (
@@ -591,7 +613,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
           {!activeDeck && loadingDecks && (
             <div className="paper-folio" style={{ minHeight: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>正在调取原生 PPT 演播室档案…</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>正在加载课件…</div>
               <div style={{ height: 26, width: '55%', background: 'var(--bg-subtle)', borderRadius: 4 }} />
               <div style={{ aspectRatio: '16 / 9', width: '100%', background: 'var(--bg-subtle)', borderRadius: 6 }} />
             </div>
@@ -726,7 +748,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       <IconEditPen size={13} color="var(--accent)" />
                       {selectedTextId ? (
                         <>
-                          已选中 <span className="stamp-badge stamp-accent">{getReadableElementLabel(selectedTextId, currentSlide.editable_texts)}</span> — 已同步至图层文本编辑框
+                          已选中 <span className="stamp-badge stamp-accent">{getReadableElementLabel(selectedTextId, currentSlide.editable_texts)}</span> — 可直接在下方修改文字
                         </>
                       ) : (
                         '点击画布中任意文字，即可原地高亮选中并编辑'
@@ -758,7 +780,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   </div>
 
                   <div
-                    className="slide-stage-frame"
+                    key={activeSlideIdx}
+                    className="slide-stage-frame hk-view-enter"
                     onClick={handleCanvasClick}
                     data-testid="ppt-svg-stage"
                     dangerouslySetInnerHTML={{ __html: currentSlide.svg_code }}
@@ -769,44 +792,55 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               {/* Compact Tabbed Slide Inspector */}
               <div className="paper-folio" style={{ padding: '16px 20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 12, borderBottom: '1px solid var(--border-hairline)', marginBottom: 14 }}>
-                  <div className="seg-switch">
+                  <div
+                    className="hk-segmented"
+                    style={{
+                      '--seg-count': 3,
+                      '--seg-index': inspectorTab === 'text' ? 0 : inspectorTab === 'notes' ? 1 : 2,
+                    } as React.CSSProperties}
+                  >
                     <button
                       type="button"
-                      className={`seg-switch-btn ${inspectorTab === 'text' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${inspectorTab === 'text' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setInspectorTab('text')}
                     >
-                      画布文字与排版（第 {currentSlide.slide_number} 页）
+                      画布文字（第 {currentSlide.slide_number} 页）
                     </button>
                     <button
                       type="button"
-                      className={`seg-switch-btn ${inspectorTab === 'notes' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${inspectorTab === 'notes' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setInspectorTab('notes')}
                     >
-                      试讲逐字稿 & 语音合成
+                      讲稿与示范配音
                     </button>
                     <button
                       type="button"
-                      className={`seg-switch-btn ${inspectorTab === 'regen' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${inspectorTab === 'regen' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setInspectorTab('regen')}
                     >
-                      AI 单页结构重构
+                      重排本页
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={savingSlide}
-                    onClick={handleSaveInlineEdit}
-                    data-testid="btn-apply-slide-edit"
-                  >
-                    {savingSlide ? '保存中…' : '保存本页修改'}
-                  </button>
+                  {inspectorTab !== 'regen' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingSlide}
+                      onClick={handleSaveInlineEdit}
+                      data-testid="btn-apply-slide-edit"
+                    >
+                      {savingSlide ? '保存中…' : '保存本页修改'}
+                    </button>
+                  )}
                 </div>
 
                 {inspectorTab === 'text' && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 1fr) minmax(280px, 1.4fr)', gap: 14 }}>
                     <div>
-                      <label className="field-label">画布内可选文本图层 ({currentSlide.editable_texts.length})</label>
+                      <label className="field-label">本页可改文字项 ({currentSlide.editable_texts.length})</label>
                       <select
                         className="select"
                         value={selectedTextId}
@@ -839,7 +873,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       </div>
                     </div>
                     <div>
-                      <label className="field-label">编辑文本内容（支持自动避头点折行）</label>
+                      <label className="field-label">修改文字内容</label>
                       <textarea
                         className="textarea"
                         rows={3}
@@ -858,7 +892,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       rows={3}
                       value={editNotesValue}
                       onChange={(e) => setEditNotesValue(e.target.value)}
-                      placeholder="编写该页试讲逐字稿（同步写入 PPTX 演讲者备注与配音引擎）…"
+                      placeholder="编写本页试讲逐字稿（导出课件时自动附在备注栏，也可直接生成示范配音）…"
                     />
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                       <select className="select" style={{ maxWidth: 260 }} value={selectedVoice} onChange={(e) => setSelectedVoice(e.target.value)}>
@@ -879,11 +913,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       {isStaticDemoMode() && (
                         <button
                           type="button"
-                          className="btn btn-surface btn-sm"
+                          className={`btn btn-sm ${browserSpeaking ? 'btn-danger-soft' : 'btn-surface'}`}
                           onClick={handleBrowserSpeak}
                           data-testid="btn-browser-tts-preview"
                         >
-                          试听浏览器朗读
+                          {browserSpeaking ? '⏹ 停止朗读' : '试听语音朗读'}
                         </button>
                       )}
                     </div>
@@ -937,10 +971,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       </div>
 
       {/* Immersive Presenter Mode */}
-      {presenterMode && activeDeck && currentSlide && (
-        <div className="modal-backdrop" onClick={() => setPresenterMode(false)} data-testid="presenter-modal">
+      {presenterMounted && activeDeck && currentSlide && (
+        <div className={`modal-backdrop ${presenterPhase}`} onClick={() => setPresenterMode(false)} data-testid="presenter-modal">
           <div
-            className="modal-panel"
+            className={`modal-panel ${presenterPhase}`}
             style={{ width: 'min(1380px, 97vw)', background: '#111916', color: '#F4F1EA', borderColor: '#253831' }}
             onClick={(e) => e.stopPropagation()}
           >

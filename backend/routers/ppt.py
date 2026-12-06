@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import call_llm_json, extract_json_payload, stream_llm
+from core.llm_gateway import call_llm_json, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.ppt_bridge import (
     apply_text_edits_to_svg,
@@ -23,11 +23,15 @@ from engines.pedagogy_kb import format_pedagogy_rag_context, retrieve_pedagogy_i
 from engines.memory_engine import update_teacher_preferences
 from engines.self_repair import sanitize_and_repair_slides
 from engines.tts_narrator import AVAILABLE_VOICES, synthesize_deck_narration
+from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 router = APIRouter(prefix="/api/ppt", tags=["ppt"])
 
-_PPT_SYSTEM_PROMPT = """你是集成于 PPT Master 原生课件引擎的「教研演示设计师（Strategist）」。
-请把用户提供的课题、教案内容或参考资料，转化为一份结构严谨、数形结合、可直接编译为 PowerPoint 原生可编辑形状的 6 到 8 页课件规划。
+_PPT_SYSTEM_PROMPT = (
+    "你是资深课堂演示课件设计师。\n"
+    "请把用户提供的课题、教案内容或参考资料，转化为一份结构严谨、数形结合、可直接编译为可编辑形状的 6 到 8 页课件规划。\n"
+    + OMNIEDU_MODULE_GUIDES["ppt"]
+    + """
 
 每页必须在以下 9 种专业教学版式中择优选择（第 1 页必须为 cover，数学/物理含函数规律课题必须包含至少 1 页 visual_graph，学情诊断类课题需包含 data_chart）：
 1. "cover": 封面页。cards 放 3 个简短亮点胶囊 [{"heading":"亮点1"},{"heading":"亮点2"},{"heading":"亮点3"}]。
@@ -62,6 +66,7 @@ _PPT_SYSTEM_PROMPT = """你是集成于 PPT Master 原生课件引擎的「教�
     }
   ]
 }"""
+)
 
 
 class PptGenerateReq(BaseModel):
@@ -153,7 +158,7 @@ async def generate_ppt_stream(req: PptGenerateReq) -> StreamingResponse:
 
         full_text = ""
         try:
-            async for chunk in stream_llm(system_prompt=_PPT_SYSTEM_PROMPT, user_prompt=user_prompt):
+            async for chunk in stream_llm(system_prompt=_PPT_SYSTEM_PROMPT, user_prompt=user_prompt, role_hint="pedagogy"):
                 if chunk["type"] == "thinking":
                     yield sse_event("thinking", {"delta": chunk["delta"]})
                 elif chunk["type"] == "text":
@@ -165,7 +170,7 @@ async def generate_ppt_stream(req: PptGenerateReq) -> StreamingResponse:
             parsed = extract_json_payload(full_text)
             raw_slides = parsed.get("slides") or []
             if not raw_slides:
-                raise ValueError("模型未能输出有效 slides 列表")
+                raise ValueError("未能生成有效的课件页面结构，请重试")
             slides, _ = sanitize_and_repair_slides(raw_slides)
             update_teacher_preferences(
                 {
@@ -189,7 +194,7 @@ async def generate_ppt_stream(req: PptGenerateReq) -> StreamingResponse:
 
             art = upsert_artifact(
                 None,
-                title=f"课件PPT：{deck_title}",
+                title=f"演示课件：{deck_title}",
                 category="pptx",
                 module="ppt",
                 filename=compiled["pptx_filename"],
@@ -247,7 +252,7 @@ async def generate_ppt_stream(req: PptGenerateReq) -> StreamingResponse:
             )
         except Exception as exc:
             log_telemetry("ppt", "generate_error", verified_ok=False, meta={"error": str(exc)})
-            yield sse_event("error", {"message": f"原生课件生成失败：{exc}"})
+            yield sse_event("error", {"message": f"课件生成失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -276,7 +281,7 @@ async def switch_deck_theme(deck_id: str, req: ThemeSwitchReq) -> dict[str, Any]
     edit_count = int(deck.get("edit_count", 0)) + 1
     art = upsert_artifact(
         deck.get("pptx_artifact_id") or None,
-        title=f"课件PPT：{deck['title']}",
+        title=f"演示课件：{deck['title']}",
         category="pptx",
         module="ppt",
         filename=compiled["pptx_filename"],
@@ -402,7 +407,7 @@ async def edit_slide_inline(deck_id: str, slide_number: int, req: SlideEditReq) 
     edit_count = int(deck.get("edit_count", 0)) + 1
     art = upsert_artifact(
         deck.get("pptx_artifact_id") or None,
-        title=f"课件PPT：{deck['title']}",
+        title=f"演示课件：{deck['title']}",
         category="pptx",
         module="ppt",
         filename=compiled["pptx_filename"],
@@ -460,9 +465,10 @@ async def regenerate_single_slide(deck_id: str, slide_number: int, req: SlideReg
         "请只输出重构后的这一页单个 JSON 对象（字段与原结构一致，包含 layout, kicker, title, subtitle, cards, takeaway, speaker_notes）。"
     )
     new_slide, _ = await call_llm_json(
-        system_prompt="你是单页幻灯片结构精修助手，严格输出一个符合 ppt-master 结构规范的合法 JSON 对象。",
+        system_prompt="你是单页幻灯片结构精修助手，严格输出一个符合版式结构规范的合法 JSON 对象。" + OMNIEDU_MODULE_GUIDES["ppt"],
         user_prompt=prompt,
         max_tokens=4500,
+        role_hint="pedagogy",
     )
     slides[idx] = new_slide
 
@@ -475,7 +481,7 @@ async def regenerate_single_slide(deck_id: str, slide_number: int, req: SlideReg
     edit_count = int(deck.get("edit_count", 0)) + 1
     art = upsert_artifact(
         deck.get("pptx_artifact_id") or None,
-        title=f"课件PPT：{deck['title']}",
+        title=f"演示课件：{deck['title']}",
         category="pptx",
         module="ppt",
         filename=compiled["pptx_filename"],

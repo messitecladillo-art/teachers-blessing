@@ -18,6 +18,7 @@ import {
   WeeklyTracker,
 } from './types';
 import { HkSidebar } from './components/HkSidebar';
+import { applyThemePreference, getSavedThemePreference } from './utils/motion';
 import { HkTopBar } from './components/HkTopBar';
 import { HkSettingsModal } from './components/HkSettingsModal';
 import { HkChangelogModal } from './components/HkChangelogModal';
@@ -125,6 +126,9 @@ function parseHashLocation(hashStr: string): ParsedHashState {
 }
 
 export const App: React.FC = () => {
+  useEffect(() => {
+    applyThemePreference(getSavedThemePreference());
+  }, []);
   const initialHash = typeof window !== 'undefined' ? parseHashLocation(window.location.hash) : { route: 'home' as HkRoute, homeTab: 'craft' as HomeTab };
   const [route, setRoute] = useState<HkRoute>(initialHash.route);
   const [prevRoute, setPrevRoute] = useState<HkRoute>('home');
@@ -517,12 +521,21 @@ export const App: React.FC = () => {
             onNavigate={navigateTo}
             onOpenPedagogy={() => setPedagogyOpen(true)}
             onOpenInsights={() => setInsightsOpen(true)}
-            onBackFromTool={() => setRoute(prevRoute === route ? 'home' : prevRoute)}
+            backLabel={
+              prevRoute === 'course_space' || prevRoute === 'courses'
+                ? '返回课程'
+                : prevRoute === 'calendar'
+                ? '返回学习动态'
+                : prevRoute === 'kb'
+                ? '返回知识库'
+                : '返回首页'
+            }
+            onBackFromTool={() => navigateTo(prevRoute === route ? 'home' : prevRoute)}
             onOpenCommandPalette={() => setCmdkOpen(true)}
           />
         )}
 
-        <main style={{ flex: 1, minHeight: 0 }}>
+        <main key={route} className="hk-view-enter" style={{ flex: 1, minHeight: 0 }}>
           {restoringDeepRoute && (route === 'course_space' || route === 'whiteboard') && !activeCourse && (
             <div className="hk-page-wrap">
               <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: '#6b7280' }}>
@@ -934,7 +947,11 @@ export const App: React.FC = () => {
         onClose={() => setVaultOpen(false)}
         artifacts={artifacts}
         onDelete={async (id) => {
-          await apiJson(`/api/artifacts/${id}`, { method: 'DELETE' });
+          try {
+            await apiJson(`/api/artifacts/${id}`, { method: 'DELETE' });
+          } catch {
+            // ignore transient delete errors and sync latest state
+          }
           refreshSystemAndArtifacts();
         }}
       />

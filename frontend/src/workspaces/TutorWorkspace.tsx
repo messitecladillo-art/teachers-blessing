@@ -22,6 +22,7 @@ import { TrustBadgeBar } from '../components/TrustBadgeBar';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { InterdisciplinaryMatrixSection } from '../components/InterdisciplinaryMatrixSection';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
+import { cleanUserFacingText, smoothScrollBehavior } from '../utils/motion';
 import {
   IconUnlockStep,
   IconVerifyCheck,
@@ -112,6 +113,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   // Quick standalone expression verifier
   const [quickExpr, setQuickExpr] = useState('x^3 - 3*x^2 + 2');
   const [quickResult, setQuickResult] = useState<{ badge: string; detail: string } | null>(null);
+  const [confirmDeleteErrId, setConfirmDeleteErrId] = useState<string | null>(null);
+  const [calcExpanded, setCalcExpanded] = useState(false);
 
   // Error book & study plans
   const [errorBook, setErrorBook] = useState<ErrorBookEntry[]>([]);
@@ -242,8 +245,21 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   const handleSolve = async () => {
     if ((!question.trim() && draftImages.length === 0) || isStreaming) return;
+    const hasDraft = draftImages.length > 0 || studentAttempt.trim().length > 0;
+    const autoTask: OmniEduTaskId = hasDraft
+      ? 'diagnose_and_correct'
+      : mode === 'progressive'
+      ? 'mathtutor_scaffolding'
+      : 'standard';
+    setOmniTask(autoTask);
     setIsStreaming(true);
-    setStageMsg(draftImages.length > 0 ? '正在多模态识别手写草稿与审题…' : '正在审题并梳理步骤…');
+    setStageMsg(
+      draftImages.length > 0
+        ? '正在识别配图与手写草稿…'
+        : studentAttempt.trim()
+        ? '正在核查你的演算思路并定位卡点…'
+        : '正在审题并梳理步骤…'
+    );
     setThinkingText('');
     setErrorMsg('');
     setSolution(null);
@@ -272,7 +288,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           branch,
           question,
           mode,
-          pedagogical_task: omniTask,
+          pedagogical_task: autoTask,
           student_attempt: studentAttempt,
           images: draftImages,
         },
@@ -285,8 +301,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             setVerification(data.verification);
             setPedagogyRefs(data.pedagogy_refs || []);
             setPlotData(data.plot_data || null);
-            const nonSpoiler = omniTask === 'mathtutor_scaffolding' || omniTask === 'active_probe';
-            setShowFullSolution(nonSpoiler ? false : mode === 'walkthrough');
+            setShowFullSolution(mode === 'walkthrough');
             onSolutionReady(data.solution, question, subject, gradeLevel);
             onArtifactsChanged();
           },
@@ -433,7 +448,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       setActivePlotExpr(preset.expr);
     }
     setMobilePane('stage');
-    stageRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    stageRef.current?.scrollTo({ top: 0, behavior: smoothScrollBehavior() });
   };
 
   const handleBuildMindmapFromTopic = async (topic: PedagogyTopic) => {
@@ -447,7 +462,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       setActivePresetNonce((n) => n + 1);
       onArtifactsChanged();
       setMobilePane('stage');
-      stageRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      stageRef.current?.scrollTo({ top: 0, behavior: smoothScrollBehavior() });
     } catch {
       /* ignore */
     }
@@ -532,22 +547,25 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         flexWrap: 'wrap',
         gap: 10,
         padding: '8px 22px',
-        background: '#ffffff',
+        background: 'var(--bg-paper)',
         borderBottom: '1px solid var(--border-hairline)',
       }}
     >
       <div
-        className="hk-mode-switcher"
+        className="hk-segmented"
         role="tablist"
-        aria-label="答疑与错题本切换"
-        style={{ borderRadius: 999 }}
+        aria-label="答疑、错题本与复习计划切换"
+        style={{
+          '--seg-count': 3,
+          '--seg-index': activeSubTab === 'errorbook' ? 1 : activeSubTab === 'plan' ? 2 : 0,
+        } as React.CSSProperties}
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeSubTab === 'solve'}
-          className={`hk-mode-btn ${activeSubTab === 'solve' ? 'active' : ''}`}
-          style={{ borderRadius: 999, padding: '5px 14px', fontSize: 12.5 }}
+          className={`hk-segmented-btn ${activeSubTab === 'solve' ? 'active' : ''}`}
+          style={{ padding: '5px 14px', fontSize: 12.5 }}
           onClick={() => onChangeSubTab('solve')}
           data-testid="tutor-tab-solve"
         >
@@ -557,12 +575,23 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           type="button"
           role="tab"
           aria-selected={activeSubTab === 'errorbook'}
-          className={`hk-mode-btn ${activeSubTab === 'errorbook' ? 'active' : ''}`}
-          style={{ borderRadius: 999, padding: '5px 14px', fontSize: 12.5 }}
+          className={`hk-segmented-btn ${activeSubTab === 'errorbook' ? 'active' : ''}`}
+          style={{ padding: '5px 14px', fontSize: 12.5 }}
           onClick={() => onChangeSubTab('errorbook')}
           data-testid="tutor-tab-errorbook"
         >
           {`错题本 (${errorBook.length})`}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'plan'}
+          className={`hk-segmented-btn ${activeSubTab === 'plan' ? 'active' : ''}`}
+          style={{ padding: '5px 14px', fontSize: 12.5 }}
+          onClick={() => onChangeSubTab('plan')}
+          data-testid="tutor-tab-plan"
+        >
+          {`复习计划 (${studyPlans.length})`}
         </button>
       </div>
     </div>
@@ -685,22 +714,42 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         >
                           重做此题
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          aria-label="删除错题"
-                          onClick={async () => {
-                            try {
-                              setErrorMsg('');
-                              await apiJson(`/api/tutor/error-book/${item.id}`, { method: 'DELETE' });
-                              await refreshErrorBook();
-                            } catch (err) {
-                              setErrorMsg(err instanceof Error ? err.message : '删除错题失败');
-                            }
-                          }}
-                        >
-                          <IconTrashClean size={14} color="var(--seal)" />
-                        </button>
+                        {confirmDeleteErrId === item.id ? (
+                          <span className="hk-inline-confirm">
+                            <button
+                              type="button"
+                              className="btn btn-danger-soft btn-sm"
+                              onClick={async () => {
+                                setConfirmDeleteErrId(null);
+                                try {
+                                  setErrorMsg('');
+                                  await apiJson(`/api/tutor/error-book/${item.id}`, { method: 'DELETE' });
+                                  await refreshErrorBook();
+                                } catch (err) {
+                                  setErrorMsg(err instanceof Error ? err.message : '移除错题失败');
+                                }
+                              }}
+                            >
+                              确认移除
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setConfirmDeleteErrId(null)}
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-label="删除错题"
+                            onClick={() => setConfirmDeleteErrId(item.id)}
+                          >
+                            <IconTrashClean size={14} color="var(--seal)" />
+                          </button>
+                        )}
                       </div>
                     </div>
                     <MathText text={item.question_text} />
@@ -723,7 +772,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   if (activeSubTab === 'plan') {
     return (
-      <div className="desk-split">
+      <>
+        {tutorTopTabs}
+        <div className="desk-split">
         <div className="pane-intent">
           <div className="pane-intent-scroll">
             <div>
@@ -830,7 +881,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </>
     );
   }
 
@@ -838,22 +890,25 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     <>
       {tutorTopTabs}
       <div className="mobile-tutor-toggle">
-        <div className="seg-switch" style={{ width: '100%' }}>
+        <div
+          className="hk-segmented"
+          style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+        >
           <button
             type="button"
-            className={`seg-switch-btn ${mobilePane === 'stage' ? 'active' : ''}`}
-            style={{ flex: 1 }}
+            className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
             onClick={() => setMobilePane('stage')}
           >
             函数画板与解析
           </button>
           <button
             type="button"
-            className={`seg-switch-btn ${mobilePane === 'input' ? 'active' : ''}`}
-            style={{ flex: 1 }}
+            className={`hk-segmented-btn ${mobilePane === 'input' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
             onClick={() => setMobilePane('input')}
           >
-            题干输入与验算
+            题干输入与解答
           </button>
         </div>
       </div>
@@ -906,8 +961,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   setBranch(next.branch);
                   setSubject(next.subject);
                   setGradeLevel(next.gradeLevel);
+                  const isStillPreset =
+                    !question.trim() || DOMAIN_QUICK_PRESETS.some((p) => p.question === question);
                   const preset = DOMAIN_QUICK_PRESETS.find((p) => p.domainId === next.domainId);
-                  if (preset) {
+                  if (preset && isStillPreset) {
                     setQuestion(preset.question);
                     if (preset.sandboxPreset) {
                       setActivePreset(preset.sandboxPreset);
@@ -919,58 +976,33 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
 
             <div>
-              <label className="field-label">导学节奏</label>
-              <div className="seg-switch" style={{ width: '100%' }}>
+              <label className="field-label">解答方式</label>
+              <div
+                className="hk-segmented"
+                style={{ width: '100%', '--seg-count': 2, '--seg-index': mode === 'progressive' ? 0 : 1 } as React.CSSProperties}
+              >
                 <button
                   type="button"
-                  className={`seg-switch-btn ${mode === 'progressive' ? 'active' : ''}`}
-                  style={{ flex: 1 }}
+                  className={`hk-segmented-btn ${mode === 'progressive' ? 'active' : ''}`}
+                  style={{ fontSize: 12.5, padding: '6px 10px' }}
                   onClick={() => setMode('progressive')}
                 >
-                  三级启发提示
+                  一步步提示我
                 </button>
                 <button
                   type="button"
-                  className={`seg-switch-btn ${mode === 'walkthrough' ? 'active' : ''}`}
-                  style={{ flex: 1 }}
+                  className={`hk-segmented-btn ${mode === 'walkthrough' ? 'active' : ''}`}
+                  style={{ fontSize: 12.5, padding: '6px 10px' }}
                   onClick={() => setMode('walkthrough')}
                 >
-                  知识点串讲
+                  直接看完整解析
                 </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>OmniEdu 辅导微指令协议</span>
-                <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>北大 Stage-6 对齐</span>
-              </label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="tutor-omniedu-task-group">
-                {(
-                  [
-                    { id: 'standard', label: '标准全解' },
-                    { id: 'mathtutor_scaffolding', label: '最小脚手架 (两句)' },
-                    { id: 'active_probe', label: '反剧透追问' },
-                    { id: 'diagnose_and_correct', label: '保对抓首错' },
-                    { id: 'mathfish_multirelation', label: 'MathFish 课标锚定' },
-                  ] as { id: OmniEduTaskId; label: string }[]
-                ).map((tk) => (
-                  <button
-                    key={tk.id}
-                    type="button"
-                    className={`preset-chip ${omniTask === tk.id ? 'active' : ''}`}
-                    data-testid={`omniedu-task-${tk.id}`}
-                    onClick={() => setOmniTask(tk.id)}
-                  >
-                    {tk.label}
-                  </button>
-                ))}
               </div>
             </div>
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <label className="field-label" style={{ margin: 0 }}>题目与边界描述（支持 Ctrl+V 粘贴截图）</label>
+                <label className="field-label" style={{ margin: 0 }}>题目内容（可直接 Ctrl+V 粘贴截图）</label>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -1035,7 +1067,15 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       <button
                         type="button"
                         aria-label="移除图片"
-                        onClick={() => setDraftImages((arr) => arr.filter((_, i) => i !== idx))}
+                        onClick={() => {
+                          setDraftImages((arr) => {
+                            const next = arr.filter((_, i) => i !== idx);
+                            if (next.length === 0 && !studentAttempt.trim() && omniTask === 'diagnose_and_correct') {
+                              setOmniTask('standard');
+                            }
+                            return next;
+                          });
+                        }}
                         style={{
                           position: 'absolute',
                           top: 2,
@@ -1065,7 +1105,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
 
             <div>
-              <label className="field-label">我的思路或卡点（可选，支持粘贴手写草稿抓首错）</label>
+              <label className="field-label">我的思路或卡点（选填，写下或传草稿会自动帮你找错）</label>
               <textarea
                 className="textarea"
                 rows={2}
@@ -1083,37 +1123,64 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               />
             </div>
 
-            {/* Standalone Calculator Sandbox */}
+            {/* Collapsible Quick Calculator */}
             <div className="pane-section-div">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5, marginBottom: 7, color: 'var(--accent)' }}>
-                <IconSympySigma size={15} color="var(--accent)" />
-                算式验算与作图
-              </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input
-                  className="input mono-num"
-                  style={{ fontSize: 12 }}
-                  value={quickExpr}
-                  onChange={(e) => setQuickExpr(e.target.value)}
-                  placeholder="如 3*x*(x-2)=0"
-                />
-                <button
-                  type="button"
-                  className="btn btn-surface btn-sm"
-                  onClick={() => {
-                    handleQuickVerify();
-                    if (!quickExpr.includes('=')) setActivePlotExpr(quickExpr);
-                  }}
-                >
-                  验算
-                </button>
-              </div>
-              {quickResult && (
-                <div className="callout-verified" style={{ marginTop: 8, fontSize: 12 }}>
-                  <strong>{quickResult.badge}：</strong>
-                  <MathText text={quickResult.detail} />
+              <button
+                type="button"
+                onClick={() => setCalcExpanded((v) => !v)}
+                aria-expanded={calcExpanded}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: 12.5,
+                  color: 'var(--accent)',
+                  fontFamily: 'inherit',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <IconSympySigma size={15} color="var(--accent)" />
+                  算式快速验算
+                </span>
+                <span className={`hk-chevron-rot ${calcExpanded ? 'open' : ''}`} style={{ fontSize: 11 }}>
+                  ▸
+                </span>
+              </button>
+              <div className={`hk-accordion-wrap ${calcExpanded ? 'open' : ''}`}>
+                <div className="hk-accordion-inner">
+                  <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                    <input
+                      className="input mono-num"
+                      style={{ fontSize: 12 }}
+                      value={quickExpr}
+                      onChange={(e) => setQuickExpr(e.target.value)}
+                      placeholder="如 3*x*(x-2)=0"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={() => {
+                        handleQuickVerify();
+                        if (!quickExpr.includes('=')) setActivePlotExpr(quickExpr);
+                      }}
+                    >
+                      验算
+                    </button>
+                  </div>
+                  {quickResult && (
+                    <div className="callout-verified" style={{ marginTop: 8, fontSize: 12 }}>
+                      <strong>{cleanUserFacingText(quickResult.badge)}：</strong>
+                      <MathText text={quickResult.detail} />
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           </div>
 
@@ -1145,8 +1212,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               errorMessage={errorMsg}
             />
 
-            {/* 4-Dimension Experimental Workbench & Mindmap Card */}
-            {(!solution || plotData?.ok) && !isStreaming && (
+            {/* Interactive Plot Card (only when a plottable curve or science preset is active) */}
+            {(Boolean(plotData?.ok) || (!solution && (domainId === 'math' || activePreset !== null))) && !isStreaming && (
               <Suspense
                 fallback={
                   <div className="paper-folio" style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
@@ -1252,11 +1319,11 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 {solution.omniedu_response && (
                   <div
                     className="callout-pedagogy"
-                    style={{ fontSize: 13.5, borderLeft: '3px solid #3b4f7d', background: '#f8faff' }}
+                    style={{ fontSize: 13.5 }}
                     data-testid="omniedu-task-card"
                   >
-                    <div style={{ fontSize: 11.5, fontWeight: 700, color: '#3b4f7d', marginBottom: 4 }}>
-                      OmniEdu 辅导点拨（{solution.omniedu_task || omniTask}）
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>
+                      解题思路点拨
                     </div>
                     <MathText text={solution.omniedu_response} />
                   </div>
@@ -1264,15 +1331,15 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
                 {solution.draft_diagnosis?.has_attempt && (
                   <div className="callout-pedagogy" style={{ fontSize: 13 }} data-testid="tutor-draft-diagnosis">
-                    <strong>保对抓首错诊断（ErrorRadar）：</strong>
+                    <strong>草稿批改与错因定位：</strong>
                     {solution.draft_diagnosis.preserved_steps && (
-                      <div style={{ marginTop: 4, color: '#166534' }}>
-                        ✓ 已保留正确推导：<MathText inline text={solution.draft_diagnosis.preserved_steps} />
+                      <div style={{ marginTop: 4, color: 'var(--success)' }}>
+                        ✓ 已做对的步骤：<MathText inline text={solution.draft_diagnosis.preserved_steps} />
                       </div>
                     )}
                     {solution.draft_diagnosis.first_error && (
-                      <div style={{ marginTop: 4, color: '#b91c1c' }}>
-                        ✗ 第一个实质错因：<MathText inline text={solution.draft_diagnosis.first_error} />
+                      <div style={{ marginTop: 4, color: 'var(--danger)' }}>
+                        ✗ 第一处偏差：<MathText inline text={solution.draft_diagnosis.first_error} />
                       </div>
                     )}
                     <div style={{ marginTop: 4 }}>
@@ -1343,7 +1410,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       }}
                     >
                       <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--accent)', marginBottom: 4 }}>
-                        Level {h.level} · {h.title}
+                        提示 {h.level} · {h.title}
                       </div>
                       <MathText text={h.content} />
                     </div>

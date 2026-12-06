@@ -11,17 +11,21 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import call_llm, extract_json_payload, stream_llm
+from core.llm_gateway import call_llm, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.docx_compiler import compile_lesson_docx
 from engines.memory_engine import build_memory_context_text, update_teacher_preferences
 from engines.pedagogy_kb import format_pedagogy_rag_context, retrieve_pedagogy_insights
+from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 router = APIRouter(prefix="/api/lesson", tags=["lesson"])
 
-_LESSON_SYSTEM_PROMPT = """你是一名资深全学科教研员、师范生微格教学指导专家及跨学科 PBL 课程设计师。
-请根据给定学科、细分分支、学段、课题、课型（含 15 分钟微格试讲、45 分钟新授课、跨学科主题学习 PBL 等），设计一份“结构完整、学科思维严密、可直接用于课堂与导出 Word、支持跨学科融合”的高质量教学设计。
-注意：所有数学/物理/化学公式统一使用标准 `$LaTeX$` 格式（例如 `$f'(x) = 3x^2$`），人文史料与评价条目需体现核心素养与可核验检查点。
+_LESSON_SYSTEM_PROMPT = (
+    "你是一名资深全学科教研员、师范生微格教学指导专家及跨学科主题课程设计师。\n"
+    "请根据给定学科、细分分支、学段、课题、课型（含 15 分钟微格试讲、45 分钟新授课、跨学科主题学习等），设计一份“结构完整、学科思维严密、可直接用于课堂与导出文档”的高质量教学设计。\n"
+    + OMNIEDU_MODULE_GUIDES["lesson"]
+    + """
+注意：所有数学/物理/化学公式统一使用标准 `$...$` 格式（例如 `$f'(x) = 3x^2$`），人文史料与评价条目需体现核心素养与可核验检查点。
 
 必须严格输出合法 JSON：
 {
@@ -54,6 +58,7 @@ _LESSON_SYSTEM_PROMPT = """你是一名资深全学科教研员、师范生微�
     "试讲节奏与板书可执行性核查点3"
   ]
 }"""
+)
 
 
 class LessonGenerateReq(BaseModel):
@@ -131,7 +136,7 @@ async def generate_lesson_stream(req: LessonGenerateReq) -> StreamingResponse:
 
         full_text = ""
         try:
-            async for chunk in stream_llm(system_prompt=_LESSON_SYSTEM_PROMPT, user_prompt=prompt):
+            async for chunk in stream_llm(system_prompt=_LESSON_SYSTEM_PROMPT, user_prompt=prompt, role_hint="pedagogy"):
                 if chunk["type"] == "thinking":
                     yield sse_event("thinking", {"delta": chunk["delta"]})
                 elif chunk["type"] == "text":
@@ -205,7 +210,7 @@ async def generate_lesson_stream(req: LessonGenerateReq) -> StreamingResponse:
             )
         except Exception as exc:
             log_telemetry("lesson", "generate_error", verified_ok=False, meta={"error": str(exc)})
-            yield sse_event("error", {"message": f"教案生成失败：{exc}"})
+            yield sse_event("error", {"message": f"教案生成失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -268,13 +273,17 @@ async def rewrite_lesson_section(lesson_id: str, req: SectionRewriteReq) -> dict
         "请保持与原字段完全一致的数据类型（字符串、数组或对象数组），只输出一个JSON对象：{\"value\": <修改后的该字段值>}。"
     )
     text, _ = await call_llm(
-        system_prompt="你是教案局部精修助手，必须保持原有数据结构并严格输出 {\"value\": ...} 的合法JSON。",
+        system_prompt=(
+            f"你是教案局部精修助手。{OMNIEDU_MODULE_GUIDES['lesson']} "
+            "必须保持原有数据结构并严格输出 {\"value\": ...} 的合法JSON。"
+        ),
         user_prompt=prompt,
         max_tokens=4000,
+        role_hint="pedagogy",
     )
     parsed = extract_json_payload(text)
     if "value" not in parsed:
-        raise HTTPException(status_code=500, detail="AI 返回结构缺少 value 字段")
+        raise HTTPException(status_code=500, detail="本节局部润色未完成，请重试")
 
     content[req.section_key] = parsed["value"]
     save_res = await update_lesson_and_recompile(lesson_id, LessonUpdateReq(content=content))

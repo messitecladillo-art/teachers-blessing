@@ -104,7 +104,7 @@ class RuntimeLLMConfig:
         return bool(self.disable_thinking or "omniedu" in low or "omni-edu" in low)
 
     def resolve_for_role(self, role_hint: str = "general") -> "RuntimeLLMConfig":
-        if role_hint == "tutor" and self.tutor_routing_enabled and (self.tutor_base_url or "").strip() and (self.tutor_model or "").strip():
+        if role_hint in ("tutor", "pedagogy") and self.tutor_routing_enabled and (self.tutor_base_url or "").strip() and (self.tutor_model or "").strip():
             return RuntimeLLMConfig(
                 protocol="openai",
                 base_url=self.tutor_base_url.strip(),
@@ -142,6 +142,7 @@ class RuntimeLLMConfig:
             "tutor_base_url": self.tutor_base_url,
             "tutor_base_url_host": t_host,
             "tutor_model": self.tutor_model,
+            "managed_mode_label": "智能教学服务已就绪",
         }
 
 

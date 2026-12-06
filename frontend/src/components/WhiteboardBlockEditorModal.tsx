@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BoardBlock } from '../types';
+import { useAnimatedPresence } from '../utils/motion';
+import { IconCloseX } from './EduIcons';
 
 export interface BoardEditorPayload {
   op: 'add_block' | 'update_block' | 'add_page';
@@ -44,6 +46,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
   onClose,
   onSubmit,
 }) => {
+  const { mounted, phase } = useAnimatedPresence(open);
   const [blockType, setBlockType] = useState<BoardEditorPayload['block_type']>('concept');
   const [heading, setHeading] = useState('');
   const [linesText, setLinesText] = useState('');
@@ -77,7 +80,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     }
   }, [open, mode, initialBlock, pageIndex, totalPages]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const lines = linesText
     .split(/\r?\n/)
@@ -88,9 +91,9 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     mode === 'add_page' ? Boolean(roadmapTitle.trim()) : Boolean(heading.trim() || lines.length > 0);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className={`modal-backdrop ${phase}`} onClick={onClose}>
       <div
-        className="modal-panel"
+        className={`modal-panel ${phase}`}
         style={{ maxWidth: 560, maxHeight: '88vh', overflowY: 'auto' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -98,8 +101,8 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
           <h3 style={{ margin: 0, fontSize: 18 }}>
             {mode === 'edit_block' ? '编辑板书块' : mode === 'add_page' ? '新建白板页面' : `新增板书块（第 ${pageIndex} 页）`}
           </h3>
-          <button type="button" className="hk-collapse-btn" onClick={onClose}>
-            ✕
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭" onClick={onClose}>
+            <IconCloseX size={18} />
           </button>
         </div>
 
@@ -144,7 +147,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
           </div>
 
           <div>
-            <label className="field-label">板书要点（每行一条，支持 `$LaTeX$` 公式）</label>
+            <label className="field-label">板书要点（每行一条，可直接输入数学算式）</label>
             <textarea
               className="textarea"
               rows={4}

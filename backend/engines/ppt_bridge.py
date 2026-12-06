@@ -902,7 +902,7 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
 
     if layout == "cover":
         badge_1 = str(cards[0].get("heading", "可核验推理")) if len(cards) > 0 else "师范生微格教学"
-        badge_2 = str(cards[1].get("heading", "原生可编辑课件")) if len(cards) > 1 else "AI × SymPy 双重核验"
+        badge_2 = str(cards[1].get("heading", "可直接编辑课件")) if len(cards) > 1 else "关键步骤与计算核对"
         badge_3 = str(cards[2].get("heading", "分层探究练习")) if len(cards) > 2 else "学情闭环导学"
         body_parts.append(
             f'<g id="hero_decor_{slide_index}">'
@@ -1192,7 +1192,7 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
     elif layout == "example":
         main_card = cards[0] if len(cards) > 0 else {"heading": "典型例题题干", "body": "请在此补充例题条件与求解目标。"}
         step_card = cards[1] if len(cards) > 1 else {"heading": "规范求解步骤", "body": "第 1 步：确定定义域；第 2 步：求导找驻点；第 3 步：列表判单调性与极值。"}
-        trap_card = cards[2] if len(cards) > 2 else {"heading": "易错警示与核验", "body": "注意端点与不可导点检验；通过 SymPy 符号计算验证极值点。"}
+        trap_card = cards[2] if len(cards) > 2 else {"heading": "易错警示与核对", "body": "注意区间端点与不可导点检验，逐步核对导数正负变号。"}
 
         body_parts.append(
             f'<g id="example_problem_box">'
@@ -1256,7 +1256,7 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
                 el_id=f"txt_s{slide_index}_trap_head",
                 x=840,
                 y=380,
-                text=str(trap_card.get("heading", "易错点 & SymPy 核验")),
+                text=str(trap_card.get("heading", "易错警示与计算核对")),
                 font_size=21,
                 fill=theme.warn,
                 max_width=348,

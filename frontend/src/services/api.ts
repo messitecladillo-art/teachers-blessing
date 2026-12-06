@@ -131,7 +131,7 @@ export async function postSseStream<TResult>(
 
   if (!resp.ok || !resp.body) {
     const errTxt = await resp.text();
-    throw new Error(errTxt || `SSE 请求失败 (${resp.status})`);
+    throw new Error(errTxt || `网络连接异常，请稍后重试 (${resp.status})`);
   }
 
   const reader = resp.body.getReader();

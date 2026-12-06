@@ -209,7 +209,7 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                   flexDirection: 'column',
                   justifyContent: 'space-between',
                   gap: 8,
-                  background: '#FDFCF9',
+                  background: 'var(--bg-elevated)',
                 }}
                 data-testid={`matrix-card-${ft.id}`}
               >
@@ -225,11 +225,11 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                   </div>
 
                   <div className="serif-heading" style={{ fontWeight: 600, fontSize: 15, lineHeight: 1.4 }}>
-                    {ft.title}
+                    <MathText inline text={ft.title} />
                   </div>
 
                   {ft.core_formula_latex && (
-                    <div style={{ padding: '5px 8px', background: '#FAF8F4', borderLeft: '2px solid var(--border-strong)', fontSize: 12, color: 'var(--ink-primary)' }}>
+                    <div style={{ padding: '5px 8px', background: 'var(--bg-subtle)', borderLeft: '2px solid var(--border-strong)', fontSize: 12, color: 'var(--ink-primary)' }}>
                       <MathText text={ft.core_formula_latex} />
                     </div>
                   )}
@@ -258,7 +258,7 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
 
                   {/* In-place Expandable Socratic Chain */}
                   {isExpanded && (
-                    <div style={{ marginTop: 4, padding: '8px 10px', background: '#FAF8F4', borderRadius: 6, border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12 }}>
+                    <div style={{ marginTop: 4, padding: '8px 10px', background: 'var(--bg-subtle)', borderRadius: 6, border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12 }}>
                       {socratic.length > 0 && (
                         <div>
                           <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>分步引导问题：</div>

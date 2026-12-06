@@ -479,131 +479,6 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     }
   };
 
-  const renderReasoningStrip = (thoughts: string[] | undefined, stripKey: string) => {
-    if (!thoughts || thoughts.length === 0) return null;
-    const isCollapsed = Boolean(collapsedThoughtIds[stripKey]);
-    const latest = thoughts[thoughts.length - 1] || '';
-    return (
-      <div
-        style={{
-          border: '1px solid #e2e8f0',
-          background: '#f8fafc',
-          borderRadius: 10,
-          padding: '7px 11px',
-          fontSize: 12,
-          color: '#334155',
-        }}
-      >
-        <button
-          type="button"
-          onClick={() =>
-            setCollapsedThoughtIds((prev) => ({
-              ...prev,
-              [stripKey]: !prev[stripKey],
-            }))
-          }
-          style={{
-            width: '100%',
-            border: 'none',
-            background: 'transparent',
-            padding: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            color: '#3b4f7d',
-            fontWeight: 700,
-            fontSize: 12,
-            textAlign: 'left',
-          }}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <span>🧠 智能体推理与动态观测</span>
-            <span
-              style={{
-                padding: '1px 6px',
-                borderRadius: 999,
-                background: '#e8eef9',
-                color: '#3b4f7d',
-                fontSize: 10.5,
-                fontWeight: 700,
-                flexShrink: 0,
-              }}
-            >
-              {thoughts.length}
-            </span>
-            {isCollapsed && latest && (
-              <span
-                style={{
-                  fontWeight: 400,
-                  color: '#64748b',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {latest}
-              </span>
-            )}
-          </span>
-          <span style={{ fontSize: 11, color: '#64748b', flexShrink: 0 }}>
-            {isCollapsed ? '展开 ▸' : '收起 ▾'}
-          </span>
-        </button>
-
-        {!isCollapsed && (
-          <div
-            style={{
-              marginTop: 6,
-              paddingTop: 6,
-              borderTop: '1px dashed #e2e8f0',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-              maxHeight: 168,
-              overflowY: 'auto',
-            }}
-          >
-            {thoughts.map((th, idx) => {
-              const isReplan = th.startsWith('[动态重规划]');
-              return (
-                <div
-                  key={`${stripKey}-th-${idx}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 6,
-                    lineHeight: 1.5,
-                    color: isReplan ? '#9a5b13' : '#475569',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 10.5,
-                      color: isReplan ? '#9a5b13' : '#64748b',
-                      background: isReplan ? '#fef3c7' : '#eef2f6',
-                      padding: '0 5px',
-                      borderRadius: 4,
-                      flexShrink: 0,
-                      marginTop: 1,
-                      fontWeight: isReplan ? 700 : 600,
-                    }}
-                  >
-                    {isReplan ? '↻' : `#${idx + 1}`}
-                  </span>
-                  <span>{th}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const renderToolTraceBadge = (tr: AgentToolTrace, idx: number, showSummary = false) => {
     const durLabel = formatDurationMs(tr.duration_ms);
     const isRetrying = retryingStepIdx === tr.index;
@@ -617,34 +492,6 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           {tr.ok ? '✓' : '!'} {tr.label}
           {showSummary && tr.summary ? ` — ${tr.summary}` : ''}
         </span>
-        {tr.parallel && (
-          <span
-            style={{
-              padding: '1px 5px',
-              borderRadius: 999,
-              background: 'rgba(59, 79, 125, 0.12)',
-              color: '#3b4f7d',
-              fontSize: 10.5,
-              fontWeight: 700,
-            }}
-          >
-            ⚡ 并行
-          </span>
-        )}
-        {tr.auto_repaired && (
-          <span
-            style={{
-              padding: '1px 5px',
-              borderRadius: 999,
-              background: 'rgba(15, 118, 110, 0.12)',
-              color: '#0f766e',
-              fontSize: 10.5,
-              fontWeight: 700,
-            }}
-          >
-            自动修正
-          </span>
-        )}
         {durLabel && (
           <span style={{ fontSize: 10.5, opacity: 0.8, fontFamily: 'var(--font-mono)' }}>{durLabel}</span>
         )}
@@ -713,9 +560,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 style={{
                   alignSelf: msg.role === 'user' ? 'flex-end' : 'stretch',
                   maxWidth: msg.role === 'user' ? '78%' : '100%',
-                  background: msg.role === 'user' ? '#3b4f7d' : '#ffffff',
-                  color: msg.role === 'user' ? '#ffffff' : '#181a1f',
-                  border: msg.role === 'user' ? 'none' : '1px solid #e5e7eb',
+                  background: msg.role === 'user' ? 'var(--accent)' : 'var(--bg-elevated)',
+                  color: msg.role === 'user' ? '#ffffff' : 'var(--ink-primary)',
+                  border: msg.role === 'user' ? 'none' : '1px solid var(--border-hairline)',
                   borderRadius: 16,
                   padding: '14px 18px',
                   boxShadow: 'var(--shadow-paper)',
@@ -726,8 +573,6 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MathText text={msg.content} />
-
-                    {renderReasoningStrip(msg.thoughts, msg.id)}
 
                     {msg.tool_traces && msg.tool_traces.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -754,10 +599,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                           <div
                             key={`${item.kind}-${item.id}`}
                             style={{
-                              border: '1px solid #e5e7eb',
+                              border: '1px solid var(--border-hairline)',
                               borderRadius: 12,
                               padding: '11px 13px',
-                              background: '#f8f9fb',
+                              background: 'var(--bg-subtle)',
                               display: 'flex',
                               flexDirection: 'column',
                               justifyContent: 'space-between',
@@ -765,8 +610,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                             }}
                           >
                             <div>
-                              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#3b4f7d' }}>{item.subtitle}</div>
-                              <div style={{ fontSize: 13.5, fontWeight: 600, color: '#181a1f', marginTop: 2 }}>{item.title}</div>
+                              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>{item.subtitle}</div>
+                              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', marginTop: 2 }}>{item.title}</div>
                             </div>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               <button
@@ -821,29 +666,16 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   </button>
                 </div>
                 {livePlanSteps.length > 0 && (
-                  <div style={{ fontSize: 12, color: '#6b7280', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
-                    <span>步骤清单：</span>
-                    {livePlanSteps.map((s, idx) => {
-                      const isParallelGroup =
-                        typeof s.parallel_group === 'number' &&
-                        livePlanSteps.filter((x) => x.parallel_group === s.parallel_group).length > 1;
-                      const sameGroupAsPrev =
-                        idx > 0 &&
-                        typeof s.parallel_group === 'number' &&
-                        livePlanSteps[idx - 1]?.parallel_group === s.parallel_group;
-                      return (
-                        <React.Fragment key={`${s.tool}-${idx}`}>
-                          {idx > 0 && <span style={{ color: '#9ca3af' }}>{sameGroupAsPrev ? '∥' : '→'}</span>}
-                          <span>
-                            {isParallelGroup ? '⚡ ' : ''}
-                            {s.step_label}
-                          </span>
-                        </React.Fragment>
-                      );
-                    })}
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                    <span>执行步骤：</span>
+                    {livePlanSteps.map((s, idx) => (
+                      <React.Fragment key={`${s.tool}-${idx}`}>
+                        {idx > 0 && <span style={{ color: 'var(--ink-faint)' }}>→</span>}
+                        <span>{s.step_label}</span>
+                      </React.Fragment>
+                    ))}
                   </div>
                 )}
-                {renderReasoningStrip(liveThoughts, 'live-stream')}
                 {liveTraces.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                     {liveTraces.map((tr, idx) => renderToolTraceBadge(tr, idx, true))}
@@ -1023,10 +855,13 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   )}
                 </div>
 
-                <div className="hk-mode-switcher" style={{ padding: 2 }}>
+                <div
+                  className="hk-segmented"
+                  style={{ '--seg-count': 2, '--seg-index': craftMode === 'self_study' ? 0 : 1, padding: 2 } as React.CSSProperties}
+                >
                   <button
                     type="button"
-                    className={`hk-mode-btn ${craftMode === 'self_study' ? 'active' : ''}`}
+                    className={`hk-segmented-btn ${craftMode === 'self_study' ? 'active' : ''}`}
                     style={{ padding: '4px 11px', fontSize: 12.5 }}
                     onClick={() => setCraftMode('self_study')}
                   >
@@ -1034,7 +869,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    className={`hk-mode-btn ${craftMode === 'teaching' ? 'active' : ''}`}
+                    className={`hk-segmented-btn ${craftMode === 'teaching' ? 'active' : ''}`}
                     style={{ padding: '4px 11px', fontSize: 12.5 }}
                     onClick={() => setCraftMode('teaching')}
                   >
@@ -1097,7 +932,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
 
             <div className="hk-composer-tray">
-              <span>或从已索引文档快速生成：</span>
+              <span>或直接选用已上传的讲义：</span>
               {docs.slice(0, 2).map((d) => (
                 <button
                   key={d.id}
@@ -1137,11 +972,13 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             >
               ? 生成课程时可以输入什么主题？
             </button>
-            {craftTipsOpen && (
-              <div className="card-compact" style={{ marginTop: 8, maxWidth: 520, fontSize: 12.5, color: '#374151' }}>
-                支持学科专题（如“极值与最值辨析”）、教材章节讲义、备课目标（如“15分钟微格试讲”），也可附加自定义补充说明。
+            <div className={`hk-accordion-wrap ${craftTipsOpen ? 'open' : ''}`}>
+              <div className="hk-accordion-inner">
+                <div className="card-compact" style={{ marginTop: 8, maxWidth: 520, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  支持学科专题（如“极值与最值辨析”）、教材章节讲义、备课目标（如“15分钟微格试讲”），也可附加自定义补充说明。
+                </div>
               </div>
-            )}
+            </div>
           </div>
 
           {/* Marketplace 3-card preview below the fold */}
@@ -1168,28 +1005,28 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   type="button"
                   onClick={() => onOpenMarketplaceCourse(item.market_id)}
                   style={{
-                    background: '#ffffff',
-                    border: '1px solid #e6e8ec',
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
                     borderRadius: 16,
                     overflow: 'hidden',
                     textAlign: 'left',
                     padding: 0,
                     cursor: 'pointer',
                     boxShadow: 'var(--shadow-paper)',
-                    transition: 'transform 0.16s ease, box-shadow 0.16s ease',
+                    transition: 'transform 0.18s var(--ease-out-expo), box-shadow 0.18s var(--ease-out-expo)',
                   }}
                 >
-                  <div style={{ height: 138, overflow: 'hidden', background: '#f3f4f6' }}>
+                  <div style={{ height: 138, overflow: 'hidden', background: 'var(--bg-subtle)' }}>
                     <img src={assetUrl(item.cover_image)} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                   </div>
                   <div style={{ padding: '14px 16px' }}>
-                    <div style={{ fontSize: 11.5, color: '#3b4f7d', fontWeight: 600 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
                       {item.curator} · {item.hours}
                     </div>
-                    <div className="serif-heading" style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+                    <div className="serif-heading" style={{ fontSize: 16, fontWeight: 700, marginTop: 4, color: 'var(--ink-primary)' }}>
                       {item.title}
                     </div>
-                    <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 6, lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                       {item.description}
                     </div>
                   </div>
@@ -1440,6 +1277,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         onMouseLeave={() => setHoveredSpeed(null)}
                         onClick={() => {
                           setInstantSpeed('standard');
+                          setInstantSpeedOpen(false);
                         }}
                       >
                         <span>标准</span>
@@ -1458,33 +1296,11 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         <span>快速</span>
                         {instantSpeed === 'fast' && <span>✓</span>}
                       </button>
-                      {instantSpeed === 'standard' && (
-                        <label
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '7px 10px',
-                            fontSize: 12,
-                            color: '#374151',
-                            borderTop: '1px solid #eef0f3',
-                            marginTop: 4,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={confirmBeforeRun}
-                            onChange={(e) => setConfirmBeforeRun(e.target.checked)}
-                          />
-                          <span>执行前先确认步骤</span>
-                        </label>
-                      )}
                       {hoveredSpeed && (
                         <div className="hk-dark-tooltip">
                           {hoveredSpeed === 'standard'
-                            ? '经典模式，回答更全面、多步骤协同与算式验算更完整。'
-                            : '轻量直接回答，适合快速定义确认或单项改写。'}
+                            ? '回答更完整，适合需要同时产出多份资料或详细步骤检验的任务。'
+                            : '轻量直接回答，适合快速概念确认或单项改写。'}
                         </div>
                       )}
                     </div>
@@ -1561,28 +1377,34 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
             <button
               type="button"
-              className="hk-cap-chip"
+              className={`hk-cap-chip ${visualSandboxOpen ? 'active' : ''}`}
+              aria-expanded={visualSandboxOpen}
+              style={visualSandboxOpen ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' } : undefined}
               onClick={() => setVisualSandboxOpen((v) => !v)}
             >
               <HkIcon name="visual" size={16} />
               <span>图形可视化</span>
-              <span className="hk-badge-new">New</span>
+              <span className="hk-badge-new">直观</span>
             </button>
           </div>
 
-          {visualSandboxOpen && (
-            <div style={{ width: '100%', maxWidth: 820, marginTop: 18 }}>
-              <Suspense
-                fallback={
-                  <div className="paper-folio" style={{ padding: 20, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
-                    正在载入函数可视化画板…
-                  </div>
-                }
-              >
-                <FunctionPlotCard initialExpr="x^3 - 3*x^2 + 2" />
-              </Suspense>
+          <div className={`hk-accordion-wrap ${visualSandboxOpen ? 'open' : ''}`} style={{ width: '100%', maxWidth: 820 }}>
+            <div className="hk-accordion-inner">
+              {visualSandboxOpen && (
+                <div style={{ marginTop: 18 }}>
+                  <Suspense
+                    fallback={
+                      <div className="paper-folio" style={{ padding: 20, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                        正在载入函数画板…
+                      </div>
+                    }
+                  >
+                    <FunctionPlotCard initialExpr="x^3 - 3*x^2 + 2" />
+                  </Suspense>
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
           {/* Worth Learning Today + Swap Batch */}
           <div className="hk-feed-box">
@@ -1605,13 +1427,15 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   <span>待复习焦点 ({weakTopics.length})</span>
                 </button>
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setTopicOffset((o) => o + 5)}
-              >
-                ↻ 换一批
-              </button>
+              {feedMode === 'today' && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setTopicOffset((o) => o + 5)}
+                >
+                  ↻ 换一批
+                </button>
+              )}
             </div>
 
             {feedMode === 'today' ? (

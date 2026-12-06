@@ -315,10 +315,14 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 setBranch(next.branch);
                 setSubject(next.subject);
                 setGradeLevel(next.gradeLevel);
+                const isStillPreset =
+                  !topic.trim() ||
+                  LESSON_PRESETS.some((p) => p.topic === topic) ||
+                  DOMAIN_QUICK_PRESETS.some((x) => x.topicTitle === topic);
                 const pr = DOMAIN_QUICK_PRESETS.find((x) => x.domainId === next.domainId);
-                if (pr) setTopic(pr.topicTitle);
+                if (pr && isStillPreset) setTopic(pr.topicTitle);
                 if (next.domainId === 'interdisciplinary') {
-                  setLessonType('跨学科主题学习 PBL (45分钟)');
+                  setLessonType('跨学科主题学习 (45分钟)');
                 }
               }}
             />
@@ -343,7 +347,17 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
           {fromTutorCtx && (
             <div className="callout-pedagogy" style={{ fontSize: 12 }}>
-              <strong>已注入「学→教」上下文：</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <strong>已带入刚才的答疑题目与要点：</strong>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '0 6px', fontSize: 11 }}
+                  onClick={() => setFromTutorCtx('')}
+                >
+                  × 移除
+                </button>
+              </div>
               <div style={{ marginTop: 3, maxHeight: 60, overflow: 'hidden', color: 'var(--ink-secondary)' }}>
                 {fromTutorCtx.slice(0, 120)}…
               </div>
@@ -351,7 +365,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           )}
 
           <div>
-            <label className="field-label">参考资料（文档 / 课件 / LaTeX / 压缩包）</label>
+            <label className="field-label">参考资料（支持 Word、PDF、课件或文稿）</label>
             <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
               <IconUploadCloud size={14} />
               {uploadedFilename ? `已导入：${uploadedFilename}` : '上传参考资料'}
@@ -419,29 +433,36 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           {draft && activeLesson && (
             <>
               <div className="folio-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div className="seg-switch">
+                <div
+                  className="hk-segmented"
+                  style={{ '--seg-count': 2, '--seg-index': viewMode === 'paper' ? 0 : 1 } as React.CSSProperties}
+                >
                   <button
                     type="button"
-                    className={`seg-switch-btn ${viewMode === 'paper' ? 'active' : ''}`}
+                    className={`hk-segmented-btn ${viewMode === 'paper' ? 'active' : ''}`}
+                    style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5, padding: '6px 12px' }}
                     onClick={() => setViewMode('paper')}
                     data-testid="lesson-view-paper"
                   >
-                    <IconPaperView size={13} style={{ marginRight: 4 }} /> 教案预览
+                    <IconPaperView size={13} /> 教案预览
                   </button>
                   <button
                     type="button"
-                    className={`seg-switch-btn ${viewMode === 'edit' ? 'active' : ''}`}
+                    className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
+                    style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5, padding: '6px 12px' }}
                     onClick={() => setViewMode('edit')}
                     data-testid="lesson-view-edit"
                   >
-                    <IconEditPen size={13} style={{ marginRight: 4 }} /> 编辑内容
+                    <IconEditPen size={13} /> 编辑内容
                   </button>
                 </div>
 
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button type="button" className="btn btn-surface btn-sm" onClick={handleSaveEdits} disabled={saving} data-testid="btn-save-lesson">
-                    <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
-                  </button>
+                  {viewMode === 'edit' && (
+                    <button type="button" className="btn btn-surface btn-sm" onClick={handleSaveEdits} disabled={saving} data-testid="btn-save-lesson">
+                      <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
+                    </button>
+                  )}
                   {exportDownloadUrl && (
                     <a
                       href={resolveApiUrl(exportDownloadUrl)}
@@ -758,8 +779,41 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="field-label">四、结构化板书（使用【主板书】与【副板书】分段）</label>
-                    <textarea className="textarea" rows={4} value={draft.blackboard_design} onChange={(e) => setDraft({ ...draft, blackboard_design: e.target.value })} />
+                    <label className="field-label">四、课堂板书设计（左右双栏自动排版）</label>
+                    <div className="hk-wb-grid-2">
+                      <div>
+                        <label className="field-label" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                          主板书（核心概念与推导步骤）
+                        </label>
+                        <textarea
+                          className="textarea"
+                          rows={4}
+                          value={bbMain}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              blackboard_design: `【主板书】\n${e.target.value}\n\n【副板书】\n${bbSub}`,
+                            })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="field-label" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                          副板书（直观草图、特例与易错提醒）
+                        </label>
+                        <textarea
+                          className="textarea"
+                          rows={4}
+                          value={bbSub}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              blackboard_design: `【主板书】\n${bbMain}\n\n【副板书】\n${e.target.value}`,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}

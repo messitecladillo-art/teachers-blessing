@@ -48,6 +48,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const [savedErrIds, setSavedErrIds] = useState<Record<string, boolean>>({});
   const [savingErrIds, setSavingErrIds] = useState<Record<string, boolean>>({});
   const [batchSaving, setBatchSaving] = useState(false);
+  const [confirmRetake, setConfirmRetake] = useState(false);
 
   const inFlightErrRef = useRef<Set<string>>(new Set());
   const batchInFlightRef = useRef(false);
@@ -63,6 +64,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
     setSavedErrIds({});
     setSavingErrIds({});
     setBatchSaving(false);
+    setConfirmRetake(false);
   }, [lecture?.id]);
 
   useEffect(() => {
@@ -203,6 +205,23 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
       savedErrRef.current.clear();
       setSavedErrIds({});
       if (res.course) onCourseUpdated(res.course);
+
+      // Automatically record wrong items into Error Book so learners never have to click twice
+      const nextGraded = Array.isArray(res.items) ? res.items : [];
+      for (const graded of nextGraded) {
+        if (!graded.correct) {
+          const matchedQ = quizItems.find((x) => x.id === graded.id);
+          if (matchedQ && !savedErrRef.current.has(matchedQ.id)) {
+            try {
+              await postErrorBookItem(matchedQ, graded);
+              savedErrRef.current.add(matchedQ.id);
+              setSavedErrIds((prev) => ({ ...prev, [matchedQ.id]: true }));
+            } catch {
+              // allow manual retry button if network fails
+            }
+          }
+        }
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '提交批改失败');
     } finally {
@@ -214,8 +233,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
     <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div
         style={{
-          background: '#ffffff',
-          border: '1px solid #e6e8ec',
+          background: 'var(--bg-elevated)',
+          border: '1px solid var(--border-hairline)',
           borderRadius: 16,
           padding: '16px 20px',
           display: 'flex',
@@ -227,7 +246,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
       >
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 18, color: '#181a1f' }}>随堂即时检验 · {lectureTitle}</h3>
+            <h3 style={{ margin: 0, fontSize: 18, color: 'var(--ink-primary)' }}>随堂即时检验 · {lectureTitle}</h3>
             <span
               style={{
                 fontSize: 11.5,
@@ -241,7 +260,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
               {badge.text}
             </span>
           </div>
-          <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
             共 {quizItems.length} 道诊断检验题 · 提交后自动判分、记录薄弱点并同步课程掌握度
           </div>
         </div>
@@ -254,7 +273,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
             onClick={onGenerateQuiz}
             data-testid="wb-generate-quiz-btn"
           >
-            {generatingQuiz ? '正在生成新题…' : '+ AI 现场再出一题'}
+            {generatingQuiz ? '正在生成新题…' : '+ 再出一道题'}
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onBackToBoard}>
             返回板书
@@ -265,9 +284,10 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
       {result && (
         <div
           data-testid="wb-quiz-result-banner"
+          className="hk-view-enter"
           style={{
-            background: result.score_pct >= 60 ? '#ecfdf5' : '#fffbeb',
-            border: `1px solid ${result.score_pct >= 60 ? '#a7f3d0' : '#fde68a'}`,
+            background: result.score_pct >= 60 ? 'var(--success-soft)' : 'var(--warn-soft)',
+            border: '1px solid var(--border-strong)',
             borderRadius: 14,
             padding: '14px 18px',
             display: 'flex',
@@ -278,11 +298,11 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
           }}
         >
           <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: result.score_pct >= 60 ? '#166534' : '#92400e' }}>
+            <div className="mono-num" style={{ fontSize: 15, fontWeight: 700, color: result.score_pct >= 60 ? 'var(--success)' : 'var(--warn)' }}>
               本次得分：{result.score_pct}%（答对 {result.correct_count} / {result.total_count} 题）
             </div>
-            <div style={{ fontSize: 12.5, color: '#4b5563', marginTop: 2 }}>
-              本讲掌握度已更新为「{badge.text}」，错题建议点击下方“回看对应板书”复盘。
+            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
+              本讲掌握度已更新为「{badge.text}」{wrongPairs.length > 0 ? `，${wrongPairs.length} 道错题已自动记入错题本` : ''}。
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -301,23 +321,44 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                   : '一键收录错题'}
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              onClick={() => {
-                savedErrRef.current.clear();
-                setResult(null);
-                setSavedErrIds({});
-              }}
-            >
-              重新作答
-            </button>
+            {confirmRetake ? (
+              <span className="hk-inline-confirm">
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  onClick={() => {
+                    savedErrRef.current.clear();
+                    setConfirmRetake(false);
+                    setResult(null);
+                    setAnswers({});
+                    setSavedErrIds({});
+                  }}
+                >
+                  确认清空重做
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setConfirmRetake(false)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                onClick={() => setConfirmRetake(true)}
+              >
+                重新作答
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {errorMsg && (
-        <div style={{ padding: '10px 14px', borderRadius: 10, background: '#fef2f2', color: '#991b1b', fontSize: 13 }}>
+        <div className="callout-danger" style={{ fontSize: 13 }}>
           {errorMsg}
         </div>
       )}
@@ -325,8 +366,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
       {quizItems.length === 0 ? (
         <div
           style={{
-            background: '#ffffff',
-            border: '1px dashed #cbd5e1',
+            background: 'var(--bg-elevated)',
+            border: '1px dashed var(--border-strong)',
             borderRadius: 16,
             padding: '36px 24px',
             textAlign: 'center',
@@ -336,9 +377,9 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
             gap: 12,
           }}
         >
-          <div style={{ fontSize: 15, fontWeight: 700, color: '#1e293b' }}>本讲暂未配置随堂检验题</div>
-          <div style={{ fontSize: 13, color: '#64748b', maxWidth: 420 }}>
-            点击下方按钮，AI 主讲老师会立刻结合当前白板推导块命制一道针对性的检验题。
+          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>本讲暂未配置随堂小题</div>
+          <div style={{ fontSize: 13, color: 'var(--ink-muted)', maxWidth: 420 }}>
+            点击下方按钮，将结合本讲板书要点马上出一道小题检验掌握情况。
           </div>
           <button
             type="button"
@@ -347,7 +388,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
             onClick={onGenerateQuiz}
             data-testid="wb-empty-generate-quiz-btn"
           >
-            {generatingQuiz ? '正在命制检验题…' : 'AI 现场命制随堂检验题'}
+            {generatingQuiz ? '正在出题…' : '出一道随堂小题'}
           </button>
         </div>
       ) : (
@@ -359,8 +400,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
               <div
                 key={q.id}
                 style={{
-                  background: '#ffffff',
-                  border: `1px solid ${graded ? (graded.correct ? '#86efac' : '#fca5a5') : '#e6e8ec'}`,
+                  background: 'var(--bg-elevated)',
+                  border: `1px solid ${graded ? (graded.correct ? 'var(--success)' : 'var(--danger)') : 'var(--border-hairline)'}`,
                   borderRadius: 16,
                   padding: '16px 18px',
                   display: 'flex',
@@ -369,8 +410,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-                  <div style={{ fontSize: 14.5, fontWeight: 700, color: '#181a1f', lineHeight: 1.55 }}>
-                    <span className="mono-num" style={{ color: '#3b4f7d', marginRight: 6 }}>
+                  <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.55 }}>
+                    <span className="mono-num" style={{ color: 'var(--accent)', marginRight: 6 }}>
                       Q{qi + 1}.
                     </span>
                     <MathText text={q.question || ''} />
@@ -393,21 +434,28 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                     const isSelected = chosen === letter;
                     const isExpected = graded && graded.expected === letter;
                     const isWrongSelected = graded && isSelected && !graded.correct;
-                    let borderColor = isSelected ? '#3b4f7d' : '#e5e7eb';
-                    let bg = isSelected ? '#eff6ff' : '#ffffff';
+                    let borderColor = isSelected ? 'var(--accent)' : 'var(--border-hairline)';
+                    let bg = isSelected ? 'var(--accent-soft)' : 'var(--bg-subtle)';
                     if (isExpected) {
-                      borderColor = '#16a34a';
-                      bg = '#ecfdf5';
+                      borderColor = 'var(--success)';
+                      bg = 'var(--success-soft)';
                     } else if (isWrongSelected) {
-                      borderColor = '#dc2626';
-                      bg = '#fef2f2';
+                      borderColor = 'var(--danger)';
+                      bg = 'var(--danger-soft)';
                     }
                     return (
                       <button
                         key={oi}
                         type="button"
                         disabled={Boolean(graded)}
-                        onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: letter }))}
+                        onClick={() =>
+                          setAnswers((prev) => {
+                            const next = { ...prev };
+                            if (next[q.id] === letter) delete next[q.id];
+                            else next[q.id] = letter;
+                            return next;
+                          })
+                        }
                         style={{
                           textAlign: 'left',
                           padding: '10px 14px',
@@ -416,8 +464,9 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                           background: bg,
                           cursor: graded ? 'default' : 'pointer',
                           fontSize: 13.5,
-                          color: '#1f2937',
+                          color: 'var(--ink-primary)',
                           fontFamily: 'inherit',
+                          transition: 'border-color 0.15s var(--ease-out-expo), background-color 0.15s var(--ease-out-expo), transform 0.1s var(--ease-out-expo)',
                         }}
                       >
                         <MathText text={String(opt ?? '')} />
@@ -428,13 +477,14 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
 
                 {graded && (
                   <div
+                    className="hk-view-enter"
                     style={{
                       marginTop: 4,
                       padding: '10px 12px',
                       borderRadius: 10,
-                      background: graded.correct ? '#f0fdf4' : '#fef2f2',
+                      background: graded.correct ? 'var(--success-soft)' : 'var(--danger-soft)',
                       fontSize: 13,
-                      color: '#374151',
+                      color: 'var(--ink-secondary)',
                       lineHeight: 1.55,
                       display: 'flex',
                       flexDirection: 'column',
@@ -442,7 +492,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                      <strong style={{ color: graded.correct ? '#15803d' : '#b91c1c' }}>
+                      <strong style={{ color: graded.correct ? 'var(--success)' : 'var(--danger)' }}>
                         {graded.correct ? '✓ 回答正确' : `✗ 正确答案 ${graded.expected}`}
                       </strong>
                       {!graded.correct && (
@@ -452,9 +502,9 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                           style={{
                             padding: '2px 10px',
                             fontSize: 12,
-                            color: savedErrIds[q.id] ? '#15803d' : '#b91c1c',
-                            borderColor: savedErrIds[q.id] ? '#86efac' : '#fca5a5',
-                            background: '#ffffff',
+                            color: savedErrIds[q.id] ? 'var(--success)' : 'var(--danger)',
+                            borderColor: savedErrIds[q.id] ? 'var(--success)' : 'var(--danger)',
+                            background: 'var(--bg-elevated)',
                           }}
                           disabled={Boolean(savedErrIds[q.id] || savingErrIds[q.id] || batchSaving)}
                           onClick={() => handleSaveSingleWrong(q, graded)}

@@ -1013,7 +1013,7 @@ def test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints() -> Non
         get_agent_thread,
     )
 
-    assert SHOWCASE_VERSION.startswith("v6.")
+    assert SHOWCASE_VERSION in ("v6.0", "v6.5", "v7.0")
     _ensure_v6_agent_columns()
     _ensure_v6_agent_columns()  # Idempotent repeat check
 
@@ -1244,7 +1244,7 @@ def test_v65_omniedu_dual_core_billing_and_multimodal_tasks() -> None:
     # 2. Subscription & Credits Billing API + Whiteboard OmniEdu Multimodal Task
     with TestClient(app) as client:
         st_res = client.get("/api/system/status").json()
-        assert st_res["version"] == "v6.5"
+        assert st_res["version"] == "v7.0"
         assert "billing" in st_res and "balance" in st_res["billing"]
 
         b0 = client.get("/api/system/billing").json()["billing"]
@@ -1260,6 +1260,54 @@ def test_v65_omniedu_dual_core_billing_and_multimodal_tasks() -> None:
         assert sub["billing"]["plan_id"] == "pro_monthly"
         assert sub["billing"]["unlimited_omniedu"] is True
         assert sub["billing"]["balance"] >= bal0 + 1500
+
+
+def test_v70_universal_pedagogy_zero_jargon_and_exam_coach() -> None:
+    from core.config import runtime_llm_config
+    from engines.semantic_bank import OMNIEDU_MODULE_GUIDES, get_omniedu_module_guide
+
+    # 1. Universal pedagogical guidance across all modules + pedagogy role routing
+    expected_modules = {"course", "lesson", "ppt", "exam", "mindmap", "analytics", "cheatsheet"}
+    assert expected_modules.issubset(set(OMNIEDU_MODULE_GUIDES.keys()))
+    for mod in expected_modules:
+        assert len(get_omniedu_module_guide(mod)) > 20
+
+    ped_cfg = runtime_llm_config.resolve_for_role("pedagogy")
+    assert ped_cfg.model == "omniedu-9b"
+    assert ped_cfg.should_disable_thinking() is True
+
+    # 2. Zero technical stack leakage in public status & billing copy + Exam diagnostic_tip / coach_summary
+    banned_terms = ("OmniEdu", "DeepSeek", "SymPy", "KaTeX", "LaTeX", "ReAct", "DAG", "Stage-6", "MathFish", "算力", "微指令协议")
+    with TestClient(app) as client:
+        st_res = client.get("/api/system/status").json()
+        ui_blob = json.dumps(
+            {
+                "app_name": st_res["app_name"],
+                "mode_label": st_res["llm"]["managed_mode_label"],
+                "pedagogical_tasks": [
+                    {k: v for k, v in t.items() if k != "en_instruction"}
+                    for t in st_res["pedagogical_tasks"]
+                ],
+                "billing": st_res["billing"],
+            },
+            ensure_ascii=False,
+        )
+        for term in banned_terms:
+            assert term not in ui_blob, f"Leaked technical term in public API copy: {term}"
+
+        exams = client.get("/api/exam/list").json()["exams"]
+        assert len(exams) >= 1
+        ex0 = exams[0]
+        q0_id = ex0["exam"]["questions"][0].get("id") or "q1"
+        sub_res = client.post(
+            f"/api/exam/{ex0['id']}/submit",
+            json={"answers": {q0_id: "随便填一个错误测试答案"}, "duration_sec": 35},
+        ).json()
+        assert sub_res["ok"] is True
+        submission = sub_res["submission"]
+        assert isinstance(submission.get("coach_summary"), str) and len(submission["coach_summary"]) > 4
+        assert all(isinstance(it.get("diagnostic_tip"), str) and len(it["diagnostic_tip"]) > 4 for it in submission["item_results"])
+
 
 
 

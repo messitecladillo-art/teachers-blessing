@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
+import { useAnimatedNumber } from '../utils/motion';
 import {
   AgentLinkedItem,
   AgentToolTrace,
@@ -179,6 +180,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [replacingIdx, setReplacingIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const [confirmUnansweredSubmit, setConfirmUnansweredSubmit] = useState(false);
+  const [confirmRetake, setConfirmRetake] = useState(false);
+  const { value: animatedExamScore, pulsing: scorePulsing } = useAnimatedNumber(submissionResult?.score ?? 0, 520);
 
   const resetExamAttemptState = () => {
     examLoopAbortRef.current?.abort();
@@ -191,6 +195,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     setSubmissionResult(null);
     setTakeSeconds(0);
     setReplaceTargetIdx(null);
+    setConfirmUnansweredSubmit(false);
+    setConfirmRetake(false);
   };
 
   const totalQuestionCount = activeExam?.exam.questions.length || 0;
@@ -273,7 +279,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   }, [viewMode, submissionResult]);
 
   const handleSubmitOnlineExam = async () => {
-    if (!activeExam || submittingExam) return;
+    if (!activeExam || submittingExam || answeredCount === 0) return;
+    if (answeredCount < totalQuestionCount && !confirmUnansweredSubmit) {
+      setConfirmUnansweredSubmit(true);
+      return;
+    }
+    setConfirmUnansweredSubmit(false);
     setSubmittingExam(true);
     setErrorMsg('');
     try {
@@ -325,7 +336,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     const controller = new AbortController();
     examLoopAbortRef.current = controller;
     setRunningExamLoop(true);
-    setExamLoopStage('🚀 正在启动考后智能体全闭环…');
+    setExamLoopStage('正在准备考后巩固包…');
     setExamLoopTraces([]);
     setExamLoopItems([]);
     setErrorMsg('');
@@ -345,12 +356,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         (evt, data) => {
           if (evt === 'stage') {
             setExamLoopStage(String(data.message || ''));
-          } else if (evt === 'thought') {
-            setExamLoopStage(`🧠 ${String(data.thought || data.message || '')}`);
           } else if (evt === 'plan') {
             if (data.summary) setExamLoopStage(String(data.summary));
           } else if (evt === 'step_start') {
-            setExamLoopStage(`⚡ 正在协同执行：${String(data.label || data.step_label || '')}`);
+            setExamLoopStage(`正在生成：${String(data.label || data.step_label || '')}`);
           } else if (evt === 'step_done') {
             setExamLoopTraces((prev) => [...prev, data as unknown as AgentToolTrace]);
           } else if (evt === 'result') {
@@ -360,22 +369,22 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             if (Array.isArray(data.linked_items)) {
               setExamLoopItems(data.linked_items as AgentLinkedItem[]);
             }
-            setExamLoopStage(String(data.summary || '✓ 已完成变式卷、讲评课件与7日计划全闭环生成'));
+            setExamLoopStage(String(data.summary || '✓ 已生成变式卷、讲评课件与7日巩固计划'));
             onArtifactsChanged();
             apiJson<{ exams: ExamRecord[] }>('/api/exam/list')
               .then((exRes) => setExams(exRes.exams))
               .catch(() => {});
           } else if (evt === 'error') {
-            setErrorMsg(String(data.message || '考后智能体闭环生成遇到异常'));
+            setErrorMsg(String(data.message || '考后巩固包生成遇到异常'));
           }
         },
         controller.signal
       );
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
-        setExamLoopStage('已停止本次考后闭环任务');
+        setExamLoopStage('已停止生成');
       } else {
-        setErrorMsg(err instanceof Error ? err.message : '考后智能体闭环执行失败');
+        setErrorMsg(err instanceof Error ? err.message : '考后巩固包生成失败');
       }
     } finally {
       if (examLoopAbortRef.current === controller) {
@@ -501,7 +510,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         },
         {
           onStage: (_, msg) => setStageMsg(msg),
-          onThinking: (d) => setThinkingText((p) => p + d),
+          onThinking: () => {},
           onResult: (data) => {
             setActiveExam(data.exam_record);
             resetExamAttemptState();
@@ -600,11 +609,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <h2 className="serif-heading" style={{ margin: 0, fontSize: 16.5 }}>组卷设置</h2>
             </div>
-            <div className="seg-switch" style={{ width: '100%' }}>
+            <div
+              className="hk-segmented"
+              style={{ width: '100%', '--seg-count': 2, '--seg-index': sourceTab === 'bank' ? 0 : 1 } as React.CSSProperties}
+            >
               <button
                 type="button"
-                className={`seg-switch-btn ${sourceTab === 'bank' ? 'active' : ''}`}
-                style={{ flex: 1 }}
+                className={`hk-segmented-btn ${sourceTab === 'bank' ? 'active' : ''}`}
+                style={{ padding: '6px 10px', fontSize: 12.5 }}
                 onClick={() => setSourceTab('bank')}
                 data-testid="exam-source-bank"
               >
@@ -612,8 +624,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                className={`seg-switch-btn ${sourceTab === 'ai' ? 'active' : ''}`}
-                style={{ flex: 1 }}
+                className={`hk-segmented-btn ${sourceTab === 'ai' ? 'active' : ''}`}
+                style={{ padding: '6px 10px', fontSize: 12.5 }}
                 onClick={() => setSourceTab('ai')}
                 data-testid="exam-source-ai"
               >
@@ -676,9 +688,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             padding: '6px 9px',
                             borderRadius: 6,
                             border: `1px solid ${checked ? 'var(--accent)' : 'var(--border-hairline)'}`,
-                            background: checked ? 'var(--accent-soft)' : '#FFFFFF',
+                            background: checked ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                             fontSize: 12.5,
                             cursor: 'pointer',
+                            transition: 'background-color 150ms ease, border-color 150ms ease',
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -813,7 +826,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     setSubject(next.subject);
                     setGradeLevel(next.gradeLevel);
                     const pr = DOMAIN_QUICK_PRESETS.find((x) => x.domainId === next.domainId);
-                    if (pr) setKnowledgePoints(pr.topicTitle);
+                    const isUntouchedPreset =
+                      !knowledgePoints.trim() ||
+                      EXAM_PRESETS.some((p) => p.kp === knowledgePoints) ||
+                      DOMAIN_QUICK_PRESETS.some((p) => p.topicTitle === knowledgePoints);
+                    if (pr && isUntouchedPreset) {
+                      setKnowledgePoints(pr.topicTitle);
+                    }
                   }}
                 />
               </div>
@@ -923,10 +942,18 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             <>
               <div className="folio-strip no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <div className="seg-switch">
+                  <div
+                    className="hk-segmented"
+                    style={{
+                      '--seg-count': 4,
+                      '--seg-index':
+                        viewMode === 'student' ? 0 : viewMode === 'take' ? 1 : viewMode === 'teacher' ? 2 : 3,
+                    } as React.CSSProperties}
+                  >
                     <button
                       type="button"
-                      className={`seg-switch-btn ${viewMode === 'student' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${viewMode === 'student' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('student')}
                       data-testid="exam-view-student"
                     >
@@ -934,7 +961,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
-                      className={`seg-switch-btn ${viewMode === 'take' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${viewMode === 'take' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('take')}
                       data-testid="exam-view-take"
                     >
@@ -942,7 +970,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
-                      className={`seg-switch-btn ${viewMode === 'teacher' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${viewMode === 'teacher' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('teacher')}
                       data-testid="exam-view-teacher"
                     >
@@ -950,7 +979,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
-                      className={`seg-switch-btn ${viewMode === 'edit' ? 'active' : ''}`}
+                      className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('edit')}
                       data-testid="exam-view-edit"
                     >
@@ -981,9 +1011,11 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-surface btn-sm" onClick={handleSaveExam} disabled={saving}>
-                    <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
-                  </button>
+                  {viewMode === 'edit' && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveExam} disabled={saving}>
+                      <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
+                    </button>
+                  )}
                   <a
                     href={resolveApiUrl(`/api/artifacts/${activeExam.student_artifact_id}/download`)}
                     download
@@ -994,35 +1026,39 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   >
                     <IconDownloadBox size={13} /> 下载学生卷
                   </a>
-                  <a
-                    href={resolveApiUrl(`/api/artifacts/${activeExam.teacher_artifact_id}/download`)}
-                    download
-                    onClick={(e) => handleSafeDownload(e, `/api/artifacts/${activeExam.teacher_artifact_id}/download`, `${activeExam.exam.title || '测验试卷'}_解析卷.docx`)}
-                    className={`btn btn-sm ${viewMode === 'student' ? 'btn-surface' : 'btn-primary'}`}
-                    style={{ textDecoration: 'none' }}
-                    data-testid="btn-download-teacher-exam"
-                  >
-                    <IconDownloadBox size={13} /> 下载解析卷
-                  </a>
+                  {!(viewMode === 'take' && !submissionResult) && (
+                    <a
+                      href={resolveApiUrl(`/api/artifacts/${activeExam.teacher_artifact_id}/download`)}
+                      download
+                      onClick={(e) => handleSafeDownload(e, `/api/artifacts/${activeExam.teacher_artifact_id}/download`, `${activeExam.exam.title || '测验试卷'}_解析卷.docx`)}
+                      className={`btn btn-sm ${viewMode === 'teacher' ? 'btn-primary' : 'btn-surface'}`}
+                      style={{ textDecoration: 'none' }}
+                      data-testid="btn-download-teacher-exam"
+                    >
+                      <IconDownloadBox size={13} /> 下载解析卷
+                    </a>
+                  )}
                   <button type="button" className="btn btn-surface btn-sm" onClick={() => window.print()}>
                     打印试卷
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-sm"
-                    onClick={() =>
-                      onExportExamToPpt(
-                        `${activeExam.exam.title}·讲评课件`,
-                        activeExam.subject,
-                        activeExam.grade_level,
-                        formatExamForPpt(activeExam),
-                        domainId,
-                        branch
-                      )
-                    }
-                  >
-                    <IconSlideDeck size={13} color="var(--accent)" /> 转讲评课件
-                  </button>
+                  {!(viewMode === 'take' && !submissionResult) && (
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={() =>
+                        onExportExamToPpt(
+                          `${activeExam.exam.title}·讲评课件`,
+                          activeExam.subject,
+                          activeExam.grade_level,
+                          formatExamForPpt(activeExam),
+                          domainId,
+                          branch
+                        )
+                      }
+                    >
+                      <IconSlideDeck size={13} color="var(--accent)" /> 转讲评课件
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1124,42 +1160,87 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         <IconClockTimer size={13} /> {Math.floor(takeSeconds / 60)}:{String(takeSeconds % 60).padStart(2, '0')}
                       </span>
                       {submissionResult && (
+                        confirmRetake ? (
+                          <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="btn btn-danger-soft btn-sm"
+                              onClick={() => {
+                                resetExamAttemptState();
+                                setToastMsg('');
+                                setErrorMsg('');
+                              }}
+                              data-testid="btn-retake-exam-confirm"
+                            >
+                              确认清空重做
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setConfirmRetake(false)}
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            onClick={() => setConfirmRetake(true)}
+                            data-testid="btn-retake-exam"
+                          >
+                            <IconRefreshSwap size={13} /> 重新作答
+                          </button>
+                        )
+                      )}
+                      {confirmUnansweredSubmit && !submissionResult ? (
+                        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={handleSubmitOnlineExam}
+                            disabled={submittingExam}
+                            data-testid="btn-submit-exam-confirm"
+                          >
+                            {submittingExam
+                              ? '批改中…'
+                              : `还有 ${totalQuestionCount - answeredCount} 题未填，确认交卷`}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setConfirmUnansweredSubmit(false)}
+                          >
+                            继续作答
+                          </button>
+                        </span>
+                      ) : (
                         <button
                           type="button"
-                          className="btn btn-surface btn-sm"
-                          onClick={() => {
-                            resetExamAttemptState();
-                            setToastMsg('');
-                            setErrorMsg('');
-                          }}
-                          data-testid="btn-retake-exam"
+                          className="btn btn-primary btn-sm"
+                          onClick={handleSubmitOnlineExam}
+                          disabled={submittingExam || Boolean(submissionResult) || answeredCount === 0}
+                          title={answeredCount === 0 ? '请先至少作答 1 题再提交' : undefined}
+                          data-testid="btn-submit-exam"
                         >
-                          <IconRefreshSwap size={13} /> 重新作答
+                          {submittingExam ? '批改中…' : '提交并批改'}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={handleSubmitOnlineExam}
-                        disabled={submittingExam || Boolean(submissionResult)}
-                        data-testid="btn-submit-exam"
-                      >
-                        {submittingExam ? '批改中…' : '提交并批改'}
-                      </button>
                     </div>
                   </div>
 
                   {submissionResult && (
-                    <div className="callout-verified" style={{ marginBottom: 18, padding: '12px 14px' }} data-testid="exam-grade-summary">
+                    <div className="callout-verified hk-view-enter" style={{ marginBottom: 18, padding: '12px 14px' }} data-testid="exam-grade-summary">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                         <div>
-                          <strong style={{ fontSize: 15 }}>
-                            本次得分：{submissionResult.score} / {submissionResult.total_score} 分
+                          <strong style={{ fontSize: 15, display: 'inline-block' }} className={`mono-num ${scorePulsing ? 'hk-num-pulse' : ''}`}>
+                            本次得分：{animatedExamScore} / {submissionResult.total_score} 分
                           </strong>
                           <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 3 }}>
-                            {submissionResult.logged_error_count > 0
-                              ? `已自动收入 ${submissionResult.logged_error_count} 道错题到错题本，并记录薄弱点（${submissionResult.weak_topics.join('、')}）与在线测验学情报告。`
-                              : '所有题目均已核对通过，已同步提升对应知识点掌握度。'}
+                            {submissionResult.coach_summary ||
+                              (submissionResult.logged_error_count > 0
+                                ? `已自动收入 ${submissionResult.logged_error_count} 道错题到错题本，并记录薄弱点（${submissionResult.weak_topics.join('、')}）。`
+                                : '所有题目均已核对通过，已同步提升对应知识点掌握度。')}
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1182,8 +1263,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             data-testid="btn-exam-agent-loop"
                           >
                             {runningExamLoop
-                              ? '🚀 考后闭环生成中…'
-                              : '🚀 智能体考后全闭环（变式卷+讲评PPT+7日计划）'}
+                              ? '巩固包生成中…'
+                              : '一键生成巩固包（变式卷 + 讲评课件 + 7日计划）'}
                           </button>
                         </div>
                       </div>
@@ -1191,15 +1272,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       {(runningExamLoop || examLoopTraces.length > 0 || examLoopItems.length > 0 || Boolean(examLoopStage)) && (
                         <div className="hk-diag-loop-panel" style={{ marginTop: 12 }} data-testid="exam-diag-loop-panel">
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                            {examLoopStage.startsWith('🧠') ? (
-                              <div className="hk-agent-thought-box" style={{ flex: 1 }}>
-                                {examLoopStage}
-                              </div>
-                            ) : (
-                              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
-                                {examLoopStage || '🚀 正在协同生成考后闭环资源…'}
-                              </div>
-                            )}
+                            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                              {examLoopStage || '正在生成考后巩固资源…'}
+                            </div>
                             {runningExamLoop && (
                               <button
                                 type="button"
@@ -1220,7 +1295,6 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                   title={tr.summary || tr.label}
                                 >
                                   <span>{tr.ok ? '✓' : '!'}</span>
-                                  {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
                                   <span>{tr.label}</span>
                                 </span>
                               ))}
@@ -1316,7 +1390,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                     type="button"
                                     className={`btn btn-sm ${picked ? 'btn-primary' : 'btn-surface'}`}
                                     style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }}
-                                    onClick={() => setUserAnswers((prev) => ({ ...prev, [qid]: opt }))}
+                                    onClick={() => {
+                                      setConfirmUnansweredSubmit(false);
+                                      setUserAnswers((prev) => ({ ...prev, [qid]: opt }));
+                                    }}
                                     data-testid={`take-q${idx}-opt-${oi}`}
                                   >
                                     <MathText text={opt} />
@@ -1337,12 +1414,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                       className="input"
                                       placeholder={`输入第（${pi + 1}）问答案或关键结论…`}
                                       value={partMap[String(pi)] || ''}
-                                      onChange={(e) =>
+                                      onChange={(e) => {
+                                        setConfirmUnansweredSubmit(false);
                                         setUserAnswers((prev) => ({
                                           ...prev,
                                           [qid]: { ...(partMap || {}), [String(pi)]: e.target.value },
-                                        }))
-                                      }
+                                        }));
+                                      }}
                                     />
                                   </div>
                                 );
@@ -1355,20 +1433,29 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               style={{ marginTop: 10 }}
                               placeholder="在此输入你的答案或关键解答结论…"
                               value={String(curVal || '')}
-                              onChange={(e) => setUserAnswers((prev) => ({ ...prev, [qid]: e.target.value }))}
+                              onChange={(e) => {
+                                setConfirmUnansweredSubmit(false);
+                                setUserAnswers((prev) => ({ ...prev, [qid]: e.target.value }));
+                              }}
                               data-testid={`take-q${idx}-input`}
                             />
                           )}
 
                           {itemGrade && (
                             <div
-                              className={itemGrade.correct ? 'callout-verified' : 'callout-danger'}
+                              className={`${itemGrade.correct ? 'callout-verified' : 'callout-danger'} hk-view-enter`}
                               style={{ marginTop: 10, fontSize: 12.5 }}
                             >
                               <div>
                                 <strong>判分说明：</strong>
                                 <MathText inline text={itemGrade.feedback} />
                               </div>
+                              {itemGrade.diagnostic_tip && (
+                                <div style={{ marginTop: 4, color: 'var(--ink-secondary)' }} data-testid={`take-q${idx}-diag-tip`}>
+                                  <strong>{itemGrade.correct ? '掌握点评：' : '错因与订正提示：'}</strong>
+                                  <MathText inline text={itemGrade.diagnostic_tip} />
+                                </div>
+                              )}
                               {q.parts && q.parts.length > 0 ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
                                   {q.parts.map((pt, pi) => (
@@ -1377,7 +1464,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                       style={{
                                         padding: '6px 9px',
                                         borderRadius: 6,
-                                        background: 'rgba(255, 255, 255, 0.72)',
+                                        background: 'var(--bg-elevated)',
                                         borderLeft: '2px solid var(--accent)',
                                       }}
                                     >
@@ -1518,7 +1605,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         {q.parts && q.parts.length > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
                             {q.parts.map((pt, pi) => (
-                              <div key={pi} style={{ padding: '7px 10px', background: '#FAF8F4', borderLeft: '2px solid var(--accent)', fontSize: 13 }}>
+                              <div key={pi} style={{ padding: '7px 10px', background: 'var(--bg-subtle)', borderLeft: '2px solid var(--accent)', fontSize: 13 }}>
                                 <div style={{ fontWeight: 600, marginBottom: 3 }}>
                                   （{pi + 1}）<MathText text={pt.prompt} /> （{pt.points}分）
                                 </div>

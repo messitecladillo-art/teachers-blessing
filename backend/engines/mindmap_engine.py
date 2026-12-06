@@ -267,7 +267,7 @@ def parse_drawio_xml_to_graph(xml_str: str, fallback_title: str = "导入思维�
     """Parse external or diagrams.net-edited .drawio XML cleanly back into structured MindMapGraph."""
     raw = (xml_str or "").strip()
     if not raw:
-        raise ValueError("空的 Draw.io XML 内容")
+        raise ValueError("导入的导图文件内容为空")
     root_xml = ET.fromstring(raw)
 
     diag_el = root_xml.find(".//diagram")

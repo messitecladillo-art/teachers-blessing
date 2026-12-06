@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v60';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v70';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +80,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v6.0';
+      snapshotCache.system_status.version = 'v7.0';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v6.0' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v7.0' };
     }
   }
 
@@ -1469,7 +1469,7 @@ function parseDrawioXmlInBrowser(xmlStr: string, fallbackTitle = '导入思维�
 
   const doc = new DOMParser().parseFromString(raw, 'text/xml');
   if (doc.querySelector('parsererror')) {
-    throw new Error('Draw.io XML 格式无法解析');
+    throw new Error('导图文件格式无法解析');
   }
   const diagEl = doc.getElementsByTagName('diagram')[0];
   const title = diagEl?.getAttribute('name') || fallbackTitle;
@@ -1797,7 +1797,7 @@ function buildCourseFromTemplate(item: Record<string, unknown>, mode: 'self_stud
               {
                 id: makeId('wmsg'),
                 role: 'assistant',
-                content: `欢迎进入《${title}》白板课堂。左侧已列出核心脉络，你可以直接在下方输入追问或方程（如 \`x^2 - 1 = 0\`）体验实时推演与验算。`,
+                content: `欢迎进入《${title}》白板课堂。左侧已列出核心脉络，你可以直接在下方输入追问或方程（如 $x^2 - 1 = 0$）体验实时推演与验算。`,
                 board_anchor_id: `blk_${cid}_1`,
                 created_at: now,
               },
@@ -2064,7 +2064,7 @@ function createOfflineSixSlideDeck(
 
   const artifact: Record<string, unknown> = {
     id: artId,
-    title: `课件PPT：${cleanTitle}`,
+    title: `演示课件：${cleanTitle}`,
     category: 'pptx',
     module: 'ppt',
     filename: `${cleanTitle}.pptx`,
@@ -2538,7 +2538,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   const body = options?.body && typeof options.body === 'string' ? (JSON.parse(options.body) as Record<string, unknown>) : {};
 
   // ---- System & Credits Billing ----
-  const BILLING_DEMO_KEY = 'eduforge_demo_billing_v65';
+  const BILLING_DEMO_KEY = 'eduforge_demo_billing_v70';
   const loadDemoBilling = () => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const defaultBilling = {
@@ -2553,8 +2553,8 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       checked_in_today: false,
       daily_checkin_reward: 30,
       dual_engine: {
-        tutor_engine: 'OmniEdu-Pro (北大 K-12 启发导学与错因诊断专模)',
-        planner_engine: 'DeepSeek (云端统一托管深度推理与多步编排引擎)',
+        tutor_engine: '分步启发答疑、手写草稿诊断与前后知识串联',
+        planner_engine: '专属课程生成、智能组卷、教案与演示课件制作',
         managed: true,
       },
       plans: [
@@ -2566,9 +2566,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
           unlimited_omniedu: false,
           badge: '基础体验',
           features: [
-            '注册赠 360 算力积分，每日签到再领 +30 积分',
-            '畅享课程集市、重点速查表与 SymPy 算式验算',
-            '按次体验 OmniEdu 启发答疑与 DeepSeek 课程生成',
+            '注册赠送 360 学习积分，每日签到再领 +30 积分',
+            '畅享课程集市、重点速查表与推导结果自动核对',
+            '按次体验分步启发答疑、专属课程生成与备课工具',
           ],
         },
         {
@@ -2579,9 +2579,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
           unlimited_omniedu: true,
           badge: '学生与自学首选',
           features: [
-            '立得 1,500 深度算力积分',
-            'OmniEdu 启发答疑、反剧透追问、草稿抓错免积分无限畅享',
-            '优先调度 DeepSeek 精编课程、靶向组卷与 7 日复习计划',
+            '开通即得 1,500 学习积分',
+            '日常解题答疑、启发追问与手写草稿找错免扣积分无限畅享',
+            '支持精编白板课程、针对性组卷与 7 日复习计划',
           ],
         },
         {
@@ -2592,15 +2592,22 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
           unlimited_omniedu: true,
           badge: '师范与教师专享',
           features: [
-            '立得 6,000 深度算力积分（整学期无忧备课）',
-            'OmniEdu 全场景导学 + 班级成绩脱敏分析免积分畅享',
-            '无限导出原生可编辑 PPTX 课件、Word 教案与 AB 测验卷',
+            '开通即得 6,000 学习积分（整学期备课无忧）',
+            '全学科答疑点拨与班级成绩匿名分析免扣积分畅享',
+            '无限导出可编辑演示课件、标准教案与分层测验卷',
           ],
         },
       ],
       packs: [
-        { id: 'pack_300', name: '轻量算力加油包', credits: 300, price_label: '¥6' },
-        { id: 'pack_1000', name: '深度备课算力包', credits: 1000, price_label: '¥15' },
+        { id: 'pack_300', name: '轻量学习积分包', credits: 300, price_label: '¥6' },
+        { id: 'pack_1000', name: '备课进阶积分包', credits: 1000, price_label: '¥15' },
+      ],
+      cost_rules: [
+        { key: 'whiteboard_chat', cost: 1, engine: '课堂伴学', label: '白板课堂互动追问', free_on_pro: true },
+        { key: 'tutor_solve', cost: 2, engine: '分步答疑', label: '分步启发答疑与草稿诊断', free_on_pro: true },
+        { key: 'agent_assist', cost: 6, engine: '协同备课', label: '多步教学任务生成', free_on_pro: false },
+        { key: 'diagnostic_loop', cost: 10, engine: '考后巩固', label: '考后巩固卷·讲评课件·复习计划一键生成', free_on_pro: false },
+        { key: 'craft_course', cost: 12, engine: '课程定制', label: '生成多单元专属互动课程', free_on_pro: false },
       ],
       ledger: [
         {
@@ -2608,7 +2615,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
           delta: 360,
           balance_after: 360,
           action_type: 'grant',
-          reason: '新用户注册体验算力礼包',
+          reason: '新用户注册体验礼包',
           engine_tag: '系统赠送',
           created_at: Date.now() / 1000,
         },
@@ -2636,9 +2643,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v6.5' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.0' });
     const billing = loadDemoBilling();
-    st.version = 'v6.5';
+    st.version = 'v7.0';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -2665,7 +2672,14 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       },
       ...(cur.ledger || []),
     ].slice(0, 15);
-    const updated = { ...cur, balance: nextBal, last_checkin_date: todayIso, checked_in_today: true, ledger: nextLedger };
+    const updated = {
+      ...cur,
+      balance: nextBal,
+      total_earned: Number(cur.total_earned || 360) + 30,
+      last_checkin_date: todayIso,
+      checked_in_today: true,
+      ledger: nextLedger,
+    };
     saveDemoBilling(updated);
     return { ok: true, already_checked_in: false, added: 30, billing: updated } as T;
   }
@@ -2682,14 +2696,19 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
           balance_after: nextBal,
           action_type: 'topup',
           reason: `兑换「${pack.name}」+${pack.credits} 积分`,
-          engine_tag: '算力加油包',
+          engine_tag: '积分充值',
           created_at: Date.now() / 1000,
         },
         ...(cur.ledger || []),
       ].slice(0, 15);
-      const updated = { ...cur, balance: nextBal, ledger: nextLedger };
+      const updated = {
+        ...cur,
+        balance: nextBal,
+        total_earned: Number(cur.total_earned || 360) + pack.credits,
+        ledger: nextLedger,
+      };
       saveDemoBilling(updated);
-      return { ok: true, added: pack.credits, message: `已到账 +${pack.credits} 算力积分`, billing: updated } as T;
+      return { ok: true, added: pack.credits, message: `已到账 +${pack.credits} 学习积分`, billing: updated } as T;
     }
     const plan = cur.plans.find((p: { id: string }) => p.id === itemId) || cur.plans[1];
     const nextBal = Number(cur.balance || 0) + plan.grant_credits;
@@ -2712,6 +2731,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       plan_badge: plan.badge,
       unlimited_omniedu: plan.unlimited_omniedu,
       balance: nextBal,
+      total_earned: Number(cur.total_earned || 360) + plan.grant_credits,
       ledger: nextLedger,
     };
     saveDemoBilling(updated);
@@ -3323,7 +3343,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
         id: makeId('amsg'),
         role: 'assistant',
         content: '已完成指定步骤单步重试恢复。',
-        thoughts: ['ReAct 单步自愈：已定位目标步骤并完成离线补偿执行。'],
+        thoughts: ['已完成目标步骤重新生成。'],
         plan: Array.isArray(th.plan) ? cloneJson(th.plan) : [],
         tool_traces: [],
         linked_items: [],
@@ -4265,11 +4285,19 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
         correct: ok,
         feedback,
         correct_answer: correctAnswer,
+        diagnostic_tip: ok
+          ? `本题涉及的「${kp}」掌握扎实，条件判断与推导准确。`
+          : `易错症结：${String(q.intent || kp)}。订正提示：先独立复查题目隐含定义域与关键变号点，再对照解析核对结论。`,
       };
     });
 
     const roundedScore = Math.round(score * 10) / 10;
     const roundedTotal = Math.round(totalScore * 10) / 10;
+    const masteredKps = Array.from(new Set(itemResults.filter((it) => it.correct).map((it) => it.knowledge_point)));
+    const coachSummary =
+      weakTopics.length === 0
+        ? `全卷 ${itemResults.length} 题全部答对！「${masteredKps.slice(0, 3).join('、') || examTitle}」掌握稳固，可继续挑战综合变式题。`
+        : `${masteredKps.length > 0 ? `你在「${masteredKps.slice(0, 2).join('、')}」上基础扎实；` : ''}本次建议优先复盘「${weakTopics.slice(0, 3).join('、')}」，先重做错题卡壳的第一步再练一组巩固题。`;
     const submission = {
       id: makeId('sub'),
       exam_id: eid,
@@ -4281,6 +4309,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       auto_saved_errors: loggedErrorCount,
       analytics_report_id: String(state.analytics_reports[0]?.id || snap.analytics_reports[0]?.id || ''),
       weak_topics: weakTopics,
+      coach_summary: coachSummary,
       item_results: itemResults,
       created_at: nowSec,
     };
@@ -4417,7 +4446,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       title,
       subject: String(body.subject || '跨学科综合'),
       domain_id: 'interdisciplinary',
-      branch: 'Draw.io 导入导图',
+      branch: '外部导入导图',
       graph,
       drawio_xml: drawioXml,
       artifact_id: artId,
@@ -4716,7 +4745,7 @@ export async function demoEventStream(
     onEvent('stage', { stage: 'planning', message: `正在读取《${lecTitle}》板书脉络与学情记忆，编排并行工具链…` });
     await pause(120);
 
-    const thoughtText = `ReAct 课堂跨场景感知：已提取《${lecTitle}》${boardHeadings.length ? `（${boardHeadings.slice(0, 2).join('、')}）` : ''}板书上下文与学情记忆，启动同轮并行工具协同。`;
+    const thoughtText = `已结合《${lecTitle}》板书要点与学习记录，同步生成配套内容。`;
     onEvent('thought', { round: 1, thought: thoughtText });
     await pause(100);
 
@@ -5183,13 +5212,13 @@ export async function demoEventStream(
       msgs.push({ id: makeId('amsg'), role: 'user', content: goal, created_at: nowSec });
     }
 
-    onEvent('stage', { stage: 'planning', message: '正在检索学情记忆与知识库，编排 ReAct 协同步骤…' });
+    onEvent('stage', { stage: 'planning', message: '正在查阅相关讲义与学习记录，安排处理步骤…' });
     await pause(140);
 
     const thought1 =
-      `ReAct 上下文与记忆检视：读取教学偏好「${prefSubj} · ${prefGrade}」、知识库讲义 ${state.sources.length} 份` +
+      `读取学科设置「${prefSubj} · ${prefGrade}」与资料库讲义 ${state.sources.length} 份` +
       (weakTags.length ? `，结合待复习薄弱点「${weakTags.join('、')}」` : '') +
-      `，将「${goal.slice(0, 22)}」拆解为 ${steps.length} 步${steps.length > 1 ? '同组并行任务' : '快速直达任务'}。`;
+      `，正在处理「${goal.slice(0, 22)}」。`;
     onEvent('thought', { round: 1, thought: thought1 });
     await pause(110);
 
@@ -5299,7 +5328,7 @@ export async function demoEventStream(
       return tr;
     });
 
-    const thought2 = `ReAct 结果收敛校验：${traces.length} 项${isParallel ? '并行' : ''}工具执行均通过（单轮耗时 420ms），产出 ${linkedItems.length} 项可直接交互成果。`;
+    const thought2 = `已完成 ${traces.length} 项步骤，生成 ${linkedItems.length} 份可直接使用的成果。`;
     onEvent('thought', { round: 2, thought: thought2 });
     const thoughts = [thought1, thought2];
 
@@ -5361,7 +5390,7 @@ export async function demoEventStream(
     onEvent('stage', { stage: 'planning', message: `正在围绕薄弱点「${topicLabel}」编排三路并行干预闭环…` });
     await pause(120);
 
-    const thought1 = `ReAct 诊断闭环分析：定位《${rawTitle}》（${subject} · ${gradeLevel}）薄弱知识点「${effectiveTopics.join('、')}」，启动同轮三路并行工具编排（靶向巩固卷 + 6页复盘课件 + 7日复习日历）。`;
+    const thought1 = `定位《${rawTitle}》（${subject} · ${gradeLevel}）薄弱知识点「${effectiveTopics.join('、')}」，同步准备巩固卷、讲评课件与7日复习计划。`;
     onEvent('thought', { round: 1, thought: thought1 });
     await pause(100);
 
@@ -5459,7 +5488,7 @@ export async function demoEventStream(
     ];
     traces.forEach((tr) => onEvent('step_done', tr));
 
-    const thought2 = `ReAct 闭环核验完成：巩固测验、6页复盘课件与7日日历任务已全部落库关联，可无缝跳转对应工作台继续演练。`;
+    const thought2 = `巩固测验、6页讲评课件与7日复习计划已全部生成。`;
     onEvent('thought', { round: 2, thought: thought2 });
     const thoughts = [thought1, thought2];
 
@@ -5528,7 +5557,7 @@ export async function demoSseStream(
 ): Promise<void> {
   const { snap, state } = await ensureDemoLoaded();
   const path = new URL(url, 'http://demo.local').pathname;
-  callbacks.onStage?.('demo', '正在基于本地静态引擎快速梳理结果…');
+  callbacks.onStage?.('demo', '正在快速整理分析结果…');
   await pause(220);
 
   if (path === '/api/tutor/solve') {
@@ -5542,7 +5571,7 @@ export async function demoSseStream(
       mathtutor_scaffolding: '先试着对函数求一阶导数并进行因式分解，找出所有令 $f\'(x)=0$ 的驻点。注意写出两段单调增区间时中间不要误用并集符号 $\\cup$。',
       active_probe: '先不揭晓最终答案：你已经算出 $f\'(x) = 3x(x - 2)$，如果分别取 $x = -1, 1, 3$ 代入 $f\'(x)$，这三个区间内的导数正负号依次是什么？',
       diagnose_and_correct: '你前一步求导与因式分解 $f\'(x)=3x(x-2)$ 完全正确！第一个实质性错因在于把两段不连续增区间写成了 $(-\\infty,0) \\cup (2,+\\infty)$——跨递减区间取并集会破坏单调定义，应改用“和”或逗号连接。',
-      mathfish_multirelation: '【直接课标锚点】利用导数研究函数的单调性与极值；【前置基础】二次不等式因式分解与函数定义域；【邻近易混点】驻点与极值点的充要条件辨析（如 $x^3$）；【后继应用】含参函数恒成立与零点个数讨论。',
+      mathfish_multirelation: '【核心考点】利用导数研究函数的单调性与极值；【前置基础】二次不等式因式分解与函数定义域；【易混辨析】驻点与极值点的充要条件辨析（如 $x^3$）；【延伸应用】含参函数恒成立与零点个数讨论。',
     };
     callbacks.onText?.('分步推演已就绪');
     await pause(160);
@@ -5552,11 +5581,11 @@ export async function demoSseStream(
       subject: String(body.subject || '高中数学'),
       grade_level: String(body.grade_level || '高二年级'),
       solution: {
-        topic_tag: imgs.length > 0 ? '多模态草稿错因诊断（OmniEdu）' : '导数单调性与极值（OmniEdu）',
+        topic_tag: imgs.length > 0 ? '手写草稿错因诊断' : '导数单调性与极值',
         omniedu_task: taskId,
         omniedu_response: taskResponses[taskId] || taskResponses.standard,
         known_conditions: [
-          imgs.length > 0 ? `视觉识别草稿（共 ${imgs.length} 张配图）` : `原问题：${q.slice(0, 80)}`,
+          imgs.length > 0 ? `已识别上传草稿（共 ${imgs.length} 张配图）` : `原问题：${q.slice(0, 80)}`,
           '需严格检验驻点左右一阶导数是否变号',
         ],
         missing_condition_check: { has_ambiguity: false, prompt: '定义域与隐含边界已核查，分段单调区间须用“和”分隔。' },
@@ -5583,7 +5612,7 @@ export async function demoSseStream(
         knowledge_graph: { prerequisites: ['二次不等式求解'], core_concept: '导数符号决定升降，左右变号决定极值', common_traps: ['单调区间误写并集符号', '驻点未验变号直接当极值点'], extensions: ['含参三次函数单调性分类讨论'], interdisciplinary_bridges: [] },
         variants: [],
       },
-      verification: { status: 'verified', badge: 'OmniEdu × SymPy 已核验', checks: [], auto_repaired: false, repair_rounds: 0, repair_notes: [] },
+      verification: { status: 'verified', badge: '推导与计算已自动核对', checks: [], auto_repaired: false, repair_rounds: 0, repair_notes: [] },
       duration_ms: 350,
     });
     return;
@@ -5733,7 +5762,7 @@ export async function demoUploadFile(file: File): Promise<{
 
 export async function downloadStaticDemoFile(url: string, fallbackName = 'eduforge_demo_export.md'): Promise<void> {
   const { snap, state } = await ensureDemoLoaded();
-  let content = `# 知学工作台演示导出\n\n请求路径：${url}\n\n提示：完整二进制 .docx / .pptx / .zip 打包导出需连接 FastAPI 后端服务（本地运行时访问 127.0.0.1:5173 或在设置中填入后端地址）。\n`;
+  let content = `# 知学工作台演示导出\n\n在在线静态演示模式下，系统已为您导出结构化文稿预览版。\n`;
   let filename = fallbackName;
   let mimeType = 'text/markdown;charset=utf-8';
 
@@ -5796,7 +5825,7 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
         const icsLines = [
           'BEGIN:VCALENDAR',
           'VERSION:2.0',
-          'PRODID:-//EduForge Studio v6.0//CN',
+          'PRODID:-//ZhiXue Studio v7.0//CN',
           'CALSCALE:GREGORIAN',
         ];
         (pl?.days || []).forEach((d, idx) => {
@@ -5815,7 +5844,7 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
         content = icsLines.join('\r\n');
       } else if (art) {
         filename = `${String(art.filename || art.title || 'demo_export').replace(/\.[^.]+$/, '')}_演示版.md`;
-        content = `# ${art.title || '导出内容'}\n\n类别：${art.category || 'artifact'}\n\n在在线静态演示模式下，系统已为您导出结构化 Markdown 文本版；连接本地/云端后端可下载完整 Word / PPTX / Draw.io 文件。\n`;
+        content = `# ${art.title || '导出内容'}\n\n在在线静态演示模式下，系统已为您导出清晰文稿预览版。\n`;
       }
     }
   }

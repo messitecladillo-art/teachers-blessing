@@ -98,7 +98,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [loadingReports, setLoadingReports] = useState(true);
 
   const [title, setTitle] = useState('高二数学《导数与极值》单元测验学情诊断');
-  const [datasetName, setDatasetName] = useState('高二导数单元测验_48人明细.csv');
+  const [datasetName, setDatasetName] = useState('高二导数单元测验_48人明细');
   const [csvText, setCsvText] = useState('');
   const [preview, setPreview] = useState<DesensPreview | null>(null);
 
@@ -201,8 +201,33 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     }
   };
 
+  useEffect(() => {
+    const trimmed = csvText.trim();
+    if (!trimmed) {
+      setPreview(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const normalized = trimmed.includes('\t') && !trimmed.split(/\r?\n/)[0]?.includes(',')
+        ? trimmed.replace(/\t/g, ',')
+        : csvText;
+      apiJson<DesensPreview>('/api/analytics/desensitize-preview', {
+        method: 'POST',
+        body: JSON.stringify({ csv_text: normalized }),
+      })
+        .then((pv) => setPreview(pv))
+        .catch(() => {});
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [csvText]);
+
   const handleAnalyze = async () => {
     if (!csvText.trim() || isStreaming) return;
+    const normalizedCsv =
+      csvText.includes('\t') && !csvText.split(/\r?\n/)[0]?.includes(',')
+        ? csvText.replace(/\t/g, ',')
+        : csvText;
+    if (normalizedCsv !== csvText) setCsvText(normalizedCsv);
     setIsStreaming(true);
     setStageMsg('正在对姓名学号执行自动脱敏…');
     setThinkingText('');
@@ -303,7 +328,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     const controller = new AbortController();
     diagAbortRef.current = controller;
     setRunningDiagLoop(true);
-    setDiagLoopStage('🚀 正在启动学情诊断智能体全闭环…');
+    setDiagLoopStage('正在整理针对性讲评与巩固资料…');
     setDiagLoopTraces([]);
     setDiagLoopItems([]);
     setErrorMsg('');
@@ -324,12 +349,10 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         (evt, data) => {
           if (evt === 'stage') {
             setDiagLoopStage(String(data.message || ''));
-          } else if (evt === 'thought') {
-            setDiagLoopStage(`🧠 ${String(data.thought || data.message || '')}`);
           } else if (evt === 'plan') {
             if (data.summary) setDiagLoopStage(String(data.summary));
           } else if (evt === 'step_start') {
-            setDiagLoopStage(`⚡ 正在协同执行：${String(data.label || data.step_label || '')}`);
+            setDiagLoopStage(`正在生成：${String(data.label || data.step_label || '')}`);
           } else if (evt === 'step_done') {
             setDiagLoopTraces((prev) => [...prev, data as unknown as AgentToolTrace]);
           } else if (evt === 'result') {
@@ -396,16 +419,14 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-              <label className="field-label" style={{ margin: 0 }}>成绩明细（自动移除姓名学号手机）</label>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={handlePreviewDesens}>
-                <IconEyePreview size={13} /> 检验脱敏
-              </button>
+              <label className="field-label" style={{ margin: 0 }}>成绩明细（粘贴后自动隐去姓名、学号与手机号）</label>
             </div>
             <textarea
               className="textarea mono-num"
               wrap="off"
               rows={5}
               style={{ fontSize: 11.5, whiteSpace: 'pre', overflowX: 'auto' }}
+              placeholder="可直接从 Excel 复制粘贴整张成绩表（系统会自动隐去姓名、学号与手机号）…"
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
             />
@@ -413,19 +434,19 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
 
           {preview && (
             <div className="callout-verified" style={{ fontSize: 12 }}>
-              <div style={{ fontWeight: 700, color: 'var(--success)', marginBottom: 6 }}>
-                已遮蔽/移除 {preview.redacted_fields_count} 项敏感字段（N={preview.student_count}）
+              <div className="tabular-nums" style={{ fontWeight: 700, color: 'var(--success)', marginBottom: 6 }}>
+                已自动隐去 {preview.redacted_fields_count} 项个人身份信息（共 {preview.student_count} 人）
               </div>
               {preview.sample_before.length > 0 && preview.sample_after.length > 0 && (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11 }}>
-                  <div style={{ background: '#FFFFFF', padding: 6, borderRadius: 5, border: '1px solid var(--border-hairline)' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--seal)' }}>脱敏前（仅本地）</div>
+                  <div style={{ background: 'var(--bg-paper)', padding: 6, borderRadius: 5, border: '1px solid var(--border-hairline)' }}>
+                    <div style={{ fontWeight: 700, color: 'var(--seal)' }}>原始表格（仅本机识别）</div>
                     <div style={{ wordBreak: 'break-all' }}>
                       {Object.entries(preview.sample_before[0]).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(' | ')}
                     </div>
                   </div>
-                  <div style={{ background: '#FFFFFF', padding: 6, borderRadius: 5, border: '1px solid var(--border-hairline)' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--success)' }}>脱敏后（入引擎）</div>
+                  <div style={{ background: 'var(--bg-paper)', padding: 6, borderRadius: 5, border: '1px solid var(--border-hairline)' }}>
+                    <div style={{ fontWeight: 700, color: 'var(--success)' }}>匿名处理后（用于统计）</div>
                     <div style={{ wordBreak: 'break-all' }}>
                       {Object.entries(preview.sample_after[0]).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(' | ')}
                     </div>
@@ -498,7 +519,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
                 <div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span className="stamp-badge stamp-accent mono-num">样本人数 N={activeReport.stats.student_count}</span>
+                    <span className="stamp-badge stamp-accent mono-num">共 {activeReport.stats.student_count} 人</span>
                     {activeReport.teacher_reviewed ? (
                       <span className="stamp-badge stamp-verified"><IconTeacherSign size={12} /> 教师已确认</span>
                     ) : (
@@ -541,8 +562,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     data-testid="btn-analytics-agent-loop"
                   >
                     {runningDiagLoop
-                      ? '🚀 闭环生成中…'
-                      : '🚀 一键智能体闭环（巩固卷+讲评PPT+7日计划）'}
+                      ? '正在生成讲评与巩固包…'
+                      : '一键生成讲评与巩固包（巩固卷 + 讲评课件 + 复习计划）'}
                   </button>
                   <button
                     type="button"
@@ -572,15 +593,9 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               {(runningDiagLoop || diagLoopTraces.length > 0 || diagLoopItems.length > 0 || Boolean(diagLoopStage)) && (
                 <div className="hk-diag-loop-panel" data-testid="analytics-diag-loop-panel">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    {diagLoopStage.startsWith('🧠') ? (
-                      <div className="hk-agent-thought-box" style={{ flex: 1 }}>
-                        {diagLoopStage}
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
-                        {diagLoopStage || '🚀 正在协同生成诊后闭环资源…'}
-                      </div>
-                    )}
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                      {diagLoopStage || '正在生成讲评与巩固资料…'}
+                    </div>
                     {runningDiagLoop && (
                       <button
                         type="button"
@@ -601,7 +616,6 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                           title={tr.summary || tr.label}
                         >
                           <span>{tr.ok ? '✓' : '!'}</span>
-                          {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
                           <span>{tr.label}</span>
                         </span>
                       ))}
@@ -670,21 +684,26 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   </div>
                   <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 156, paddingTop: 14, borderBottom: '1px solid var(--border-strong)', paddingBottom: 4 }}>
                     {activeReport.stats.distribution.map((d) => {
-                      const barPx = Math.round((d.count / maxBucketCount) * 100);
+                      const ratio = Math.max(0.08, Math.min(1, d.count / Math.max(1, maxBucketCount)));
                       const pctShare = Math.round((d.count / totalStudents) * 100);
                       return (
                         <div key={d.bucket} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
                           <span className="mono-num" style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>
                             {d.count}人 ({pctShare}%)
                           </span>
-                          <div
-                            style={{
-                              width: '74%',
-                              height: `${Math.max(8, barPx)}px`,
-                              background: d.bucket === '<60' ? '#B43B2A' : d.bucket === '60-69' ? '#9A5B13' : '#1B4D3E',
-                              borderRadius: '4px 4px 1px 1px',
-                            }}
-                          />
+                          <div style={{ width: '74%', height: 100, display: 'flex', alignItems: 'flex-end' }}>
+                            <div
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                background: d.bucket === '<60' ? 'var(--danger)' : d.bucket === '60-69' ? 'var(--warn)' : 'var(--accent)',
+                                borderRadius: '4px 4px 1px 1px',
+                                transform: `scaleY(${ratio})`,
+                                transformOrigin: 'bottom',
+                                transition: 'transform 340ms var(--ease-out-expo)',
+                              }}
+                            />
+                          </div>
                           <span className="mono-num" style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>{d.bucket}</span>
                         </div>
                       );
@@ -709,10 +728,13 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                         <div style={{ height: 7, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden' }}>
                           <div
                             style={{
-                              width: `${m.mastery_pct}%`,
+                              width: '100%',
                               height: '100%',
-                              background: m.mastery_pct < 70 ? '#B43B2A' : m.mastery_pct < 82 ? '#9A5B13' : '#1B4D3E',
+                              background: m.mastery_pct < 70 ? 'var(--danger)' : m.mastery_pct < 82 ? 'var(--warn)' : 'var(--success)',
                               borderRadius: 999,
+                              transform: `scaleX(${Math.max(0, Math.min(1, m.mastery_pct / 100))})`,
+                              transformOrigin: 'left',
+                              transition: 'transform 320ms var(--ease-out-expo)',
                             }}
                           />
                         </div>

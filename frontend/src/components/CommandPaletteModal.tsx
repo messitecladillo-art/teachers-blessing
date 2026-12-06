@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { ArtifactItem, CourseRecord, HkRoute, HomeTab, PedagogyTopic, TeachTab, TutorSubTab } from '../types';
+import { useAnimatedPresence } from '../utils/motion';
+import { MathText } from './MathText';
 import {
   IconCloseX,
   IconCommandK,
@@ -78,6 +80,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onApplyPedagogyToPpt,
 }) => {
   const [query, setQuery] = useState('');
+  const { mounted, phase } = useAnimatedPresence(open);
   const [topics, setTopics] = useState<PedagogyTopic[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const itemRefs = useRef<Record<number, HTMLElement | null>>({});
@@ -269,7 +272,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
   }, [safeIndex]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const cmdOffset = 0;
   const courseOffset = cmdOffset + matchedCmds.length;
@@ -300,9 +303,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose} data-testid="command-palette-modal">
+    <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="command-palette-modal">
       <div
-        className="modal-panel"
+        className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
         aria-label="全局搜索与快速跳转"
@@ -323,7 +326,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             autoFocus
             className="input"
             style={{ border: 'none', boxShadow: 'none', padding: '4px 0', fontSize: 14 }}
-            placeholder="搜索页面路由、课程与讲次、学科专题或导出文件（↑↓ 选择，Enter 跳转）…"
+            placeholder="搜索功能页面、课程与讲次、学科专题或已保存文件（↑↓ 选择，Enter 跳转）…"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -345,7 +348,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}
               >
                 <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-secondary)', marginBottom: 6 }}>
-                  未找到与「{query.trim()}」匹配的路由、课程讲次、专题或文件
+                  未找到与「{query.trim()}」匹配的功能、课程讲次、专题或文件
                 </div>
                 <div style={{ fontSize: 12 }}>请尝试更换搜索词，或按 Esc 关闭面板</div>
               </div>
@@ -479,7 +482,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         >
                           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
                             <IconCompassBook size={13} color="var(--accent)" />
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <MathText inline text={t.title} />
+                            </span>
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                             {t.intuition_models[0]?.name} · {t.subject}
@@ -504,7 +509,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                               onClose();
                             }}
                           >
-                            <IconSlideDeck size={12} /> PPT
+                            <IconSlideDeck size={12} /> 转为课件
                           </button>
                         </div>
                       </div>
@@ -517,7 +522,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             {matchedArts.length > 0 && (
               <div>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, paddingLeft: 4 }}>
-                  本地已编译产出物（{matchedArts.length}）
+                  已保存的文件（{matchedArts.length}）
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {matchedArts.map((a, i) => {

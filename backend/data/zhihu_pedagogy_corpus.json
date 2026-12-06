@@ -506,7 +506,7 @@
       "3. 齐次化破定点定值：平移坐标原点到曲线上已知点，构造关于 y/x 的一元二次方程直取斜率和积。",
       "4. 导数三大黄金同构母函数：xe^x ↔ x ln x、e^x/x、x + ln x。"
     ],
-    "micro_teaching_hook": "“做解析几何大题最怕一头扎进求根公式的泥潭里出不来。高手算圆锥曲线靠的不是硬算力，而是‘设了就不求’的整体打包艺术。”",
+    "micro_teaching_hook": "“做解析几何大题最怕一头扎进求根公式的泥潭里出不来。高手算圆锥曲线靠的不是蛮算，而是‘设了就不求’的整体打包艺术。”",
     "pitfalls_and_counterexamples": [
       "陷阱1（点差法忘检验直线在曲线内）：点差法是必要条件，求出斜率后必须验证直线确实与椭圆相交（Δ>0）。",
       "陷阱2（同构定义域不一致）：把 x 写成 e^{ln x} 时忽略必须保证 x > 0。",
@@ -2710,9 +2710,9 @@
     ],
     "teaching_flow": [
       "1. 当场体验：闪现 12 个乱序随机字母 2 秒钟 vs 把同样字母按 `CCTV-NBA-VIP` 顺序排开记忆实验。",
-      "2. 拆分教师讲台三大负荷：内在知识难度、外在废话干扰（PPT 乱放炫酷花哨装饰消耗宝贵桌位！）、关联建构投入。",
+      "2. 拆分教师讲台三大负荷：内在知识难度、外在废话干扰（课件 乱放炫酷花哨装饰消耗宝贵桌位！）、关联建构投入。",
       "3. 教学设计三条军规：图文紧贴减少眼球跨距扫视（Split-Attention）；先给范例填空渐进撤架；课末留 2 分钟无提示微测提取。",
-      "4. 本工作台 7 日复习计划 .ics 定时推送背后的科学依据：第 1、2、4、7 天恰好卡在遗忘衰减陡坡上拉起强度。"
+      "4. 本工作台 7 日复习计划 系统日历 定时推送背后的科学依据：第 1、2、4、7 天恰好卡在遗忘衰减陡坡上拉起强度。"
     ],
     "micro_teaching_hook": "“为什么有的老师做完满页塞爆三千字的精美动态 PPT，学生下课却一脸茫然？因为人的思考桌面一共只有 4 个小小托盘，全被花哨装饰占满了。”",
     "pitfalls_and_counterexamples": [
@@ -2733,7 +2733,7 @@
       },
       {
         "step": "跨界迁移",
-        "question": "认知心理学中的“组块压缩与注意力瓶颈”，与计算机 CPU 的 L1 高速缓存（Cache Line）及大模型 KV-Cache 上下文窗口优化有什么本质共通？",
+        "question": "认知心理学中的“组块压缩与注意力瓶颈”，与计算机 CPU 的 L1 高速缓存（Cache Line）及大模型 上下文容量 上下文窗口优化有什么本质共通？",
         "insight": "都在用最小且极高带宽的工作暂存区承接最精简、最有语义密度的关键指针表，将海量细节卸至慢速外存。"
       }
     ],
@@ -2804,7 +2804,7 @@
       },
       {
         "step": "跨界迁移",
-        "question": "教育学“最近发展区与脚手架撤退”，与大模型提示工程里的思维链（CoT）逐步引导及认知心理学的学徒制有何异同？",
+        "question": "教育学“最近发展区与脚手架撤退”，与大模型提示工程里的分步推理线索逐步引导及认知心理学的学徒制有何异同？",
         "insight": "本质都在人类/智能体的当前已知基座边界上建立精准可跨越的小阶梯。"
       }
     ],
@@ -2852,7 +2852,7 @@
       }
     ],
     "teaching_flow": [
-      "1. 校准痛点：两份同主题跨学科“生态城市报告”，如何让评委既不只看 PPT 排版美观，又能抓出谁算错了水文负荷？",
+      "1. 校准痛点：两份同主题跨学科“生态城市报告”，如何让评委既不只看 课件 排版美观，又能抓出谁算错了水文负荷？",
       "2. 拆解表现性评估三大柱：学科核心准确度（真实硬核性）+ 跨学科机制串联深度 + 证据反思修正迭代痕。",
       "3. 实操改写空洞指标：把“创意很好”、“表达清楚”精准转写成含阈值指标的可观测等级。",
       "4. 与传统纸笔测验双向细目表的协同：基础概念用双向细目组卷过关，高阶创造力靠 Rubric 增值评价。"
@@ -3224,7 +3224,7 @@
     "domain_id": "math",
     "domain_name": "数理与逻辑科学",
     "branch": "离散数学与运筹优化",
-    "title": "对称群 $ 轮换分解与奇偶置换（交错群 $）",
+    "title": "对称群 $S_n$ 轮换分解与奇偶置换（交错群 $A_n$）",
     "subject": "抽象代数 · 群论",
     "grade_level": "大学数学/师范",
     "bloom_level": "分析与论证",
@@ -3303,7 +3303,7 @@
     "domain_id": "math",
     "domain_name": "数理与逻辑科学",
     "branch": "离散数学与运筹优化",
-    "title": "陪集分解、拉格朗日定理与商群 /N$ 良定义条件",
+    "title": "陪集分解、拉格朗日定理与商群 $G/N$ 良定义条件",
     "subject": "抽象代数 · 群论",
     "grade_level": "大学数学/师范",
     "bloom_level": "综合与证明",
@@ -3459,12 +3459,12 @@
     "domain_id": "math",
     "domain_name": "数理与逻辑科学",
     "branch": "线性代数与空间几何",
-    "title": "理想、商环 /I$、整环分式域与中国剩余定理",
+    "title": "理想、商环 $R/I$、整环分式域与中国剩余定理",
     "subject": "抽象代数 · 环与域",
     "grade_level": "大学数学/师范",
     "bloom_level": "迁移与综合",
     "curriculum_standard": "高校数学类专业核心课标 · 近世代数",
-    "core_formula_latex": "/I \\cong \\prod_{k=1}^m R/I_k\\quad (I_j+I_k=R,\\; I=\\bigcap_{k=1}^m I_k)$",
+    "core_formula_latex": "$R/I \\cong \\prod_{k=1}^m R/I_k\\quad (I_j+I_k=R,\\; I=\\bigcap_{k=1}^m I_k)$",
     "keywords": [
       "理想",
       "零因子",
@@ -3691,7 +3691,7 @@
     "grade_level": "大学数学/工科",
     "bloom_level": "综合与计算",
     "curriculum_standard": "高等数学工科/理科 · 复分析",
-    "core_formula_latex": "(z)=\\sum_{n=-\\infty}^{+\\infty}c_n(z-z_0)^n,\\qquad \\oint_C f(z)\\,dz = 2\\pi i \\sum \\mathrm{Res}(f,z_k)$",
+    "core_formula_latex": "$f(z)=\\sum_{n=-\\infty}^{+\\infty}c_n(z-z_0)^n,\\qquad \\oint_C f(z)\\,dz = 2\\pi i \\sum \\mathrm{Res}(f,z_k)$",
     "keywords": [
       "柯西积分",
       "洛朗级数",
@@ -3767,7 +3767,7 @@
     "grade_level": "高中/大学通识",
     "bloom_level": "建模与推理",
     "curriculum_standard": "大学科学通识 / 高中物理必修二",
-    "core_formula_latex": "^2 / a^3 = \\frac{4\\pi^2}{G(M+m)},\\qquad \\Delta F_{\\text{tidal}} \\propto \\frac{GMmR}{r^3}$",
+    "core_formula_latex": "$T^2 / a^3 = \\frac{4\\pi^2}{G(M+m)},\\qquad \\Delta F_{\\text{tidal}} \\propto \\frac{GMmR}{r^3}$",
     "keywords": [
       "行星科学",
       "开普勒定律",
@@ -3846,7 +3846,7 @@
     "grade_level": "高中/大学通识",
     "bloom_level": "综合与人文耦合",
     "curriculum_standard": "大学科学通识 / 高中物理·地理",
-    "core_formula_latex": "(\\mathrm{pc})=\\frac{1}{p('')},\\qquad m - M = 5\\lg\\left(\\frac{d}{10\\,\\mathrm{pc}}\\right),\\qquad v = H_0 d$",
+    "core_formula_latex": "$d(\\mathrm{pc})=\\frac{1}{p('')},\\qquad m - M = 5\\lg\\left(\\frac{d}{10\\,\\mathrm{pc}}\\right),\\qquad v = H_0 d$",
     "keywords": [
       "量天尺",
       "三角视差",

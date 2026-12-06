@@ -4,6 +4,7 @@ import { CourseLecture, CourseRecord, LectureMastery, SourceDocMeta } from '../t
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
+import { useAnimatedPresence } from '../utils/motion';
 
 interface HkCourseSpaceViewProps {
   course: CourseRecord;
@@ -51,8 +52,14 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
   // Quick lecture quiz drawer/modal state
   const [quizLecture, setQuizLecture] = useState<CourseLecture | null>(null);
+  const [cachedQuizLecture, setCachedQuizLecture] = useState<CourseLecture | null>(null);
+  const { mounted: quizMounted, phase: quizPhase } = useAnimatedPresence(Boolean(quizLecture));
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [quizSubmitted, setQuizSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (quizLecture) setCachedQuizLecture(quizLecture);
+  }, [quizLecture]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -326,29 +333,36 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         )}
 
         {/* Panel Switcher: 单元 | 资料 | 练习 */}
-        <div style={{ borderTop: '1px solid #eef0f3', paddingTop: 12 }}>
-          <div style={{ fontSize: 11.5, color: '#9ca3af', fontWeight: 600, marginBottom: 8 }}>面板</div>
-          <div className="seg-switch" style={{ width: '100%' }}>
+        <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 12 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', fontWeight: 600, marginBottom: 8 }}>面板</div>
+          <div
+            className="hk-segmented"
+            style={{
+              width: '100%',
+              '--seg-count': 3,
+              '--seg-index': leftTab === 'units' ? 0 : leftTab === 'materials' ? 1 : 2,
+            } as React.CSSProperties}
+          >
             <button
               type="button"
-              className={`seg-switch-btn ${leftTab === 'units' ? 'active' : ''}`}
-              style={{ flex: 1 }}
+              className={`hk-segmented-btn ${leftTab === 'units' ? 'active' : ''}`}
+              style={{ padding: '6px 8px', fontSize: 12.5 }}
               onClick={() => setLeftTab('units')}
             >
               单元
             </button>
             <button
               type="button"
-              className={`seg-switch-btn ${leftTab === 'materials' ? 'active' : ''}`}
-              style={{ flex: 1 }}
+              className={`hk-segmented-btn ${leftTab === 'materials' ? 'active' : ''}`}
+              style={{ padding: '6px 8px', fontSize: 12.5 }}
               onClick={() => setLeftTab('materials')}
             >
               资料
             </button>
             <button
               type="button"
-              className={`seg-switch-btn ${leftTab === 'practice' ? 'active' : ''}`}
-              style={{ flex: 1 }}
+              className={`hk-segmented-btn ${leftTab === 'practice' ? 'active' : ''}`}
+              style={{ padding: '6px 8px', fontSize: 12.5 }}
               onClick={() => setLeftTab('practice')}
             >
               练习
@@ -520,8 +534,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         {/* Upload Expand Drop Card */}
         <div
           style={{
-            background: '#ffffff',
-            border: '1px solid #e6e8ec',
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
             borderRadius: 18,
             padding: '14px 18px',
             boxShadow: 'var(--shadow-paper)',
@@ -538,8 +552,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           >
             <HkUploadBadge size={52} />
             <div>
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#181a1f' }}>上传材料，扩展这门课程</div>
-              <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 2 }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>上传材料，扩展这门课程</div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                 点击上传讲义文档，或右侧输入想要补充的章节主题
               </div>
             </div>
@@ -612,7 +626,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               <button
                 type="button"
                 className="hk-pill-control"
-                style={{ background: '#ffffff' }}
+                style={{ background: 'var(--bg-elevated)' }}
                 onClick={() => onOpenWhiteboard(nextStepTarget.lecture.id)}
               >
                 <span>▶</span>
@@ -630,7 +644,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#3b4f7d' }}>第 {activeUnit.unit_index} 单元</div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>第 {activeUnit.unit_index} 单元</div>
                 <h2 style={{ margin: '2px 0 0', fontSize: 20, fontWeight: 700 }}>{activeUnit.title}</h2>
               </div>
               <button type="button" className="btn btn-surface btn-sm" onClick={onOpenCheatsheet}>
@@ -644,8 +658,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 <div
                   key={lec.id}
                   style={{
-                    background: '#ffffff',
-                    border: '1px solid #e6e8ec',
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
                     borderRadius: 18,
                     padding: '18px 20px',
                     boxShadow: 'var(--shadow-paper)',
@@ -656,10 +670,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                     <div>
-                      <div style={{ fontSize: 16.5, fontWeight: 700, color: '#181a1f' }}>
+                      <div style={{ fontSize: 16.5, fontWeight: 700, color: 'var(--ink-primary)' }}>
                         讲次 {lIdx + 1}：{lec.title}
                       </div>
-                      <div style={{ fontSize: 13.5, color: '#6b7280', marginTop: 4, lineHeight: 1.55 }}>
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.55 }}>
                         <MathText text={lec.summary} />
                       </div>
                     </div>
@@ -677,7 +691,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                   {/* Action Sub-row inside lecture card */}
                   <div
                     style={{
-                      borderTop: '1px solid #eef0f3',
+                      borderTop: '1px solid var(--border-hairline)',
                       paddingTop: 12,
                       display: 'flex',
                       alignItems: 'center',
@@ -687,7 +701,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 13.5, fontWeight: 600, color: '#181a1f' }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)' }}>
                         {lec.duration_min} 分钟 · {lec.board_pages?.length || 1} 页板书
                       </span>
                       {isNext && (
@@ -734,26 +748,26 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       </section>
 
       {/* Inline Quick Quiz Modal */}
-      {quizLecture && (
-        <div className="modal-backdrop" onClick={() => setQuizLecture(null)}>
-          <div className="modal-panel" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+      {quizMounted && cachedQuizLecture && (
+        <div className={`modal-backdrop ${quizPhase}`} onClick={() => setQuizLecture(null)}>
+          <div className={`modal-panel ${quizPhase}`} style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div>
                 <span className="badge badge-info">随堂微测</span>
-                <h2 style={{ margin: '6px 0 0', fontSize: 19 }}>{quizLecture.title}</h2>
+                <h2 style={{ margin: '6px 0 0', fontSize: 19 }}>{cachedQuizLecture.title}</h2>
               </div>
               <button type="button" className="hk-collapse-btn" aria-label="关闭随堂微测" onClick={() => setQuizLecture(null)}>
                 ✕
               </button>
             </div>
 
-            {!quizLecture.quiz_items || quizLecture.quiz_items.length === 0 ? (
-              <div style={{ padding: '16px 0', color: '#6b7280', fontSize: 13.5 }}>
+            {!cachedQuizLecture.quiz_items || cachedQuizLecture.quiz_items.length === 0 ? (
+              <div style={{ padding: '16px 0', color: 'var(--ink-muted)', fontSize: 13.5 }}>
                 本讲暂无预置随堂小题，你可以去左栏「练习」打开整卷测试，或点击右上获取专题变式题。
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {quizLecture.quiz_items.map((q, qi) => (
+                {cachedQuizLecture.quiz_items.map((q, qi) => (
                   <div key={q.id} className="card-compact">
                     <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>
                       <MathText text={`${qi + 1}. ${q.question}`} />

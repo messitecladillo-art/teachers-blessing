@@ -28,6 +28,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
   const [newTaskMinutes, setNewTaskMinutes] = useState(30);
   const [addingTask, setAddingTask] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
   const [planTopic, setPlanTopic] = useState('导数单调性与含参极值');
 
   const loadFeed = async () => {
@@ -201,10 +202,10 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
               </span>
               <span className="badge badge-info">{selectedIso === formatIsoDate(today.getFullYear(), today.getMonth(), today.getDate()) ? '今天' : selectedIso}</span>
             </div>
-            <div className="mono-num" style={{ fontSize: 40, fontWeight: 800, color: '#181a1f', lineHeight: 1.1 }}>
+            <div className="mono-num" style={{ fontSize: 40, fontWeight: 800, color: 'var(--ink-primary)', lineHeight: 1.1 }}>
               {selectedDay}
             </div>
-            <div style={{ fontSize: 13, color: '#6b7280', marginTop: 4 }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 4 }}>
               周{WEEKDAYS_SHORT[new Date(viewYear, viewMonth, selectedDay).getDay()]}，{viewMonth + 1}月 {selectedDay}日
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
@@ -292,23 +293,47 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                         {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      title="删除待办"
-                      aria-label="删除待办"
-                      onClick={() => handleDeleteTask(tk.id)}
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: '#9ca3af',
-                        cursor: 'pointer',
-                        fontSize: 13,
-                        lineHeight: 1,
-                        padding: '2px 4px',
-                      }}
-                    >
-                      ×
-                    </button>
+                    {confirmDeleteTaskId === tk.id ? (
+                      <span className="hk-inline-confirm">
+                        <button
+                          type="button"
+                          className="btn btn-danger-soft btn-sm"
+                          style={{ padding: '1px 7px', fontSize: 11 }}
+                          onClick={() => {
+                            setConfirmDeleteTaskId(null);
+                            void handleDeleteTask(tk.id);
+                          }}
+                        >
+                          删除
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '1px 6px', fontSize: 11 }}
+                          onClick={() => setConfirmDeleteTaskId(null)}
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        title="删除待办"
+                        aria-label="删除待办"
+                        onClick={() => setConfirmDeleteTaskId(tk.id)}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--ink-faint)',
+                          cursor: 'pointer',
+                          fontSize: 14,
+                          lineHeight: 1,
+                          padding: '2px 5px',
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -367,7 +392,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({ onStartR
                   className="btn btn-surface btn-sm"
                   style={{ textDecoration: 'none' }}
                 >
-                  导出日历 .ics
+                  添加到系统日历
                 </a>
               )}
             </div>

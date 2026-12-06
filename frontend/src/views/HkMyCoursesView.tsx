@@ -131,7 +131,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
         <div style={{ position: 'relative', minWidth: 250, flex: '0 1 320px' }}>
           <input
             className="input"
-            style={{ borderRadius: 999, paddingLeft: 16, height: 38, background: '#ffffff' }}
+            style={{ borderRadius: 999, paddingLeft: 16, height: 38, background: 'var(--bg-paper)' }}
             placeholder="搜索课程..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -187,8 +187,8 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                   <div className="hk-ticket-main" onClick={() => onOpenCourseSpace(c.id)}>
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 11.5, color: '#9ca3af', marginBottom: 4 }}>课程名称</div>
-                        <div style={{ fontSize: 18, fontWeight: 700, color: '#181a1f', lineHeight: 1.3 }}>{c.title}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginBottom: 4 }}>课程名称</div>
+                        <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.3 }}>{c.title}</div>
                       </div>
                       <div
                         style={{ position: 'relative' }}
@@ -277,24 +277,26 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 12.5 }}>
                       <div>
-                        <div style={{ color: '#9ca3af', fontSize: 11.5 }}>来源</div>
-                        <div style={{ color: '#374151', fontWeight: 600, marginTop: 2 }}>{c.curator}</div>
+                        <div style={{ color: 'var(--ink-faint)', fontSize: 11.5 }}>来源</div>
+                        <div style={{ color: 'var(--ink-secondary)', fontWeight: 600, marginTop: 2 }}>{c.curator}</div>
                       </div>
                       <div>
-                        <div style={{ color: '#9ca3af', fontSize: 11.5 }}>添加日期</div>
-                        <div style={{ color: '#374151', fontWeight: 600, marginTop: 2 }}>{formatDateZh(c.created_at)}</div>
+                        <div style={{ color: 'var(--ink-faint)', fontSize: 11.5 }}>添加日期</div>
+                        <div style={{ color: 'var(--ink-secondary)', fontWeight: 600, marginTop: 2 }}>{formatDateZh(c.created_at)}</div>
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div style={{ flex: 1, height: 6, background: '#eef0f3', borderRadius: 999, overflow: 'hidden' }}>
+                      <div style={{ flex: 1, height: 6, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden' }}>
                         <div
                           style={{
-                            width: `${c.progress_pct}%`,
+                            width: '100%',
                             height: '100%',
-                            background: c.progress_pct >= 95 ? '#16a34a' : '#3b4f7d',
+                            background: c.progress_pct >= 95 ? '#16a34a' : 'var(--accent)',
                             borderRadius: 999,
-                            transition: 'width 0.3s ease',
+                            transformOrigin: 'left center',
+                            transform: `scaleX(${Math.min(1, Math.max(0, c.progress_pct / 100))})`,
+                            transition: 'transform 0.32s var(--ease-out-expo)',
                           }}
                         />
                       </div>
@@ -316,24 +318,24 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                       <>
                         <div>
                           <span className="badge badge-verified">已完成全部讲次</span>
-                          <div style={{ fontSize: 14.5, fontWeight: 700, color: '#181a1f', marginTop: 8, lineHeight: 1.4 }}>
+                          <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)', marginTop: 8, lineHeight: 1.4 }}>
                             课程已全数掌握，可复盘板书或打印速查表
                           </div>
                         </div>
-                        <div style={{ fontSize: 12, color: '#166534', fontWeight: 600 }}>复盘白板课堂 →</div>
+                        <div style={{ fontSize: 12, color: 'var(--success)', fontWeight: 600 }}>复盘白板课堂 →</div>
                       </>
                     ) : (
                       <>
                         <div>
-                          <div style={{ fontSize: 11.5, color: '#9ca3af', marginBottom: 6 }}>接下来</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginBottom: 6 }}>接下来</div>
                           <span className="hk-badge-lecture">
-                            {c.next_lecture?.kind === 'quiz' ? '测验' : '讲座'}
+                            {c.next_lecture?.kind === 'quiz' ? '测验' : '精讲'}
                           </span>
-                          <div style={{ fontSize: 14.5, fontWeight: 700, color: '#181a1f', marginTop: 8, lineHeight: 1.4 }}>
+                          <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)', marginTop: 8, lineHeight: 1.4 }}>
                             {c.next_lecture?.title || '进入课程大纲'}
                           </div>
                         </div>
-                        <div style={{ fontSize: 12, color: '#3b4f7d', fontWeight: 600 }}>进入白板课堂 →</div>
+                        <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>进入白板课堂 →</div>
                       </>
                     )}
                   </div>
@@ -350,7 +352,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
               <span style={{ fontSize: 12.5, color: '#6b7280', fontWeight: 600 }}>本周</span>
               <HkIcon name="calendar" size={16} />
             </div>
-            <div style={{ fontSize: 22, fontWeight: 700, color: '#181a1f' }}>
+            <div className="tabular-nums" style={{ fontSize: 22, fontWeight: 700, color: 'var(--ink-primary)' }}>
               已学 {weeklyTracker?.total_sessions ?? 0} 个学习单元
             </div>
             <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 4, lineHeight: 1.5 }}>
@@ -392,10 +394,10 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                     )
                   }
                 >
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#181a1f' }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>
                     {weeklyTracker.continue_learning.course_title}
                   </div>
-                  <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 3 }}>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
                     下一讲：{weeklyTracker.continue_learning.lecture_title}
                   </div>
                 </button>
@@ -410,10 +412,10 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
             onClick={onOpenMarketplace}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: 16, fontWeight: 700, color: '#181a1f' }}>课程集市</span>
-              <span style={{ fontSize: 12.5, fontWeight: 600, color: '#3b4f7d' }}>查看更多 ↗</span>
+              <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)' }}>课程集市</span>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--accent)' }}>查看更多 ↗</span>
             </div>
-            <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.5 }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
               浏览知学教研组整理的各学科示范专题，一键加入我的课程。
             </div>
           </button>

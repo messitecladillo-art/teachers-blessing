@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from 'react';
+
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function smoothScrollBehavior(): ScrollBehavior {
+  return prefersReducedMotion() ? 'auto' : 'smooth';
+}
+
+let activeModalLocks = 0;
+let savedBodyOverflow = '';
+
+function lockBodyScroll(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  if (activeModalLocks === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  activeModalLocks += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeModalLocks = Math.max(0, activeModalLocks - 1);
+    if (activeModalLocks === 0 && typeof document !== 'undefined') {
+      document.body.style.overflow = savedBodyOverflow;
+    }
+  };
+}
+
+/**
+ * Symmetric two-phase presence hook for Modals, Drawers, and Popovers.
+ * Ensures elements animate smoothly BOTH on entrance and on dismissal.
+ */
+export function useAnimatedPresence(
+  open: boolean,
+  exitDurationMs = 170,
+  lockScroll = true
+): { mounted: boolean; phase: 'enter' | 'leave' } {
+  const [mounted, setMounted] = useState(open);
+  const [phase, setPhase] = useState<'enter' | 'leave'>(open ? 'enter' : 'leave');
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      if (prefersReducedMotion()) {
+        setPhase('enter');
+        return;
+      }
+      // Double rAF guarantees initial CSS frame commits before transitioning to 'enter'
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setPhase('enter');
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    setPhase('leave');
+    if (prefersReducedMotion()) {
+      setMounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setMounted(false);
+    }, exitDurationMs);
+    return () => window.clearTimeout(timer);
+  }, [open, exitDurationMs]);
+
+  useEffect(() => {
+    if (!mounted || !lockScroll) return;
+    return lockBodyScroll();
+  }, [mounted, lockScroll]);
+
+  return { mounted, phase };
+}
+
+/**
+ * Smooth exponential-ease-out numeric counter for credits, scores, and counts.
+ * Respects prefers-reduced-motion and avoids layout jitter when paired with tabular-nums.
+ */
+export function useAnimatedNumber(target: number, durationMs = 360): { value: number; pulsing: boolean } {
+  const safeTarget = Number.isFinite(target) ? target : 0;
+  const [display, setDisplay] = useState<number>(safeTarget);
+  const [pulsing, setPulsing] = useState(false);
+  const prevTargetRef = useRef<number>(safeTarget);
+  const currentValRef = useRef<number>(safeTarget);
+
+  useEffect(() => {
+    const from = currentValRef.current;
+    const to = safeTarget;
+    if (from === to) return;
+
+    const changed = prevTargetRef.current !== to;
+    prevTargetRef.current = to;
+
+    if (prefersReducedMotion()) {
+      currentValRef.current = to;
+      setDisplay(to);
+      return;
+    }
+
+    if (changed) {
+      setPulsing(true);
+    }
+
+    const startTime = performance.now();
+    let rafId = 0;
+    const isInt = Number.isInteger(to) && Number.isInteger(from);
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      // Apple-style exponential ease-out
+      const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+      const nextRaw = from + (to - from) * eased;
+      const nextVal = isInt ? Math.round(nextRaw) : Math.round(nextRaw * 10) / 10;
+      currentValRef.current = nextVal;
+      setDisplay(nextVal);
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        currentValRef.current = to;
+        setDisplay(to);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    const pulseTimer = window.setTimeout(() => setPulsing(false), 260);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(pulseTimer);
+    };
+  }, [safeTarget, durationMs]);
+
+  return { value: display, pulsing };
+}
+
+/**
+ * Scrubs any residual backend/cached technical stack names from user-facing labels.
+ */
+export function cleanUserFacingText(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return raw
+    .replace(/OmniEdu-Pro|OmniEdu|Omni-Edu/gi, '智能导学')
+    .replace(/DeepSeek/gi, '深度备课')
+    .replace(/×\s*SymPy\s*已核验|SymPy\s*符号验算|SymPy\s*算式验算|SymPy/gi, '推导与计算')
+    .replace(/ErrorRadar/gi, '草稿诊断')
+    .replace(/MathFish\s*课标锚定|MathFish/gi, '前后知识串联')
+    .replace(/ReAct\s*/gi, '')
+    .replace(/DAG\s*/gi, '')
+    .replace(/（parallel_group=\d+）|\(parallel_group=\d+\)/gi, '')
+    .replace(/算力积分/g, '学习积分')
+    .replace(/算力加油包/g, '积分加油包')
+    .replace(/算力/g, '学习')
+    .trim();
+}
+
+export type ThemePreference = 'light' | 'dark' | 'system';
+const THEME_STORAGE_KEY = 'eduforge_theme_pref_v1';
+
+export function getSavedThemePreference(): ThemePreference {
+  if (typeof window === 'undefined' || !window.localStorage) return 'light';
+  const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+  if (raw === 'dark' || raw === 'light' || raw === 'system') return raw;
+  return 'light';
+}
+
+export function applyThemePreference(pref: ThemePreference): 'light' | 'dark' {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.setItem(THEME_STORAGE_KEY, pref);
+  }
+  const sysDark =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const resolved: 'light' | 'dark' = pref === 'system' ? (sysDark ? 'dark' : 'light') : pref;
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    const prev = root.dataset.theme;
+    if (prev && prev !== resolved) {
+      root.dataset.themeSwitching = '1';
+      root.dataset.theme = resolved;
+      void root.offsetHeight;
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            delete root.dataset.themeSwitching;
+          });
+        });
+      } else {
+        delete root.dataset.themeSwitching;
+      }
+    } else {
+      root.dataset.theme = resolved;
+    }
+  }
+  return resolved;
+}

@@ -21,7 +21,7 @@ from engines.ppt_bridge import compile_ppt_project
 from engines.question_bank_engine import assemble_from_bank
 from engines.source_ingestor import convert_uploaded_source_to_markdown
 
-SHOWCASE_VERSION = "v6.5"
+SHOWCASE_VERSION = "v7.0"
 
 
 def ensure_showcase_data() -> None:
@@ -478,7 +478,7 @@ def ensure_showcase_data() -> None:
             (
                 rep_id,
                 ana_record["title"],
-                "高二导数单元测验_48人示范.csv",
+                "高二导数单元测验_48人示范",
                 json.dumps(stats, ensure_ascii=False),
                 json.dumps(ai_narrative, ensure_ascii=False),
                 json.dumps({k: v for k, v in desens.items() if k != "masked_csv"}, ensure_ascii=False),
@@ -517,7 +517,7 @@ def ensure_showcase_data() -> None:
             {
                 "phase": "二、跨界数学化推演（15分钟）",
                 "duration": "15 分钟",
-                "teacher_activity": "把 $N'(t)=rN(1-N/K)$ 类比为“生育引擎×环境刹车”，引导学生用初中抛物线顶点一秒求得增速峰值 $K/2$。",
+                "teacher_activity": "把 $N'(t)=rN(1-N/K)$ 类比为“自然增长动力×环境阻力刹车”，引导学生用初中抛物线顶点一秒求得增速峰值 $K/2$。",
                 "student_activity": "在交互实验画板拖动 $r$ 与 $K$ 滑块，实测验证导数曲线峰顶精准落在 $N=K/2$ 处。",
                 "design_intent": "实现符号代数、生物学概念与动态可视化的三重互证。",
             },
@@ -638,7 +638,7 @@ def ensure_showcase_data() -> None:
         "verification_checklist": [
             "文本引文严格核对中华书局通行本原文。",
             "历史年代（元丰五年壬戌之秋七月既望）编年无误。",
-            "已提供文史哲跨学科对比讨论脚手架。",
+            "已提供文史哲跨学科对比讨论引导提纲。",
         ],
     }
     les_hum_docx = compile_lesson_docx({**les_hum_data, "edit_count": 0}, les_hum_id)

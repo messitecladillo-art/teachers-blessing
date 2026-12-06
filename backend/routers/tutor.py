@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import call_llm, extract_json_payload, stream_llm
+from core.llm_gateway import call_llm, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.credits_engine import consume_action_credits
 from engines.docx_compiler import compile_study_plan_ics_and_docx
@@ -173,18 +173,16 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
     effective_question = (req.question or "").strip() or "请结合上传的题目/手写草稿图片识别题干、定位第一步错误并完成分步导学与算式验算。"
     effective_task_id = req.pedagogical_task
     if effective_task_id == "standard" and (req.student_attempt.strip() or valid_imgs):
-        # Default to ErrorRadar first-error preservation diagnosis when student work/image is supplied
-        if req.student_attempt.strip():
-            effective_task_id = "diagnose_and_correct"
+        effective_task_id = "diagnose_and_correct"
     task_spec = get_omniedu_task_spec(effective_task_id)
 
     async def event_gen():
         t0 = time.time()
-        cred_check = consume_action_credits("tutor_solve", f"导学解答：{effective_question[:18]}")
+        cred_check = consume_action_credits("tutor_solve", f"分步答疑：{effective_question[:18]}")
         if not cred_check.get("ok"):
-            yield sse_event("error", {"message": str(cred_check.get("message") or "算力积分不足")})
+            yield sse_event("error", {"message": str(cred_check.get("message") or "学习积分不足")})
             return
-        stage_prefix = "正在识别配图/手写草稿并审题…" if valid_imgs else f"正在按「{task_spec['label']}」协议审题推演…"
+        stage_prefix = "正在识别配图与手写草稿…" if valid_imgs else f"正在按「{task_spec['label']}」梳理思路…"
         yield sse_event("stage", {"stage": "analyzing", "message": stage_prefix})
 
         pedagogy_matches = retrieve_pedagogy_insights(
@@ -201,8 +199,8 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
             f"学科：{req.subject}\n"
             f"{domain_line}"
             f"学段：{req.grade_level}\n"
-            f"辅导模式：{'先启发后全解' if req.mode == 'progressive' else '知识点系统串讲与拆解'}\n"
-            f"OmniEdu 微指令协议：{task_spec['id']} — {task_spec['zh_directive']}\n"
+            f"辅导节奏：{'先启发后全解' if req.mode == 'progressive' else '知识点系统串讲与拆解'}\n"
+            f"点拨要求：{task_spec['zh_directive']}\n"
             f"题目或问题：\n{effective_question}\n"
         )
         if valid_imgs:
@@ -274,7 +272,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
                     subject=req.subject,
                     grade_level=req.grade_level,
                     correct=False,
-                    mistake_note=diag_text[:100] or req.student_attempt[:80] or "多模态草稿错因诊断",
+                    mistake_note=diag_text[:100] or req.student_attempt[:80] or "手写草稿错因诊断",
                 )
 
             plot_data = None
@@ -322,7 +320,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
             )
         except Exception as exc:
             log_telemetry("tutor", "solve_error", verified_ok=False, meta={"error": str(exc)})
-            yield sse_event("error", {"message": f"推理或核验遇到异常：{exc}"})
+            yield sse_event("error", {"message": f"解题分析遇到异常：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -502,11 +500,11 @@ async def tutor_followup_turn(req: TutorFollowupRequest) -> dict[str, Any]:
         f"学科：{req.subject}\n"
         f"原问题：{q_ctx}\n"
         f"既有解析摘要：{s_ctx[:2400]}\n"
-        f"辅导微指令协议：{task_spec['zh_directive']}\n"
+        f"点拨要求：{task_spec['zh_directive']}\n"
         + ("\n既往追问记录：\n" + "\n".join(history_lines) if history_lines else "")
         + (f"\n{mem_ctx}" if mem_ctx else "")
         + f"{expr_note}\n\n学生最新追问：{req.followup_question.strip()}\n"
-        "请用平实清晰的简体中文回答（公式用 `$...$`），严格遵循上述辅导微指令协议的长度与反剧透边界。"
+        "请用平实清晰的简体中文回答（公式用 `$...$`），严格遵循上述点拨要求的长度与不剧透边界，不得提及任何模型或技术名词。"
     )
     answer_text, _ = await call_llm(
         system_prompt=(
@@ -593,7 +591,7 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
     ics_path, docx_path = compile_study_plan_ics_and_docx(plan_id, req.title, req.goal, days)
     ics_art = upsert_artifact(
         None,
-        title=f"{req.title} · 7日复习日历 (.ics)",
+        title=f"{req.title} · 7日复习日历",
         category="ics",
         module="tutor",
         filename=ics_path.name,
@@ -604,7 +602,7 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
     )
     docx_art = upsert_artifact(
         None,
-        title=f"{req.title} · 7日复习打卡表 (.docx)",
+        title=f"{req.title} · 7日复习打卡表",
         category="docx_lesson",
         module="tutor",
         filename=docx_path.name,

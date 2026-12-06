@@ -29,6 +29,22 @@ class LLMGatewayError(RuntimeError):
     """Raised when the upstream LLM request fails."""
 
 
+_RAW_TECH_ERR_RE = re.compile(
+    r"(Traceback|httpx\.|httpcore\.|ConnectError|ReadTimeout|ValidationError|KeyError|ValueError|"
+    r"TypeError|AttributeError|JSONDecodeError|OperationalError|sqlite3|SymPy|OpenAI|Anthropic|"
+    r"PPT Master|ppt-master|OmniEdu|DeepSeek|vLLM|SGLang|File \")",
+    re.IGNORECASE,
+)
+
+
+def sanitize_user_error(exc: BaseException | str, fallback: str = "生成服务响应超时或格式异常，请稍后重试") -> str:
+    """Convert raw backend exceptions into clean, non-technical Chinese messages."""
+    raw = str(exc or "").strip()
+    if not raw or _RAW_TECH_ERR_RE.search(raw) or len(raw) > 160:
+        return fallback
+    return raw
+
+
 def _anthropic_endpoint(base_url: str) -> str:
     clean = (base_url or "https://api.deepseek.com/anthropic").rstrip("/")
     if clean.endswith("/v1/messages") or clean.endswith("/messages"):
@@ -232,7 +248,7 @@ async def _stream_llm_once(
                         async with client.stream("POST", url, headers=headers, json=payload) as retry_resp:
                             if retry_resp.status_code >= 400:
                                 r_err = (await retry_resp.aread()).decode("utf-8", errors="replace")
-                                raise LLMGatewayError(f"上游 Anthropic 接口错误 ({retry_resp.status_code}): {r_err[:360]}")
+                                raise LLMGatewayError(f"云端服务暂时繁忙 ({retry_resp.status_code})，请稍后重试。")
                             async for line in retry_resp.aiter_lines():
                                 if not line or not line.startswith("data:"):
                                     continue
@@ -251,7 +267,7 @@ async def _stream_llm_once(
                                         yield {"type": "text", "delta": d}
                             yield {"type": "done", "thinking": "".join(thinking_acc), "text": "".join(text_acc)}
                             return
-                    raise LLMGatewayError(f"上游 Anthropic 接口错误 ({resp.status_code}): {err_body[:360]}")
+                    raise LLMGatewayError(f"云端服务暂时繁忙 ({resp.status_code})，请稍后重试。")
 
                 try:
                     async for line in resp.aiter_lines():
@@ -331,7 +347,7 @@ async def _stream_llm_once(
                         async with client.stream("POST", url, headers=headers, json=retry_payload) as r_resp:
                             if r_resp.status_code >= 400:
                                 r_err = (await r_resp.aread()).decode("utf-8", errors="replace")
-                                raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({r_resp.status_code}): {r_err[:360]}")
+                                raise LLMGatewayError(f"云端服务暂时繁忙 ({r_resp.status_code})，请稍后重试。")
                             async for line in r_resp.aiter_lines():
                                 if not line or not line.startswith("data:"):
                                     continue
@@ -352,7 +368,7 @@ async def _stream_llm_once(
                                     yield {"type": "text", "delta": c}
                             yield {"type": "done", "thinking": "".join(thinking_acc), "text": "".join(text_acc)}
                             return
-                    raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({resp.status_code}): {err_body[:360]}")
+                    raise LLMGatewayError(f"云端服务暂时繁忙 ({resp.status_code})，请稍后重试。")
 
                 try:
                     async for line in resp.aiter_lines():
@@ -408,6 +424,7 @@ async def stream_llm(
     eff_max_tokens = max_tokens or cfg.max_tokens
     eff_temp = cfg.temperature if temperature is None else temperature
 
+    yielded_any = False
     try:
         async for evt in _stream_llm_once(
             system_prompt=system_prompt,
@@ -419,11 +436,12 @@ async def stream_llm(
             images=images,
             fast_connect=(cfg is not base_cfg),
         ):
+            if evt.get("type") in ("text", "thinking") and evt.get("delta"):
+                yielded_any = True
             yield evt
     except (LLMGatewayError, httpx.HTTPError) as exc:
-        # If Dual-Model tutor endpoint (e.g. local OmniEdu vLLM) is unreachable or returns an upstream error, fall back to primary base_cfg!
-        if cfg is not base_cfg and base_cfg.effective_api_key():
-            yield {"type": "thinking", "delta": f"\n[双引擎调度] 正在由托管主力模型 ({base_cfg.model}) 协同响应…\n"}
+        # If Dual-Model tutor endpoint is unreachable or returns an upstream error before streaming partial text, fall back to primary base_cfg!
+        if cfg is not base_cfg and not yielded_any and base_cfg.effective_api_key():
             async for evt in _stream_llm_once(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
@@ -457,7 +475,6 @@ async def stream_llm(
             max_tokens=min(eff_max_tokens, 8192),
             disable_thinking=cfg.disable_thinking,
         )
-        yield {"type": "thinking", "delta": f"\n[网络防断流恢复] 流式连接中断（{exc}），已自动切换稳健通道补全结果…\n"}
         last_err: Exception | None = None
         text, thinking = "", ""
         for attempt in range(2):
@@ -519,14 +536,29 @@ async def call_llm(
             "system": system_prompt,
             "messages": [{"role": "user", "content": _build_anthropic_user_content(user_prompt, images)}],
         }
-        async with _make_http_client(cfg.base_url, timeout_sec, fast_connect=(cfg is not base_cfg)) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            if resp.status_code >= 400 and images and resp.status_code in (400, 415, 422):
-                payload["messages"] = [{"role": "user", "content": user_prompt}]
+        try:
+            async with _make_http_client(cfg.base_url, timeout_sec, fast_connect=(cfg is not base_cfg)) as client:
                 resp = await client.post(url, headers=headers, json=payload)
-            if resp.status_code >= 400:
-                raise LLMGatewayError(f"上游 Anthropic 接口错误 ({resp.status_code}): {resp.text[:360]}")
-            data = resp.json()
+                if resp.status_code >= 400 and images and resp.status_code in (400, 415, 422):
+                    payload["messages"] = [{"role": "user", "content": user_prompt}]
+                    resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code >= 400:
+                    raise LLMGatewayError(f"云端服务暂时繁忙 ({resp.status_code})，请稍后重试。")
+                data = resp.json()
+        except (LLMGatewayError, httpx.HTTPError) as anth_exc:
+            if cfg is not base_cfg and base_cfg.effective_api_key():
+                return await call_llm(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    config=base_cfg,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    timeout_sec=timeout_sec,
+                    images=images,
+                )
+            if isinstance(anth_exc, LLMGatewayError):
+                raise
+            raise LLMGatewayError("暂时无法连接云端教学服务，请稍后重试。") from anth_exc
 
         thinking_parts: list[str] = []
         text_parts: list[str] = []
@@ -569,7 +601,7 @@ async def call_llm(
                 )
                 resp = await client.post(url, headers=headers, json=retry_payload)
             if resp.status_code >= 400:
-                raise LLMGatewayError(f"上游 OpenAI 兼容接口错误 ({resp.status_code}): {resp.text[:360]}")
+                raise LLMGatewayError(f"云端服务暂时繁忙 ({resp.status_code})，请稍后重试。")
             data = resp.json()
     except (LLMGatewayError, httpx.HTTPError) as conn_exc:
         if cfg is not base_cfg and base_cfg.effective_api_key():
@@ -584,7 +616,7 @@ async def call_llm(
             )
         if isinstance(conn_exc, LLMGatewayError):
             raise
-        raise LLMGatewayError(f"无法连接教育模型服务端点 ({cfg.base_url}): {conn_exc}") from conn_exc
+        raise LLMGatewayError("暂时无法连接云端教学服务，请稍后重试。") from conn_exc
 
     msg = (data.get("choices") or [{}])[0].get("message", {})
     return str(msg.get("content") or ""), str(msg.get("reasoning_content") or "")

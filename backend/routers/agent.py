@@ -262,7 +262,7 @@ async def insert_canvas_visual_into_document(req: InsertVisualReq) -> dict[str, 
     edit_count = int(row["edit_count"]) + 1
     art = upsert_artifact(
         row["pptx_artifact_id"] or None,
-        title=f"课件PPT：{row['title']}",
+        title=f"演示课件：{row['title']}",
         category="pptx",
         module="ppt",
         filename=compiled["pptx_filename"],

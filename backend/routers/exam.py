@@ -13,7 +13,7 @@ from pydantic import BaseModel
 import sympy as sp
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import call_llm_json, extract_json_payload, stream_llm
+from core.llm_gateway import call_llm_json, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.analytics_engine import compute_deterministic_analytics, desensitize_csv_text
 from engines.docx_compiler import compile_analytics_docx, compile_exam_docx
@@ -21,12 +21,16 @@ from engines.math_verifier import run_symbolic_checks, safe_parse
 from engines.memory_engine import build_memory_context_text, record_learning_outcome, update_teacher_preferences
 from engines.question_bank_engine import assemble_from_bank, get_bank_catalog
 from engines.self_repair import verify_and_repair_exam
+from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 router = APIRouter(prefix="/api/exam", tags=["exam"])
 
-_EXAM_SYSTEM_PROMPT = """你是资深命题专家与教研质检员。
-请按指定的知识点、题型配比、难度目标生成一份高质量测试卷，并严格保障“零错题、条件完备、可核验”。
-对于涉及公式求导、求解方程、代数求值、积分的题目，必须附带 `sympy_checks` 列表以便后端 SymPy 引擎真实核验答案！
+_EXAM_SYSTEM_PROMPT = (
+    "你是资深命题专家与教研质检员。\n"
+    "请按指定的知识点、题型配比、难度目标生成一份高质量测试卷，并严格保障“零错题、条件完备、可核验”。\n"
+    + OMNIEDU_MODULE_GUIDES["exam"]
+    + """
+对于涉及公式求导、求解方程、代数求值、积分的题目，必须附带 `sympy_checks` 列表以便后端自动核验答案（注意正文中严禁出现任何技术栈名词）！
 
 严格输出合法 JSON：
 {
@@ -53,6 +57,7 @@ _EXAM_SYSTEM_PROMPT = """你是资深命题专家与教研质检员。
     }
   ]
 }"""
+)
 
 
 class ExamGenerateReq(BaseModel):
@@ -246,7 +251,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
 
         full_text = ""
         try:
-            async for chunk in stream_llm(system_prompt=_EXAM_SYSTEM_PROMPT, user_prompt=prompt):
+            async for chunk in stream_llm(system_prompt=_EXAM_SYSTEM_PROMPT, user_prompt=prompt, role_hint="pedagogy"):
                 if chunk["type"] == "thinking":
                     yield sse_event("thinking", {"delta": chunk["delta"]})
                 elif chunk["type"] == "text":
@@ -277,7 +282,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
             )
         except Exception as exc:
             log_telemetry("exam", "generate_error", verified_ok=False, meta={"error": str(exc)})
-            yield sse_event("error", {"message": f"智能组卷失败：{exc}"})
+            yield sse_event("error", {"message": f"组卷遇到异常：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -351,9 +356,13 @@ async def replace_single_question(exam_id: str, req: ReplaceQuestionReq) -> dict
         "请只输出一道替换后的新题 JSON 对象（包含 id, type, score, difficulty, knowledge_point, stem, options, answer, analysis, intent, sympy_checks）。"
     )
     raw_new_q, _ = await call_llm_json(
-        system_prompt="你是精准换题助手，必须输出单个合法题目 JSON 对象并携带 sympy_checks 供数值验算。",
+        system_prompt=(
+            f"你是精准换题老师。{OMNIEDU_MODULE_GUIDES['exam']} "
+            "必须输出单个合法题目 JSON 对象并携带 sympy_checks 供数值验算。"
+        ),
         user_prompt=prompt,
         max_tokens=3500,
+        role_hint="pedagogy",
     )
     new_q = raw_new_q if isinstance(raw_new_q, dict) else {}
     temp_exam, _ = await verify_and_repair_exam(
@@ -755,6 +764,17 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
         total_possible += max_pts
         kp = str(q.get("knowledge_point") or exam_title)
 
+        intent_hint = str(q.get("intent") or "").strip()
+        analysis_hint = str(q.get("analysis") or "").strip()
+        if is_ok:
+            diag_tip = f"本题涉及的「{kp}」掌握扎实，条件核查与步骤判断准确。"
+        else:
+            first_sentence = (analysis_hint.split("。")[0].strip() + "。") if analysis_hint else ""
+            diag_tip = (
+                f"易错症结：{intent_hint or kp}。"
+                + (f"订正提示：先回顾关键一步——{first_sentence[:72]}" if first_sentence else "订正提示：建议先重新核对题目隐含定义域与符号变化，再对照解析逐步复盘。")
+            )
+
         item_results.append(
             {
                 "question_id": qid,
@@ -765,6 +785,7 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
                 "correct": is_ok,
                 "feedback": feedback,
                 "correct_answer": q.get("answer", ""),
+                "diagnostic_tip": diag_tip,
             }
         )
         kp_csv = re.sub(r'[\r\n",]+', " ", kp).strip()[:10]
@@ -887,6 +908,15 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             ),
         )
     log_telemetry("exam", "submit_online", verified_ok=True, meta={"score": total_earned, "total": total_possible})
+    mastered_kps = list(dict.fromkeys(it["knowledge_point"] for it in item_results if it["correct"]))
+    if not weak_topics:
+        coach_summary = f"全卷 {len(item_results)} 题全部通过！「{'、'.join(mastered_kps[:3]) or exam_title}」掌握稳固，可尝试更高难度的含参综合变式。"
+    else:
+        affirm_part = f"你在「{'、'.join(mastered_kps[:2])}」上基础扎实；" if mastered_kps else ""
+        coach_summary = (
+            f"{affirm_part}本次优先攻克点集中在「{'、'.join(weak_topics[:3])}」，"
+            "建议先独立重做错题的第一处卡壳步骤，再点击下方生成针对性巩固练习。"
+        )
     return {
         "ok": True,
         "submission": {
@@ -900,5 +930,6 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             "weak_topics": weak_topics,
             "logged_error_count": logged_error_count,
             "analytics_report_id": report_id,
+            "coach_summary": coach_summary,
         },
     }

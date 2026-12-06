@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiJson } from '../services/api';
 import { TelemetrySummary } from '../types';
+import { useAnimatedPresence } from '../utils/motion';
 import {
   IconCloseX,
   IconVerifyCheck,
@@ -29,11 +30,16 @@ interface TelemetryResp {
 }
 
 export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, onClose, onPurged }) => {
+  const { mounted, phase } = useAnimatedPresence(open);
   const [data, setData] = useState<TelemetryResp | null>(null);
   const [purging, setPurging] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'restore' | 'purge' | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmAction(null);
+      return;
+    }
     apiJson<TelemetryResp>('/api/system/telemetry').then(setData).catch(() => {});
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -42,7 +48,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const handlePurge = async (restoreShowcase: boolean) => {
     setPurging(true);
@@ -60,8 +66,8 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
   const bench = data?.survey_benchmarks;
 
   return (
-    <div className="modal-backdrop" onClick={onClose} data-testid="survey-insights-modal">
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+    <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="survey-insights-modal">
+      <div className={`modal-panel ${phase}`} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
@@ -92,23 +98,23 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>课件 / 教案 / 试卷 / 导图</div>
           </div>
-          <div className="card-compact" style={{ background: '#F0FDF4' }}>
+          <div className="card-compact" style={{ background: 'var(--success-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>计算与版式核对率</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--success)', marginTop: 4 }}>
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--success)', marginTop: 4 }} className="mono-num">
               {tel?.verification_pass_rate ?? 100}%
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>自动验算与排版检查</div>
           </div>
-          <div className="card-compact" style={{ background: '#FFFBEB' }}>
+          <div className="card-compact" style={{ background: 'var(--warn-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>人工修订比例</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--warn)', marginTop: 4 }}>
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--warn)', marginTop: 4 }} className="mono-num">
               {tel?.human_revision_rate ?? 0}%
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>支持逐段与画布修改</div>
           </div>
-          <div className="card-compact" style={{ background: '#F8FAFC' }}>
+          <div className="card-compact" style={{ background: 'var(--bg-subtle)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>平均处理耗时</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }}>
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }} className="mono-num">
               {tel?.avg_generation_sec ?? 0}s
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>分阶段进度实时展示</div>
@@ -117,18 +123,18 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
 
         {/* Survey Pain Points -> Implemented Countermeasures */}
         {bench && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16, marginBottom: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 16, marginBottom: 20 }}>
             <div className="card-compact">
               <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <IconAlertWarn size={16} color="var(--warn)" />
-                问卷 TOP4 核心顾虑 → 系统工程兑现
+                问卷 TOP4 核心顾虑 → 产品功能落地
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {bench.top_concerns.map((item) => (
                   <div key={item.label} style={{ fontSize: 12.5 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
                       <span>{item.label}</span>
-                      <span style={{ color: 'var(--accent)' }}>{item.pct}%</span>
+                      <span style={{ color: 'var(--accent)' }} className="mono-num">{item.pct}%</span>
                     </div>
                     <div style={{ color: 'var(--ink-muted)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
                       <IconVerifyCheck size={13} color="var(--success)" />
@@ -142,27 +148,27 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
             <div className="card-compact">
               <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <IconSparkPulse size={16} color="var(--accent)" />
-                73.08% 低价意愿区间原型方案（0–30元/月）
+                会员与学习积分分级方案（呼应 73.08% 低门槛诉求）
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                 <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-subtle)' }}>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>校园公益版</div>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>免费体验版</div>
                   <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--success)', margin: '4px 0' }}>¥0</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>题目答疑、算式验算、错题本与基础教案</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>赠送 360 初始积分 + 每日签到领积分</div>
                 </div>
-                <div style={{ padding: 10, borderRadius: 10, background: 'var(--accent-soft)', border: '1px solid rgba(27,77,62,0.2)' }}>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>师范生试讲版</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--accent)', margin: '4px 0' }}>¥9.9/月</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>可编辑课件制作、试讲配音与智能组卷</div>
+                <div style={{ padding: 10, borderRadius: 10, background: 'var(--accent-soft)', border: '1px solid var(--accent-ring)' }}>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>知学进阶会员</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--accent)', margin: '4px 0' }}>¥19/月</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>日常答疑免扣积分 + 1,500 备课学习积分</div>
                 </div>
                 <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-subtle)' }}>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>教研进阶版</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--ink-primary)', margin: '4px 0' }}>¥19.9/月</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>脱敏学情诊断与校本教材批量解析</div>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>知学教研尊享</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--ink-primary)', margin: '4px 0' }}>¥69/月</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>日常答疑免扣积分 + 6,000 课程与诊断积分</div>
                 </div>
               </div>
               <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                注：呼应问卷第 7 页建议，¥9.9 与 ¥19.9 为原型实验定价梯度；本系统完全本地运行，内置即用。
+                注：无需任何配置即可开箱使用，可在顶部积分栏随时签到或补充加油包。
               </div>
             </div>
           </div>
@@ -172,8 +178,8 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
         <div
           className="card-compact"
           style={{
-            background: '#FFF1F2',
-            borderColor: '#FECDD3',
+            background: 'var(--danger-soft)',
+            borderColor: 'var(--border-strong)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -182,31 +188,80 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
           }}
         >
           <div>
-            <div style={{ fontWeight: 700, fontSize: 13.5, color: '#9F1239' }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--danger)' }}>
               数据隐私与本地清理
             </div>
-            <div style={{ fontSize: 12, color: '#881337', marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
               支持一键彻底清除本地保存的记录、上传资料与生成文件。
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              disabled={purging}
-              onClick={() => handlePurge(true)}
-            >
-              重置并恢复示范包
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger-soft btn-sm"
-              disabled={purging}
-              onClick={() => handlePurge(false)}
-              data-testid="btn-purge-all-data"
-            >
-              <IconTrashClean size={14} /> 一键彻底清除全部数据
-            </button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {confirmAction === 'restore' ? (
+              <span className="hk-inline-confirm">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={purging}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    void handlePurge(true);
+                  }}
+                >
+                  确认重置为示范内容
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={purging}
+                  onClick={() => setConfirmAction(null)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                disabled={purging}
+                onClick={() => setConfirmAction('restore')}
+              >
+                重置并恢复示范包
+              </button>
+            )}
+            {confirmAction === 'purge' ? (
+              <span className="hk-inline-confirm">
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  disabled={purging}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    void handlePurge(false);
+                  }}
+                  data-testid="btn-purge-all-data"
+                >
+                  确认彻底清除
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={purging}
+                  onClick={() => setConfirmAction(null)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger-soft btn-sm"
+                disabled={purging}
+                onClick={() => setConfirmAction('purge')}
+                data-testid="btn-purge-all-data"
+              >
+                <IconTrashClean size={14} /> 一键彻底清除全部数据
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -89,7 +89,7 @@ def desensitize_csv_text(csv_text: str) -> dict[str, Any]:
     """Strip/mask PII columns and regex patterns locally before any AI model ever sees the data."""
     reader = list(csv.reader(io.StringIO(csv_text.strip())))
     if len(reader) < 2:
-        raise ValueError("CSV 数据至少需要包含表头与一行学生记录。")
+        raise ValueError("成绩表至少需要包含表头与一行学生记录。")
 
     headers = [h.strip() for h in reader[0]]
     rows = reader[1:]
@@ -204,7 +204,7 @@ def compute_deterministic_analytics(masked_data: dict[str, Any], report_id: str)
             numeric_cols.append((col_idx, col_name, vals))
 
     if not numeric_cols:
-        raise ValueError("未检测到可计算的数值成绩列，请检查 CSV 格式。")
+        raise ValueError("未检测到可计算的数值成绩列，请检查成绩表格格式。")
 
     # Identify total score column (explicit 总分/score or highest max column)
     total_entry = None

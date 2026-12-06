@@ -3,6 +3,7 @@ import { apiJson, uploadSourceFile } from '../services/api';
 import { SourceChunkHit, SourceDocMeta } from '../types';
 import { HkIcon } from '../components/HkAssets';
 import { MathText } from '../components/MathText';
+import { useAnimatedPresence } from '../utils/motion';
 
 interface HkKnowledgeBaseViewProps {
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
@@ -154,6 +155,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
   const [hasSearched, setHasSearched] = useState(false);
   const [searching, setSearching] = useState(false);
   const [activeDoc, setActiveDoc] = useState<SourceDocMeta | null>(null);
+  const [cachedDoc, setCachedDoc] = useState<SourceDocMeta | null>(null);
+  const { mounted: docMounted, phase: docPhase } = useAnimatedPresence(Boolean(activeDoc));
   const [chunks, setChunks] = useState<SourceChunkHit[]>([]);
   const [uploading, setUploading] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -222,6 +225,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
 
   const handleInspectDoc = async (doc: SourceDocMeta) => {
     setActiveDoc(doc);
+    setCachedDoc(doc);
     try {
       const res = await apiJson<{ chunks: SourceChunkHit[] }>(`/api/sources/${doc.id}/chunks`);
       setChunks(res.chunks || []);
@@ -289,30 +293,45 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
         </div>
       )}
 
-      {/* Search Bar */}
-      <div style={{ display: 'flex', gap: 10, maxWidth: 640, marginBottom: 24 }}>
-        <input
-          className="input"
-          style={{ borderRadius: 999, height: 42, paddingLeft: 18 }}
-          placeholder="搜索讲义、定义或章节内容（例如：陪集、定义域、德摩根律）..."
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            if (!e.target.value.trim()) {
-              setHits([]);
-              setHasSearched(false);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              void handleSearch();
-            }
-          }}
-        />
-        <button type="button" className="btn btn-surface" disabled={searching} onClick={handleSearch}>
-          {searching ? '检索中…' : '检索章节'}
-        </button>
-      </div>
+      {docs.length === 0 ? (
+        <div
+          className="paper-folio hk-view-enter"
+          style={{ padding: '48px 24px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}
+        >
+          <HkIcon name="kb" size={32} />
+          <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)' }}>还没有上传个人讲义或参考资料</div>
+          <div style={{ fontSize: 13, color: 'var(--ink-muted)', maxWidth: 420 }}>
+            上传教材、讲义、课件或习题文档后，可随时检索章节并一键生成专属互动课程。
+          </div>
+          <button type="button" className="btn btn-primary" disabled={uploading} onClick={() => fileRef.current?.click()}>
+            {uploading ? '正在解析…' : '+ 上传第一份讲义资料'}
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', gap: 10, maxWidth: 640, marginBottom: 24 }}>
+          <input
+            className="input"
+            style={{ borderRadius: 999, height: 42, paddingLeft: 18 }}
+            placeholder="搜索讲义、定义或章节内容（例如：陪集、定义域、德摩根律）..."
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!e.target.value.trim()) {
+                setHits([]);
+                setHasSearched(false);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                void handleSearch();
+              }
+            }}
+          />
+          <button type="button" className="btn btn-surface" disabled={searching} onClick={handleSearch}>
+            {searching ? '查找中…' : '查找章节'}
+          </button>
+        </div>
+      )}
 
       {hasSearched && !searching && hits.length === 0 && (
         <div className="paper-folio" style={{ padding: '26px 20px', textAlign: 'center', marginBottom: 24 }}>
@@ -431,18 +450,18 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
       </div>
 
       {/* Document Chunks Modal */}
-      {activeDoc && (
-        <div className="modal-backdrop" onClick={() => setActiveDoc(null)}>
+      {docMounted && cachedDoc && (
+        <div className={`modal-backdrop ${docPhase}`} onClick={() => setActiveDoc(null)}>
           <div
-            className="modal-panel"
+            className={`modal-panel ${docPhase}`}
             role="dialog"
             aria-modal="true"
-            aria-label={`${activeDoc.title} · 分章内容`}
+            aria-label={`${cachedDoc.title} · 分章内容`}
             style={{ maxWidth: 680 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <h2 style={{ margin: 0, fontSize: 19 }}>{activeDoc.title} · 分章内容</h2>
+              <h2 style={{ margin: 0, fontSize: 19 }}>{cachedDoc.title} · 分章内容</h2>
               <button
                 type="button"
                 className="hk-collapse-btn"
@@ -455,10 +474,10 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({ onBuil
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {chunks.map((ch) => (
                 <div key={ch.id} className="card-compact">
-                  <div style={{ fontWeight: 700, fontSize: 13.5, color: '#3b4f7d', marginBottom: 6 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)', marginBottom: 6 }}>
                     <MathText text={cleanSnippet(ch.chapter_title)} inline />
                   </div>
-                  <div style={{ fontSize: 13, color: '#374151', lineHeight: 1.6 }}>
+                  <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
                     <MathText text={cleanSnippet(ch.content)} />
                   </div>
                 </div>

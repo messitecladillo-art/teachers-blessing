@@ -21,9 +21,27 @@ from core.database import init_db, purge_all_tables  # noqa: E402
 from main import app  # noqa: E402
 
 
-def _assert_no_secrets(payload_str: str) -> None:
+def _assert_no_secrets(payload_str: str, snapshot_obj: Any = None) -> None:
     if re.search(r"sk-[A-Za-z0-9]{16,}", payload_str):
         raise RuntimeError("Refusing to write snapshot: potential secret key matched!")
+    if snapshot_obj is not None:
+        pat = re.compile(r"(OmniEdu|DeepSeek|SymPy|ErrorRadar|MathFish|ReAct|算力|Stage-6|微指令协议)", re.IGNORECASE)
+        leaked: list[str] = []
+
+        def _walk(node: Any) -> None:
+            if isinstance(node, str):
+                if node not in ("mathfish_multirelation",) and pat.search(node):
+                    leaked.append(node[:80])
+            elif isinstance(node, list):
+                for item in node:
+                    _walk(item)
+            elif isinstance(node, dict):
+                for val in node.values():
+                    _walk(val)
+
+        _walk(snapshot_obj)
+        if leaked:
+            raise RuntimeError(f"Refusing to write snapshot: leaked technical strings {leaked[:5]}!")
 
 
 def main() -> None:
@@ -33,10 +51,21 @@ def main() -> None:
 
     with TestClient(app) as client:
         sys_status = client.get("/api/system/status").json()
-        # Never leak local environment API key presence into static snapshot
+        # Never leak local environment API key presence or backend model identifiers into static snapshot
         if isinstance(sys_status.get("llm"), dict):
             sys_status["llm"]["has_api_key"] = False
             sys_status["llm"]["key_source"] = "demo"
+            sys_status["llm"]["model"] = "managed"
+            sys_status["llm"]["tutor_model"] = "managed"
+            sys_status["llm"]["base_url"] = ""
+            sys_status["llm"]["base_url_host"] = ""
+            sys_status["llm"]["tutor_base_url"] = ""
+            sys_status["llm"]["tutor_base_url_host"] = ""
+        if isinstance(sys_status.get("pedagogical_tasks"), list):
+            sys_status["pedagogical_tasks"] = [
+                {k: v for k, v in t.items() if k != "en_instruction"}
+                for t in sys_status["pedagogical_tasks"]
+            ]
 
         billing = client.get("/api/system/billing").json()
         telemetry = client.get("/api/system/telemetry").json()
@@ -126,7 +155,7 @@ def main() -> None:
     }
 
     raw_json = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
-    _assert_no_secrets(raw_json)
+    _assert_no_secrets(raw_json, snapshot)
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(raw_json, encoding="utf-8")
     size_kb = round(OUT_PATH.stat().st_size / 1024, 1)

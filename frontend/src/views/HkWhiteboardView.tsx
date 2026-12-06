@@ -14,6 +14,7 @@ import { MathText } from '../components/MathText';
 import { HkIcon, HkMascot } from '../components/HkAssets';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
+import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
 import type { BoardEditorPayload } from '../components/WhiteboardBlockEditorModal';
 
 const FunctionPlotCard = lazy(() =>
@@ -145,6 +146,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   // Interactive Lecture Player State
   const [lecturePlaying, setLecturePlaying] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [activeStepIdx, setActiveStepIdx] = useState(0);
   const [stepByStepReveal, setStepByStepReveal] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
@@ -163,6 +165,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsHovered, setSettingsHovered] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const { mounted: settingsMounted, phase: settingsPhase } = useAnimatedPresence(settingsOpen);
+  const { mounted: exitMounted, phase: exitPhase } = useAnimatedPresence(exitConfirmOpen);
   const [pulsedBlockId, setPulsedBlockId] = useState<string>('');
   const [focusedBlockId, setFocusedBlockId] = useState<string>('');
   const [pendingAnchorReq, setPendingAnchorReq] = useState<{ id: string; nonce: number } | null>(null);
@@ -201,7 +205,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [wbOmniTask, setWbOmniTask] = useState<OmniEduTaskId>('standard');
   const [liveWbTraces, setLiveWbTraces] = useState<AgentToolTrace[]>([]);
   const wbAbortRef = useRef<AbortController | null>(null);
+  const [confirmDeleteBlockId, setConfirmDeleteBlockId] = useState<string | null>(null);
+  const [confirmClearStrokes, setConfirmClearStrokes] = useState(false);
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const liveResizeWidthRef = useRef<number>(drawerWidth);
   const dragResizingRef = useRef(false);
   const blockRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -303,6 +311,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   // Class timer ticks while lecture is actively playing
   useEffect(() => {
+    if (!speaking) setSpeakingMsgId(null);
+  }, [speaking]);
+
+  useEffect(() => {
     if (!lecturePlaying) return;
     const timer = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
@@ -367,19 +379,34 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   }, [boardMode, course.linked_ids, linkedMap]);
 
   useEffect(() => {
+    liveResizeWidthRef.current = drawerWidth;
+  }, [drawerWidth]);
+
+  useEffect(() => {
+    let rafId = 0;
     const onMove = (e: MouseEvent) => {
       if (!dragResizingRef.current) return;
       const newW = Math.min(540, Math.max(290, window.innerWidth - e.clientX - 18));
-      setDrawerWidth(newW);
+      liveResizeWidthRef.current = newW;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        shellRef.current?.style.setProperty('--wb-drawer-w', `${newW}px`);
+      });
     };
     const onUp = () => {
+      if (!dragResizingRef.current) return;
       dragResizingRef.current = false;
+      delete document.body.dataset.resizing;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      setDrawerWidth(liveResizeWidthRef.current);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      delete document.body.dataset.resizing;
     };
   }, []);
 
@@ -402,7 +429,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       window.setTimeout(() => {
         const el = blockRefs.current[blockId];
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
         }
         setPulsedBlockId(blockId);
         window.setTimeout(() => setPulsedBlockId(''), 1600);
@@ -586,7 +613,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
       window.setTimeout(() => {
         const el = blockRefs.current[targetStep.block.id];
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (el) el.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
       }, 60);
 
       const narration = buildBlockNarration(targetStep.block, foundLecture.title);
@@ -651,7 +678,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       setBoardMode((prev) => (prev === 'split' ? 'split' : 'board'));
       window.setTimeout(() => {
         const el = blockRefs.current[target.block.id];
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (el) el.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
         setPulsedBlockId(target.block.id);
         window.setTimeout(() => setPulsedBlockId(''), 1200);
       }, 60);
@@ -877,8 +904,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     const controller = new AbortController();
     wbAbortRef.current = controller;
     setSending(true);
-    setOptimisticUserMsg(textToSend || '启动课堂智能体协同…');
-    setStreamingStage('⚡ 正在读取当前板书并编排协同工具…');
+    setOptimisticUserMsg(textToSend || '正在同步生成课堂资料…');
+    setStreamingStage('正在结合当前板书整理配套资料…');
     setStreamingReply('');
     setLiveWbTraces([]);
 
@@ -896,10 +923,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         (evt, data) => {
           if (evt === 'stage') {
             setStreamingStage(String(data.message || ''));
-          } else if (evt === 'thought') {
-            setStreamingStage(`🧠 ${String(data.thought || data.message || '')}`);
           } else if (evt === 'step_start') {
-            setStreamingStage(`⚡ 正在协同执行：${String(data.label || data.step_label || '')}`);
+            setStreamingStage(`正在生成：${String(data.label || data.step_label || '')}`);
           } else if (evt === 'step_done') {
             setLiveWbTraces((prev) => [...prev, data as unknown as AgentToolTrace]);
           } else if (evt === 'delta') {
@@ -967,7 +992,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     try {
       const encoded = await Promise.all(arr.map((f) => fileToCompressedDataUrl(f)));
       setWbImages((prev) => [...prev, ...encoded].slice(0, 2));
-      if (wbOmniTask === 'standard') setWbOmniTask('diagnose_and_correct');
     } catch {
       setBoardMutationError('图片读取失败');
     }
@@ -976,19 +1000,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const handleSendChat = async () => {
     const q = chatInput.trim();
     if ((!q && wbImages.length === 0) || sending) return;
-    if (wbAgentMode && wbImages.length === 0) {
+    const isCrossArtifactIntent =
+      wbImages.length === 0 &&
+      /(生成|制作|出一套|出\d+题|排入|安排).*(教案|课件|PPT|试卷|巩固卷|测验|复习日历|学习计划|速查表)/i.test(q);
+    if ((wbAgentMode || isCrossArtifactIntent) && wbImages.length === 0) {
       setChatInput('');
       await handleRunWhiteboardAgent(q, '');
       return;
     }
     const imgsToSend = [...wbImages];
+    const autoTask: OmniEduTaskId = imgsToSend.length > 0 ? 'diagnose_and_correct' : wbOmniTask;
     stopAudioPlayback();
     setChatInput('');
     setWbImages([]);
     setDrawerTab('chat');
     setSending(true);
-    setOptimisticUserMsg(q || '📷 已上传手写草稿/配图请求诊断');
-    setStreamingStage(imgsToSend.length > 0 ? '正在识别草稿配图并结合板书诊断…' : '正在理解问题并梳理板书…');
+    setOptimisticUserMsg(q || '📷 已上传手写草稿请求批改');
+    setStreamingStage(imgsToSend.length > 0 ? '正在识别草稿配图并结合板书批改…' : '正在结合当前板书梳理回答…');
     setStreamingReply('');
     let createdBlockId = '';
     let replyToSpeak = '';
@@ -999,7 +1027,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           message: q,
           focus_block_id: focusedBlockId,
           teaching_mode: classroomRole,
-          pedagogical_task: wbOmniTask,
+          pedagogical_task: autoTask,
           images: imgsToSend,
         },
         (evt, data) => {
@@ -1281,8 +1309,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 isActiveStep ? 'active-step' : ''
               } ${pulsedBlockId === blk.id ? 'pulsed' : ''} ${isFutureStep ? 'dim-future' : ''}`}
               style={{
-                borderLeft: `3px solid ${isActiveStep ? '#3b4f7d' : '#c8dcfa'}`,
-                background: isActiveStep ? 'rgba(244, 248, 255, 0.96)' : 'rgba(255, 255, 255, 0.78)',
+                borderLeft: `3px solid ${isActiveStep ? 'var(--accent)' : 'var(--brush-blue)'}`,
+                background: isActiveStep ? 'var(--accent-soft)' : 'var(--bg-elevated)',
               }}
             >
               <div
@@ -1301,7 +1329,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     style={{
                       fontSize: handwritingFont ? 21 : 17.5,
                       fontWeight: 700,
-                      color: '#181a1f',
+                      color: 'var(--ink-primary)',
                     }}
                   >
                     <MathText text={blk.heading} />
@@ -1365,8 +1393,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     marginTop: 10,
                     padding: '6px 12px',
                     borderRadius: 8,
-                    background: '#fef9c3',
-                    color: '#713f12',
+                    background: 'var(--warn-soft)',
+                    color: 'var(--warn)',
                     fontSize: 13.5,
                     fontWeight: 600,
                   }}
@@ -1387,10 +1415,17 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 <button
                   type="button"
                   className="hk-wb-micro-btn"
-                  onClick={() => playStep(blkStepIdx, false)}
+                  style={isActiveStep && speaking ? { background: 'var(--accent-soft)', color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
+                  onClick={() => {
+                    if (isActiveStep && speaking) {
+                      stopAudioPlayback();
+                    } else {
+                      playStep(blkStepIdx, false);
+                    }
+                  }}
                   data-testid={`wb-speak-blk-${blk.id}`}
                 >
-                  {isActiveStep && speaking ? '🔊 讲授中' : '▶ 精讲此段'}
+                  {isActiveStep && speaking ? '⏹ 停止朗读' : '▶ 精讲此段'}
                 </button>
                 <button
                   type="button"
@@ -1425,14 +1460,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 <button
                   type="button"
                   className="hk-wb-micro-btn"
+                  style={focusedBlockId === blk.id ? { background: 'var(--accent-soft)', color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
                   onClick={() => {
-                    setFocusedBlockId(blk.id);
-                    setDrawerTab('chat');
-                    if (focusMode) setFocusMode(false);
-                    setMobileDrawerOpen(true);
+                    if (focusedBlockId === blk.id) {
+                      setFocusedBlockId('');
+                    } else {
+                      setFocusedBlockId(blk.id);
+                      setDrawerTab('chat');
+                      if (focusMode) setFocusMode(false);
+                      setMobileDrawerOpen(true);
+                    }
                   }}
                 >
-                  💬 追问此块
+                  {focusedBlockId === blk.id ? '✓ 已聚焦此块' : '💬 追问此块'}
                 </button>
 
                 {classroomRole === 'teaching' && (
@@ -1469,15 +1509,39 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       </button>
                     )}
                     {lectureSteps.length > 1 && (
-                      <button
-                        type="button"
-                        className="hk-wb-micro-btn"
-                        style={{ color: '#b91c1c' }}
-                        disabled={mutatingBoard}
-                        onClick={() => handleMoveOrDeleteBlock('delete_block', blk.id)}
-                      >
-                        删
-                      </button>
+                      confirmDeleteBlockId === blk.id ? (
+                        <span className="hk-inline-confirm">
+                          <button
+                            type="button"
+                            className="hk-wb-micro-btn"
+                            style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                            disabled={mutatingBoard}
+                            onClick={() => {
+                              setConfirmDeleteBlockId(null);
+                              void handleMoveOrDeleteBlock('delete_block', blk.id);
+                            }}
+                          >
+                            确认删
+                          </button>
+                          <button
+                            type="button"
+                            className="hk-wb-micro-btn"
+                            onClick={() => setConfirmDeleteBlockId(null)}
+                          >
+                            取消
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hk-wb-micro-btn"
+                          style={{ color: 'var(--danger)' }}
+                          disabled={mutatingBoard}
+                          onClick={() => setConfirmDeleteBlockId(blk.id)}
+                        >
+                          删
+                        </button>
+                      )
                     )}
                   </>
                 )}
@@ -1608,7 +1672,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   };
 
   return (
-    <div className="hk-whiteboard-shell">
+    <div
+      ref={shellRef}
+      className="hk-whiteboard-shell"
+      style={{ '--wb-drawer-w': `${drawerWidth}px` } as React.CSSProperties}
+    >
       {/* LEFT MAIN WHITEBOARD PANE */}
       <div className={`hk-wb-board-pane ${showDots ? 'hk-dot-canvas' : ''}`}>
         {/* Top Floating Controls */}
@@ -1616,16 +1684,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="hk-circle-btn"
-              title="退出白板课堂"
-              aria-label="退出白板课堂"
-              onClick={() => setExitConfirmOpen(true)}
+              className="hk-pill-control"
+              style={{ height: 32, padding: '0 11px' }}
+              title="返回课程空间"
+              aria-label="返回课程空间"
+              onClick={onExit}
             >
-              ×
+              <span>←</span>
+              <span>返回课程</span>
             </button>
 
             <div className="hk-wb-pill-bar" style={{ padding: '4px 10px' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#181a1f' }}>{foundLecture.title}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>{foundLecture.title}</span>
               <span
                 title="板书与对话已实时同步"
                 style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12, marginLeft: 4 }}
@@ -1681,31 +1751,35 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 >
                   +
                 </button>
-                <span style={{ width: 1, height: 16, background: '#e5e7eb' }} />
-                <button
-                  type="button"
-                  className="hk-collapse-btn"
-                  style={{ width: 24, height: 24 }}
-                  disabled={safePageIdx <= 0}
-                  onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
-                  aria-label="上一页板书"
-                >
-                  ‹
-                </button>
-                <span className="mono-num" style={{ fontSize: 12, minWidth: 32, textAlign: 'center', fontWeight: 600 }}>
-                  {safePageIdx + 1}/{Math.max(1, pages.length)}
-                </span>
-                <button
-                  type="button"
-                  className="hk-collapse-btn"
-                  style={{ width: 24, height: 24 }}
-                  disabled={safePageIdx >= pages.length - 1}
-                  onClick={() => setPageIdx((p) => Math.min(pages.length - 1, p + 1))}
-                  aria-label="下一页板书"
-                >
-                  ›
-                </button>
-                <span style={{ width: 1, height: 16, background: '#e5e7eb' }} />
+                {pages.length > 1 && (
+                  <>
+                    <span style={{ width: 1, height: 16, background: 'var(--border-strong)' }} />
+                    <button
+                      type="button"
+                      className="hk-collapse-btn"
+                      style={{ width: 24, height: 24 }}
+                      disabled={safePageIdx <= 0}
+                      onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
+                      aria-label="上一页板书"
+                    >
+                      ‹
+                    </button>
+                    <span className="mono-num" style={{ fontSize: 12, minWidth: 32, textAlign: 'center', fontWeight: 600 }}>
+                      {safePageIdx + 1}/{pages.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="hk-collapse-btn"
+                      style={{ width: 24, height: 24 }}
+                      disabled={safePageIdx >= pages.length - 1}
+                      onClick={() => setPageIdx((p) => Math.min(pages.length - 1, p + 1))}
+                      aria-label="下一页板书"
+                    >
+                      ›
+                    </button>
+                  </>
+                )}
+                <span style={{ width: 1, height: 16, background: 'var(--border-strong)' }} />
               </>
             )}
 
@@ -1794,7 +1868,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   type="button"
                   className="seg-switch-btn"
                   style={{ padding: '4px 9px', fontSize: 12 }}
-                  title="导出本讲板书 Markdown"
+                  title="导出本讲板书文稿"
                   onClick={handleExportBoardMd}
                 >
                   导出
@@ -1854,23 +1928,25 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           </div>
         </div>
 
-        {/* Highlighter & Laser Sub-bar in normal flex flow directly below .hk-wb-float-top */}
+        {/* Floating Highlighter & Laser Sub-bar (never shifts board layout) */}
         {isBoardStage && annotateMode !== 'off' && (
           <div
             style={{
-              margin: '0 16px 6px',
-              alignSelf: 'flex-end',
-              zIndex: 14,
-              background: '#ffffff',
-              border: '1px solid #e5e7eb',
+              position: 'absolute',
+              top: 56,
+              right: 16,
+              zIndex: 18,
+              background: 'var(--bg-paper)',
+              border: '1px solid var(--border-strong)',
               borderRadius: 999,
               padding: '5px 10px',
               display: 'flex',
               alignItems: 'center',
               flexWrap: 'wrap',
               gap: 6,
-              boxShadow: '0 6px 18px rgba(15, 23, 42, 0.08)',
+              boxShadow: '0 8px 22px rgba(15, 23, 42, 0.12)',
               fontSize: 12,
+              animation: 'hk-pop 150ms var(--ease-out-expo)',
             }}
           >
             <span style={{ color: '#6b7280', fontWeight: 600 }}>工具:</span>
@@ -1922,15 +1998,39 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             >
               撤销
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: '2px 7px', fontSize: 11.5 }}
-              disabled={currentStrokes.length === 0}
-              onClick={() => setStrokesByPage((prev) => ({ ...prev, [pageStrokeKey]: [] }))}
-            >
-              清空
-            </button>
+            {confirmClearStrokes ? (
+              <span className="hk-inline-confirm">
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  style={{ padding: '2px 8px', fontSize: 11.5 }}
+                  onClick={() => {
+                    setConfirmClearStrokes(false);
+                    setStrokesByPage((prev) => ({ ...prev, [pageStrokeKey]: [] }));
+                  }}
+                >
+                  确认清空
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '2px 6px', fontSize: 11.5 }}
+                  onClick={() => setConfirmClearStrokes(false)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '2px 7px', fontSize: 11.5 }}
+                disabled={currentStrokes.length === 0}
+                onClick={() => setConfirmClearStrokes(true)}
+              >
+                清空
+              </button>
+            )}
           </div>
         )}
 
@@ -2176,6 +2276,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           title="拖动调整对话栏宽度"
           onMouseDown={() => {
             dragResizingRef.current = true;
+            document.body.dataset.resizing = 'col';
           }}
         >
           <div className="hk-wb-resizer-bar" />
@@ -2192,7 +2293,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       )}
 
       {!focusMode && (
-        <aside className={`hk-wb-drawer ${mobileDrawerOpen ? 'mobile-open' : ''}`} style={{ width: drawerWidth }}>
+        <aside
+          className={`hk-wb-drawer ${mobileDrawerOpen ? 'mobile-open' : ''}`}
+          style={{ width: 'var(--wb-drawer-w, 370px)' }}
+        >
           <div
             style={{
               padding: '12px 14px',
@@ -2264,19 +2368,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     type="button"
                     className="hk-continue-card"
                     style={{
-                      borderColor: isCur ? '#3b4f7d' : '#e5e7eb',
-                      background: isCur ? '#eff6ff' : '#ffffff',
+                      borderColor: isCur ? 'var(--accent)' : 'var(--border-hairline)',
+                      background: isCur ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                       padding: '10px 12px',
                     }}
                     onClick={() => playStep(st.stepIndex, false)}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                       <span className={`hk-wb-type-badge ${typeMeta.cls}`}>{typeMeta.label}</span>
-                      <span className="mono-num" style={{ fontSize: 11, color: '#6b7280' }}>
+                      <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                         第 {st.pageIndex + 1} 页 · 步 {st.stepIndex + 1}
                       </span>
                     </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: '#181a1f', marginTop: 6 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', marginTop: 6 }}>
                       <MathText text={st.block.heading} />
                     </div>
                   </button>
@@ -2311,8 +2415,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     {m.role === 'user' ? (
                       <div
                         style={{
-                          background: '#f1f3f6',
-                          color: '#181a1f',
+                          background: 'var(--bg-muted)',
+                          color: 'var(--ink-primary)',
                           borderRadius: '14px 14px 4px 14px',
                           padding: '9px 13px',
                           fontSize: 13.5,
@@ -2320,7 +2424,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         }}
                       >
                         {m.has_image && (
-                          <div style={{ fontSize: 11, color: '#3b4f7d', fontWeight: 700, marginBottom: 3 }}>
+                          <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700, marginBottom: 3 }}>
                             📷 附手写草稿/配图
                           </div>
                         )}
@@ -2344,14 +2448,21 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             type="button"
                             className="hk-wb-anchor-chip"
                             style={{ marginBottom: 0 }}
-                            onClick={() => speakPlainText(m.content)}
-                            title="朗读这段回答"
+                            onClick={() => {
+                              if (speaking && speakingMsgId === m.id) {
+                                stopAudioPlayback();
+                              } else {
+                                setSpeakingMsgId(m.id);
+                                speakPlainText(m.content);
+                              }
+                            }}
+                            title={speaking && speakingMsgId === m.id ? '停止朗读' : '朗读这段回答'}
                           >
-                            <span>🔊</span>
-                            <span>朗读</span>
+                            <span>{speaking && speakingMsgId === m.id ? '⏹' : '🔊'}</span>
+                            <span>{speaking && speakingMsgId === m.id ? '停止' : '朗读'}</span>
                           </button>
                         </div>
-                        <div style={{ fontSize: 13.5, lineHeight: 1.65, color: '#374151' }}>
+                        <div style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--ink-secondary)' }}>
                           <MathText text={m.content} />
                         </div>
 
@@ -2365,7 +2476,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                                 title={tr.summary || tr.label}
                               >
                                 <span>{tr.ok ? '✓' : '!'}</span>
-                                {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
                                 <span>{tr.label}</span>
                               </span>
                             ))}
@@ -2446,13 +2556,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
                         <HkMascot state="thinking" size={28} />
-                        {streamingStage.startsWith('🧠') ? (
-                          <div className="hk-agent-thought-box" style={{ flex: 1 }}>
-                            {streamingStage}
-                          </div>
-                        ) : (
-                          <span>{streamingStage || '正在推导并同步左侧板书…'}</span>
-                        )}
+                        <span>{streamingStage || '正在整理思路并同步左侧板书…'}</span>
                       </div>
                       {wbAbortRef.current && (
                         <button
@@ -2475,7 +2579,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             style={{ fontSize: 11, padding: '2px 8px' }}
                           >
                             <span>{tr.ok ? '✓' : '!'}</span>
-                            {tr.parallel && <span className="hk-agent-parallel-tag">⚡ 并行</span>}
                             <span>{tr.label}</span>
                           </span>
                         ))}
@@ -2530,15 +2633,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button
                     type="button"
-                    className={`hk-wb-agent-pill ${wbAgentMode ? 'active' : ''}`}
-                    aria-pressed={wbAgentMode}
-                    onClick={() => setWbAgentMode((v) => !v)}
-                    data-testid="wb-agent-mode-toggle"
-                  >
-                    ⚡ 智能体协同
-                  </button>
-                  <button
-                    type="button"
                     className="hk-wb-micro-btn"
                     disabled={sending}
                     onClick={() => handleTeachAction('reexplain_analogy', currentStep?.block, '换个直观比喻重讲当前要点')}
@@ -2559,7 +2653,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     disabled={sending}
                     onClick={() => handleTeachAction('counterexample', currentStep?.block, '举个反例警示')}
                   >
-                    ⚠ 反例
+                    ⚠ 易错反例
                   </button>
                   <button
                     type="button"
@@ -2585,22 +2679,22 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
                   data-testid="wb-agent-quick-bar"
                 >
+                  {classroomRole === 'teaching' && (
+                    <button
+                      type="button"
+                      className="hk-wb-micro-btn"
+                      disabled={sending}
+                      onClick={() =>
+                        void handleRunWhiteboardAgent('结合本讲板书内容同步生成配套教案与课堂演示课件', 'sync_lesson_ppt')
+                      }
+                      data-testid="wb-agent-sync-teach"
+                    >
+                      📄 生成配套教案与课件
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="hk-wb-micro-btn"
-                    style={wbAgentMode ? { borderColor: '#c7d2fe', background: '#eef2ff', color: '#3730a3' } : undefined}
-                    disabled={sending}
-                    onClick={() =>
-                      void handleRunWhiteboardAgent('结合本讲板书内容同步生成配套教案与课堂演示课件', 'sync_lesson_ppt')
-                    }
-                    data-testid="wb-agent-sync-teach"
-                  >
-                    ⚡ 生成配套教案+PPT
-                  </button>
-                  <button
-                    type="button"
-                    className="hk-wb-micro-btn"
-                    style={wbAgentMode ? { borderColor: '#c7d2fe', background: '#eef2ff', color: '#3730a3' } : undefined}
                     disabled={sending}
                     onClick={() =>
                       void handleRunWhiteboardAgent('围绕本讲核心易错点生成4题靶向巩固测验卷', 'remediation_quiz')
@@ -2612,40 +2706,25 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   <button
                     type="button"
                     className="hk-wb-micro-btn"
-                    style={wbAgentMode ? { borderColor: '#c7d2fe', background: '#eef2ff', color: '#3730a3' } : undefined}
                     disabled={sending}
                     onClick={() =>
                       void handleRunWhiteboardAgent('将本讲重点整理为速查表并排入7日复习日历', 'study_calendar')
                     }
                     data-testid="wb-agent-calendar"
                   >
-                    📅 排入7日复习日历
+                    📅 排入7日复习计划
                   </button>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#6b7280', cursor: 'pointer' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={autoReadReply}
                       onChange={(e) => setAutoReadReply(e.target.checked)}
                     />
-                    <span>回答后自动语音领读</span>
+                    <span>回答后自动语音朗读</span>
                   </label>
-                  <select
-                    className="select"
-                    style={{ width: 'auto', padding: '2px 8px', fontSize: 11.5, height: 26 }}
-                    value={wbOmniTask}
-                    onChange={(e) => setWbOmniTask(e.target.value as OmniEduTaskId)}
-                    aria-label="OmniEdu课堂辅导微指令协议"
-                    data-testid="wb-omniedu-task-select"
-                  >
-                    <option value="standard">协议：标准讲解</option>
-                    <option value="mathtutor_scaffolding">协议：两句最小脚手架</option>
-                    <option value="active_probe">协议：反剧透单问探究</option>
-                    <option value="diagnose_and_correct">协议：保对抓首错诊断</option>
-                    <option value="mathfish_multirelation">协议：MathFish课标锚定</option>
-                  </select>
                 </div>
               </div>
 
@@ -2690,19 +2769,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 )}
                 <div
                   style={{
-                    border: '1px solid #e5e7eb',
+                    border: '1px solid var(--border-strong)',
                     borderRadius: 16,
                     padding: '6px 8px 6px 10px',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,
-                    background: '#ffffff',
+                    background: 'var(--bg-elevated)',
                   }}
                 >
                   <button
                     type="button"
                     className="hk-collapse-btn"
-                    style={{ width: 28, height: 28, color: '#4b5563', borderColor: 'transparent', flexShrink: 0 }}
+                    style={{ width: 28, height: 28, color: 'var(--ink-muted)', borderColor: 'transparent', flexShrink: 0 }}
                     title="上传或粘贴手写草稿/配图"
                     aria-label="上传手写草稿或题目配图"
                     onClick={() => wbImgInputRef.current?.click()}
@@ -2728,15 +2807,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       fontSize: 13.5,
                       fontFamily: 'inherit',
                       background: 'transparent',
+                      color: 'var(--ink-primary)',
                     }}
                     placeholder={
-                      wbAgentMode
-                        ? '输入智能体协同指令（如：生成教案与4题巩固卷）…'
-                        : focusedBlock
+                      focusedBlock
                         ? `针对「${focusedBlock.heading.slice(0, 12)}」提问或粘贴草稿图…`
                         : classroomRole === 'teaching'
-                        ? '输入备课指令或设问…'
-                        : '输入追问、方程或 Ctrl+V 粘贴草稿图…'
+                        ? '输入备课需求或课堂设问…'
+                        : '输入追问、数学算式，或 Ctrl+V 粘贴手写草稿…'
                     }
                     value={chatInput}
                     onPaste={(e) => {
@@ -2851,19 +2929,22 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       </Suspense>
 
       {/* EXIT CONFIRMATION MODAL */}
-      {exitConfirmOpen && (
-        <div className="modal-backdrop" onClick={() => setExitConfirmOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+      {exitMounted && (
+        <div className={`modal-backdrop ${exitPhase}`} onClick={() => setExitConfirmOpen(false)}>
+          <div className={`modal-panel ${exitPhase}`} style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 8px', fontSize: 18 }}>离开本节白板课堂？</h3>
-            <p style={{ margin: '0 0 18px', fontSize: 13.5, color: '#6b7280' }}>
+            <p style={{ margin: '0 0 18px', fontSize: 13.5, color: 'var(--ink-muted)' }}>
               你可以直接标记本讲为已掌握并更新学习进度，或仅返回课程空间保留当前进度。
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExitConfirmOpen(false)}>
+                继续学习
+              </button>
               <button type="button" className="btn btn-surface btn-sm" onClick={onExit}>
-                直接退出
+                返回课程
               </button>
               <button type="button" className="btn btn-primary btn-sm" onClick={handleMarkCompleted}>
-                标为已掌握并退出
+                标为已掌握并返回
               </button>
             </div>
           </div>
@@ -2871,12 +2952,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       )}
 
       {/* WHITEBOARD SETTINGS MODAL */}
-      {settingsOpen && (
-        <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+      {settingsMounted && (
+        <div className={`modal-backdrop ${settingsPhase}`} onClick={() => setSettingsOpen(false)}>
+          <div className={`modal-panel ${settingsPhase}`} style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <h2 style={{ margin: 0, fontSize: 19 }}>设置</h2>
-              <button type="button" className="hk-collapse-btn" onClick={() => setSettingsOpen(false)}>
+              <h2 style={{ margin: 0, fontSize: 19 }}>课堂显示与朗读设置</h2>
+              <button type="button" className="hk-collapse-btn" aria-label="关闭设置" onClick={() => setSettingsOpen(false)}>
                 ✕
               </button>
             </div>
@@ -2891,13 +2972,13 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       type="button"
                       className="hk-continue-card"
                       style={{
-                        borderColor: voiceId === v.id ? '#3b4f7d' : '#e5e7eb',
-                        background: voiceId === v.id ? '#e8eef9' : '#ffffff',
+                        borderColor: voiceId === v.id ? 'var(--accent)' : 'var(--border-hairline)',
+                        background: voiceId === v.id ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                       }}
                       onClick={() => setVoiceId(v.id)}
                     >
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{v.name}</div>
-                      <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>{v.desc}</div>
+                      <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink-primary)' }}>{v.name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>{v.desc}</div>
                     </button>
                   ))}
                 </div>
@@ -2919,10 +3000,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 />
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid #eef0f3' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 14 }}>板书手写体渲染</div>
-                  <div style={{ fontSize: 12, color: '#6b7280' }}>开启后白板推导采用手写楷体风格</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>开启后白板推导采用手写楷体风格</div>
                 </div>
                 <button
                   type="button"
@@ -2933,23 +3014,25 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 </button>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid #eef0f3' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 14 }}>白板背景网点</div>
-                  <div style={{ fontSize: 12, color: '#6b7280' }}>辅助板书与图形排版对齐</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>辅助板书与图形排版对齐</div>
                 </div>
                 <button
                   type="button"
                   className={`btn btn-sm ${showDots ? 'btn-primary' : 'btn-surface'}`}
                   onClick={() => setShowDots((v) => !v)}
                 >
-                  {showDots ? '显示点阵' : '纯白底'}
+                  {showDots ? '显示点阵' : '纯色底'}
                 </button>
               </div>
 
-              <div style={{ paddingTop: 10, borderTop: '1px solid #eef0f3', fontSize: 12, color: '#6b7280', lineHeight: 1.7 }}>
-                <div style={{ fontWeight: 700, color: '#374151', marginBottom: 4 }}>键盘快捷键</div>
-                <div>`Space` 播放/暂停讲课 · `← / →` 上一步/下一步 · `L` 激光笔 · `A` 荧光笔 · `F` 沉浸全屏 · `Esc` 关闭弹层/退出批注或沉浸</div>
+              <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-hairline)', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.8 }}>
+                <div style={{ fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 4 }}>键盘快捷键</div>
+                <div>
+                  <kbd className="hk-tab-cap">Space</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">A</kbd> 荧光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
+                </div>
               </div>
             </div>
           </div>

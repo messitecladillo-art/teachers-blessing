@@ -8,7 +8,7 @@ import time
 from typing import Any, AsyncGenerator
 
 from core.database import get_conn, log_telemetry, new_id
-from core.llm_gateway import call_llm, call_llm_json
+from core.llm_gateway import call_llm, call_llm_json, sanitize_user_error
 from core.sse import sse_event
 from engines.agent_tools import TOOL_REGISTRY
 from engines.credits_engine import consume_action_credits
@@ -556,9 +556,9 @@ async def handle_agent_chat_stream(
         )
 
     yield sse_event("stage", {"stage": "planning", "message": "正在分析目标、查阅已收录讲义与学习记录…"})
-    cred_check = consume_action_credits("agent_assist", f"智能体协同：{goal[:16]}")
+    cred_check = consume_action_credits("agent_assist", f"协同备课：{goal[:16]}")
     if not cred_check.get("ok"):
-        yield sse_event("error", {"message": str(cred_check.get("message") or "算力积分不足")})
+        yield sse_event("error", {"message": str(cred_check.get("message") or "学习积分不足")})
         return
 
     docs = list_indexed_documents()
@@ -586,7 +586,7 @@ async def handle_agent_chat_stream(
             temperature=0.1,
         )
     except Exception as exc:
-        yield sse_event("error", {"message": f"任务规划未能完成：{exc}"})
+        yield sse_event("error", {"message": f"任务规划未能完成：{sanitize_user_error(exc)}"})
         return
 
     decision = str(plan_obj.get("decision") or "execute_now")
@@ -807,9 +807,9 @@ async def run_diagnostic_closed_loop_stream(
 ) -> AsyncGenerator[str, None]:
     """One-click diagnostic remediation closed-loop running quiz + 6-slide deck + 7-day plan in parallel."""
     _ensure_v6_agent_columns()
-    cred_check = consume_action_credits("diagnostic_loop", f"诊断全闭环：{(title or '学情闭环')[:14]}")
+    cred_check = consume_action_credits("diagnostic_loop", f"考后巩固：{(title or '学情巩固')[:14]}")
     if not cred_check.get("ok"):
-        yield sse_event("error", {"message": str(cred_check.get("message") or "算力积分不足")})
+        yield sse_event("error", {"message": str(cred_check.get("message") or "学习积分不足")})
         return
     t0 = time.time()
     clean_title = (title or "学情诊断闭环").strip() or "学情诊断闭环"
@@ -862,7 +862,7 @@ async def run_diagnostic_closed_loop_stream(
     mistake_clause = f"；历史高频错因聚焦「{'；'.join(recurring_mistakes[:2])}」" if recurring_mistakes else ""
     thought_text = (
         f"综合诊断锁定薄弱知识点：{focus_join}{mistake_clause}。"
-        "靶向巩固测验卷、6 页错题讲评课件与 7 日靶向复习日历三项任务互不阻塞，归入同一并行组（parallel_group=1）并发执行。"
+        "已同步安排针对性巩固测验卷、6 页错题讲评课件与 7 日复习日程三项任务。"
     )
     thoughts = [thought_text]
     yield sse_event("thought", {"round": 1, "thought": thought_text})

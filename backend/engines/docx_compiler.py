@@ -702,7 +702,7 @@ def compile_study_plan_ics_and_docx(plan_id: str, title: str, goal: str, days: l
         day_date = start_date + timedelta(days=idx)
         dt_start = f"{day_date.strftime('%Y%m%d')}T190000"
         dt_end = f"{day_date.strftime('%Y%m%d')}T200000"
-        summary = f"【EduForge复习】{d.get('focus', f'Day {idx+1}')}"
+        summary = f"【知学复习】{d.get('focus', f'Day {idx+1}')}"
         desc = f"任务：{d.get('task', '')} | 自测标准：{d.get('checkpoint', '')}".replace("\n", "\\n")
         lines.extend(
             [
@@ -724,7 +724,7 @@ def compile_study_plan_ics_and_docx(plan_id: str, title: str, goal: str, days: l
     _add_title_banner(doc, f"个性化 7 日可执行复习打卡表：{title}", f"学习目标：{goal}")
     _add_section_heading(doc, "一、复习节奏与艾宾浩斯遗忘曲线说明")
     p_intro = doc.add_paragraph()
-    _add_cn_run(p_intro, "本计划依据当前错题本薄弱专题自动编排，建议配合同步导出的 .ics 日历文件设置每日晚间 19:00 固定复习提醒。", size=10)
+    _add_cn_run(p_intro, "本计划依据当前错题本薄弱专题自动编排，建议配合同步导出的系统日历提醒文件设置每日晚间 19:00 固定复习提醒。", size=10)
     _add_section_heading(doc, "二、每日可执行微任务与自查验收表（三线表）")
     if days:
         tbl = doc.add_table(rows=len(days) + 1, cols=5)

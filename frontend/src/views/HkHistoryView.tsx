@@ -173,8 +173,8 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               onClick={() => onOpenThread(t.id)}
             >
               <div>
-                <div style={{ fontSize: 15.5, fontWeight: 700, color: '#181a1f' }}>{t.title}</div>
-                <div style={{ fontSize: 12.5, color: '#6b7280', marginTop: 3 }}>
+                <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{t.title}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
                   状态：{t.status === 'completed' ? '已完成' : '可继续追问'}
                 </div>
               </div>
@@ -271,14 +271,14 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               <div key={er.id} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                 <div>
                   <span className="badge badge-warn">错题本 · 熟练度 Lv.{er.mastery_level}</span>
-                  <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: '#181a1f' }}>{er.topic_tag}</div>
-                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 3 }}>
+                  <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: 'var(--ink-primary)' }}>{er.topic_tag}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
                     {er.subject} · {er.grade_level}
                   </div>
                   <div
                     style={{
                       fontSize: 12.5,
-                      color: '#374151',
+                      color: 'var(--ink-secondary)',
                       marginTop: 6,
                       display: '-webkit-box',
                       WebkitLineClamp: 2,

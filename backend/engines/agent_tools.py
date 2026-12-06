@@ -21,6 +21,7 @@ from engines.self_repair import (
     verify_and_repair_exam,
     verify_and_repair_tutor_solution,
 )
+from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 
 async def tool_search_materials(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
@@ -104,10 +105,11 @@ async def tool_create_mindmap(args: dict[str, Any], ctx: dict[str, Any]) -> dict
         '严格输出合法 JSON：{"title": "...", "layout": "mindmap_lr", "nodes": [{"id": "n_root", "label": "...", "parent_id": null, "level": 0, "side": "center", "category": "root", "note": "..."}], "cross_links": [{"id": "cl_1", "source": "n_b1", "target": "n_b2", "label": "关联"}]}'
     )
     graph, _ = await call_llm_json(
-        system_prompt="你是教学知识图谱梳理助手，负责输出结构清晰、节点精炼的思维导图 JSON（禁止出现技术术语或修饰语）。",
+        system_prompt="你是教学知识结构梳理助手，按前置基础、核心原理、易混边界与迁移应用四层组织节点，输出结构清晰、节点精炼的思维导图 JSON（禁止出现任何技术术语）。",
         user_prompt=prompt,
         max_tokens=3200,
         temperature=0.2,
+        role_hint="pedagogy",
     )
     map_id = new_id("mmap")
     title = str(graph.get("title") or topic)[:36]
@@ -171,10 +173,11 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
                 + "\n请返回修改后的完整教案 JSON（保留所有原有字段名与类型）。"
             )
             updated, _ = await call_llm_json(
-                system_prompt="你是精准教案修订助手，按修改要求同步更新教案对应环节或练习题并保持完整合法 JSON。",
+                system_prompt="你是精准教案修订助手，按修改要求同步更新教案对应环节或练习题并保持完整合法 JSON。" + OMNIEDU_MODULE_GUIDES["lesson"],
                 user_prompt=edit_prompt,
                 max_tokens=5500,
                 temperature=0.15,
+                role_hint="pedagogy",
             )
             if isinstance(updated, dict) and updated.get("teaching_steps"):
                 edit_count = int(row["edit_count"]) + 1
@@ -232,10 +235,11 @@ async def tool_create_or_edit_lesson(args: dict[str, Any], ctx: dict[str, Any]) 
     fallback_repaired = False
     try:
         lesson_obj, _ = await call_llm_json(
-            system_prompt="你是资深教研员，负责生成结构完整、含时间轴、正副板书与分层练习的教学设计，只输出合法 JSON。",
+            system_prompt="你是资深教研员，负责生成结构完整、含时间轴、正副板书与分层练习的教学设计，只输出合法 JSON。" + OMNIEDU_MODULE_GUIDES["lesson"],
             user_prompt=prompt,
             max_tokens=5500,
             temperature=0.2,
+            role_hint="pedagogy",
         )
     except Exception:
         lesson_obj = {}
@@ -369,10 +373,11 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
                 + "请输出修改后的这一页单个合法 JSON 对象。"
             )
             new_sl, _ = await call_llm_json(
-                system_prompt="你是课件页面修订助手，严格保持页面数据结构并输出单个合法 JSON 对象（禁用 $ 和反斜杠源码）。",
+                system_prompt="你是课件页面修订助手，严格保持页面数据结构并输出单个合法 JSON 对象（禁用 $ 和反斜杠源码）。" + OMNIEDU_MODULE_GUIDES["ppt"],
                 user_prompt=prompt,
                 max_tokens=3200,
                 temperature=0.15,
+                role_hint="pedagogy",
             )
             slim[slide_no - 1] = new_sl
             repaired_slides, fix_cnt = sanitize_and_repair_slides(slim)
@@ -385,7 +390,7 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
             edit_count = int(row["edit_count"]) + 1
             art = upsert_artifact(
                 row["pptx_artifact_id"] or None,
-                title=f"课件PPT：{row['title']}",
+                title=f"演示课件：{row['title']}",
                 category="pptx",
                 module="ppt",
                 filename=compiled["pptx_filename"],
@@ -439,10 +444,11 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
     )
     try:
         parsed, _ = await call_llm_json(
-            system_prompt="你是教学课件规划助手，擅长将教案与讲义转为 6 页清晰版式幻灯片，只输出合法 JSON。",
+            system_prompt="你是教学课件规划助手，擅长将教案与讲义转为 6 页清晰版式幻灯片，只输出合法 JSON。" + OMNIEDU_MODULE_GUIDES["ppt"],
             user_prompt=prompt,
             max_tokens=6000,
             temperature=0.2,
+            role_hint="pedagogy",
         )
     except Exception:
         parsed = {}
@@ -551,7 +557,7 @@ async def tool_create_or_edit_slides(args: dict[str, Any], ctx: dict[str, Any]) 
     compiled = compile_ppt_project(deck_id=deck_id, title=deck_title, slides=slides, theme_id=theme_id)
     art = upsert_artifact(
         None,
-        title=f"课件PPT：{deck_title}",
+        title=f"演示课件：{deck_title}",
         category="pptx",
         module="ppt",
         filename=compiled["pptx_filename"],
@@ -617,10 +623,11 @@ async def tool_assemble_exam(args: dict[str, Any], ctx: dict[str, Any]) -> dict[
             q_idx = max(0, min(len(questions) - 1, int(args.get("question_index") or 0)))
             old_q = questions[q_idx]
             new_q, _ = await call_llm_json(
-                system_prompt="你是精确换题助手，必须输出单个完整题目 JSON 对象（含 id, type, score, difficulty, knowledge_point, stem, options, answer, analysis, intent, sympy_checks）。",
+                system_prompt="你是精确换题助手，必须输出单个完整题目 JSON 对象（含 id, type, score, difficulty, knowledge_point, stem, options, answer, analysis, intent, sympy_checks）。" + OMNIEDU_MODULE_GUIDES["exam"],
                 user_prompt=f"原第 {q_idx + 1} 题：\n{json.dumps(old_q, ensure_ascii=False)}\n\n替换要求：{instruction}\n",
                 max_tokens=3200,
                 temperature=0.15,
+                role_hint="pedagogy",
             )
             repaired_sub, rep_cnt = await verify_and_repair_exam(
                 {"subject": exam_obj.get("subject", ""), "grade_level": exam_obj.get("grade_level", ""), "questions": [new_q]},
@@ -712,10 +719,11 @@ async def tool_assemble_exam(args: dict[str, Any], ctx: dict[str, Any]) -> dict[
             + '\n严格输出合法 JSON：{"title": "...", "subject": "...", "grade_level": "...", "total_score": 30, "duration_minutes": 20, "questions": [{"id": "q1", "type": "单选题", "score": 5, "difficulty": "基础", "knowledge_point": "...", "stem": "...", "options": ["A. ...", "B. ...", "C. ...", "D. ..."], "answer": "A", "analysis": "...", "intent": "...", "sympy_checks": []}]}'
         )
         raw_exam, _ = await call_llm_json(
-            system_prompt="你是严谨的命题老师，确保题干条件完备且所有选项互不相同，只输出合法 JSON。",
+            system_prompt="你是严谨的命题老师，确保题干条件完备且所有选项互不相同，只输出合法 JSON。" + OMNIEDU_MODULE_GUIDES["exam"],
             user_prompt=prompt,
             max_tokens=5000,
             temperature=0.2,
+            role_hint="pedagogy",
         )
         exam_obj, repaired_cnt = await verify_and_repair_exam(raw_exam, max_retries=2)
 
@@ -808,10 +816,11 @@ async def tool_solve_question(args: dict[str, Any], ctx: dict[str, Any]) -> dict
         + '\n严格输出合法 JSON：{"topic_tag": "...", "known_conditions": ["..."], "missing_condition_check": {"has_ambiguity": false, "prompt": "..."}, "hints": [{"level": 1, "title": "...", "content": "..."}], "steps": [{"step": 1, "title": "...", "derivation": "...", "theorem_basis": "..."}], "final_answer": "...", "sympy_checks": [], "evidence_checks": []}'
     )
     parsed, _ = await call_llm_json(
-        system_prompt="你是严谨的学科答疑助手，需分步给出清晰解答与依据，只输出合法 JSON。",
+        system_prompt="你是严谨耐心的学科答疑老师，先核查隐含条件，再分步给出启发提示与严谨推导，只输出合法 JSON（严禁出现任何技术名词）。",
         user_prompt=prompt,
         max_tokens=4500,
         temperature=0.15,
+        role_hint="tutor",
     )
     parsed, verification = await verify_and_repair_tutor_solution(
         question=question,
@@ -877,10 +886,11 @@ async def tool_craft_course(args: dict[str, Any], ctx: dict[str, Any]) -> dict[s
 
     try:
         crafted, _ = await call_llm_json(
-            system_prompt="你是课程结构设计师。请将学习主题拆成 2 个紧凑单元（每单元 2 讲），文字平实简明，公式用 `$...$`。输出 JSON：{\"title\":\"...\",\"description\":\"...\",\"units\":[{\"unit_index\":1,\"title\":\"...\",\"summary\":\"...\",\"lectures\":[{\"title\":\"...\",\"summary\":\"...\",\"duration_min\":16,\"board_blocks\":[{\"heading\":\"...\",\"lines\":[\"...\",\"...\"],\"highlight_note\":\"...\"}],\"opening_dialogue\":\"...\",\"quiz\":{\"question\":\"...\",\"options\":[\"A. ...\",\"B. ...\",\"C. ...\",\"D. ...\"],\"answer\":\"A\",\"explanation\":\"...\"}}]}]}",
+            system_prompt="你是课程结构设计师。" + OMNIEDU_MODULE_GUIDES["course"] + " 请将学习主题拆成 2 个紧凑单元（每单元 2 讲），文字平实简明，公式用 `$...$`。输出 JSON：{\"title\":\"...\",\"description\":\"...\",\"units\":[{\"unit_index\":1,\"title\":\"...\",\"summary\":\"...\",\"lectures\":[{\"title\":\"...\",\"summary\":\"...\",\"duration_min\":16,\"board_blocks\":[{\"heading\":\"...\",\"lines\":[\"...\",\"...\"],\"highlight_note\":\"...\"}],\"opening_dialogue\":\"...\",\"quiz\":{\"question\":\"...\",\"options\":[\"A. ...\",\"B. ...\",\"C. ...\",\"D. ...\"],\"answer\":\"A\",\"explanation\":\"...\"}}]}]}",
             user_prompt=f"主题：{topic} ｜ 学科：{subject} ｜ 学段：{grade}\n背景资料：{str(ctx.get('shared_context') or '')[:1200]}",
             max_tokens=3600,
             temperature=0.2,
+            role_hint="pedagogy",
         )
         if isinstance(crafted, dict) and crafted.get("units"):
             payload["title"] = str(crafted.get("title") or payload["title"])[:36]

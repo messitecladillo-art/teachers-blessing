@@ -300,6 +300,7 @@ export interface ExamSubmissionResult {
   logged_error_count: number;
   analytics_report_id: string;
   weak_topics: string[];
+  coach_summary?: string;
   item_results: {
     question_id: string;
     index: number;
@@ -309,6 +310,7 @@ export interface ExamSubmissionResult {
     correct: boolean;
     feedback: string;
     correct_answer: string;
+    diagnostic_tip?: string;
   }[];
 }
 

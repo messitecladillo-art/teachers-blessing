@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
-from core.llm_gateway import call_llm, call_llm_json, extract_json_payload
+from core.llm_gateway import call_llm, call_llm_json, extract_json_payload, sanitize_user_error
 from core.sse import sse_event
 from engines.knowledge_index import get_document_chunks, list_indexed_documents, search_source_chunks
 from engines.math_verifier import extract_plottable_expression, verify_freeform_expression
@@ -892,8 +892,11 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
 
             yield sse_event("stage", {"stage": "outline", "message": f"正在按{mode_label}模式编排 {unit_target} 个学习单元与讲次…"})
 
+            from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
+
             sys_prompt = (
                 "你是系统化课程结构设计师。请将用户的学习或备课主题转化为一份结构清晰的单元课程 JSON。\n"
+                f"{OMNIEDU_MODULE_GUIDES['course']}\n"
                 "注意：文字需平实精确，避免浮夸修辞，不得提及任何底层软件名。数学公式统一用 `$...$`。\n"
                 "严格输出合法 JSON：\n"
                 '{"title": "简练课程名(<=18字)", "subject": "学科", "grade_level": "学段", '
@@ -919,6 +922,7 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
                     user_prompt=user_prompt,
                     max_tokens=5500,
                     temperature=0.25,
+                    role_hint="pedagogy",
                 )
                 crafted = raw_crafted if isinstance(raw_crafted, dict) else {}
             except Exception:
@@ -1185,7 +1189,7 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
             log_telemetry("course", "craft", duration_ms=dur_ms, verified_ok=True, meta={"course_id": cid})
             yield sse_event("result", {"course": _row_to_course(row), "duration_ms": dur_ms})
         except Exception as exc:
-            yield sse_event("error", {"message": f"课程创建失败：{exc}"})
+            yield sse_event("error", {"message": f"课程创建失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -1550,9 +1554,9 @@ async def _run_whiteboard_chat_turn(
     from engines.credits_engine import consume_action_credits
     from engines.semantic_bank import get_omniedu_task_spec
 
-    cred_check = consume_action_credits("whiteboard_chat", f"白板追问：{(msg_text or '配图诊断')[:16]}")
+    cred_check = consume_action_credits("whiteboard_chat", f"课堂追问：{(msg_text or '配图诊断')[:16]}")
     if not cred_check.get("ok"):
-        raise HTTPException(status_code=402, detail=str(cred_check.get("message") or "算力积分不足"))
+        raise HTTPException(status_code=402, detail=str(cred_check.get("message") or "学习积分不足"))
     course, units, target_lec = _load_course_and_lecture(course_id, lecture_id)
     task_spec = get_omniedu_task_spec(pedagogical_task)
     valid_imgs = [img for img in (images or []) if isinstance(img, str) and img.strip()][:3]
@@ -1575,7 +1579,7 @@ async def _run_whiteboard_chat_turn(
         else "白板课堂一对一启发式主讲老师"
     )
     task_clause = (
-        f"\n必须严格执行以下辅导协议：{task_spec['en_instruction']}\n{task_spec['zh_directive']}\n"
+        f"\n必须严格执行以下点拨要求：{task_spec['en_instruction']}\n{task_spec['zh_directive']}\n"
         if task_spec["id"] != "standard"
         else ""
     )
@@ -1590,7 +1594,7 @@ async def _run_whiteboard_chat_turn(
         f"{task_clause}"
         "要求：语言平实清晰，少用修辞，严禁出现底层工具或代码词；数学公式用 `$...$`。\n"
         "严格输出 JSON：\n"
-        '{"reply": "符合辅导协议的回答(<=220字)", '
+        '{"reply": "符合点拨要求的回答(<=220字)", '
         '"board_block": {"block_type": "concept|derivation|example|trap|summary", "heading": "补充板书标题(<=16字)", '
         '"lines": ["公式或推导关键步骤1", "对比或验证结论2"], "highlight_note": "一句话点睛", '
         '"narration": "口语化清晰朗读稿(不含LaTeX反斜杠)", "teaching_tip": "课堂停顿或板书提醒"}}'
@@ -1639,7 +1643,7 @@ async def _run_whiteboard_chat_turn(
         elif task_spec["id"] == "diagnose_and_correct":
             reply_text = f"{focus_hint}，前序求导变形方向是对的，第一个实质性疏漏在于未先剔除间断点/定义域边界就直接合并区间；请先补写定义域再分段列表。"
         elif task_spec["id"] == "mathfish_multirelation":
-            reply_text = f"{focus_hint}，直接课标锚点是导数判单调性，前置依赖为不等式因式分解与函数定义域，邻近易混点为极值可导性，后继拓展为含参恒成立讨论。"
+            reply_text = f"{focus_hint}，本处核心考点是导数判单调性，前置知识为不等式因式分解与函数定义域，容易混淆的是极值点可导性，后续延伸为含参恒成立讨论。"
         else:
             reply_text = f"{focus_hint}，关键在于先把题目或结论里的约束条件拆出来，核对每一步推导的前提是否成立，再用简单特例代入验算一遍。已在左侧白板补充记录。"
     if raw_blk is None:
@@ -1720,7 +1724,7 @@ async def whiteboard_lecture_chat_stream(course_id: str, lecture_id: str, req: W
 
     async def gen():
         try:
-            yield sse_event("stage", {"stage": "thinking", "message": "正在按辅导协议结合白板板书推演…"})
+            yield sse_event("stage", {"stage": "thinking", "message": "正在结合当前白板板书梳理思路…"})
             res = await _run_whiteboard_chat_turn(
                 course_id,
                 lecture_id,
@@ -1742,7 +1746,7 @@ async def whiteboard_lecture_chat_stream(course_id: str, lecture_id: str, req: W
         except HTTPException as hex_err:
             yield sse_event("error", {"message": hex_err.detail})
         except Exception as exc:
-            yield sse_event("error", {"message": f"白板讲解生成失败：{exc}"})
+            yield sse_event("error", {"message": f"白板讲解生成失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -1945,6 +1949,7 @@ async def whiteboard_teach_step_stream(course_id: str, lecture_id: str, req: Tea
                     user_prompt=user_prompt,
                     max_tokens=1800,
                     temperature=0.25,
+                    role_hint="tutor",
                 )
                 parsed = raw_parsed if isinstance(raw_parsed, dict) else {}
             except Exception:
@@ -2050,7 +2055,7 @@ async def whiteboard_teach_step_stream(course_id: str, lecture_id: str, req: Tea
         except HTTPException as hex_err:
             yield sse_event("error", {"message": hex_err.detail})
         except Exception as exc:
-            yield sse_event("error", {"message": f"讲课动作执行失败：{exc}"})
+            yield sse_event("error", {"message": f"讲课动作执行失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -2207,12 +2212,12 @@ async def whiteboard_lecture_agent_assist_stream(
             )
             key_concepts = list(dict.fromkeys([crs_title, lec_title, *trap_headings[:2], *block_headings[:2]]))
 
-            yield sse_event("stage", {"stage": "planning", "message": f"正在结合《{lec_title}》板书编排跨模块协同工具…"})
+            yield sse_event("stage", {"stage": "planning", "message": f"正在结合《{lec_title}》板书同步生成配套资料…"})
 
             if quick_intent == "sync_lesson_ppt":
                 user_display = raw_msg or f"围绕本讲《{lec_title}》板书同步生成配套教案与 6 页演示课件"
                 thought_text = (
-                    f"已提取本讲《{lec_title}》板书结构与重难点提示，配套教案与演示课件均以当前板书为源材料且彼此无阻塞依赖，采用并行批次（parallel_group=1）同时编译。"
+                    f"已提取本讲《{lec_title}》板书结构与重难点提示，同步编写配套教案与课堂演示课件。"
                 )
                 plan_summary = f"围绕《{lec_title}》并行生成配套教案与演示课件："
                 planned_steps: list[dict[str, Any]] = [
@@ -2246,7 +2251,7 @@ async def whiteboard_lecture_agent_assist_stream(
             elif quick_intent == "remediation_quiz":
                 user_display = raw_msg or f"针对本讲《{lec_title}》概念边界与易错反例生成 4 题靶向巩固测验"
                 thought_text = (
-                    f"聚焦本讲《{lec_title}》核心概念与反例警示，直接从学科题库与诊断引擎抽选生成 4 道靶向巩固测验卷并挂载至本课。"
+                    f"聚焦本讲《{lec_title}》核心概念与反例警示，针对性组配 4 道巩固测验题并关联至本课。"
                 )
                 plan_summary = f"生成《{lec_title}》4 题靶向巩固测验卷："
                 planned_steps = [
@@ -2260,7 +2265,7 @@ async def whiteboard_lecture_agent_assist_stream(
             elif quick_intent == "study_calendar":
                 user_display = raw_msg or f"制定本讲《{lec_title}》7 日复习计划并整理一页重点速查表"
                 thought_text = (
-                    f"提炼本讲《{lec_title}》关键推演步骤与避坑提示，并发生成 7 日学习流日历待办与高密度速查表（parallel_group=1）。"
+                    f"提炼本讲《{lec_title}》关键推演步骤与避坑提示，同步生成 7 日复习待办与一页重点速查表。"
                 )
                 plan_summary = f"并行排定《{lec_title}》7 日复习日历与重点速查表："
                 planned_steps = [
@@ -2479,7 +2484,7 @@ async def whiteboard_lecture_agent_assist_stream(
         except HTTPException as hex_err:
             yield sse_event("error", {"message": hex_err.detail})
         except Exception as exc:
-            yield sse_event("error", {"message": f"白板协同助手执行失败：{exc}"})
+            yield sse_event("error", {"message": f"课堂助手执行失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -2948,8 +2953,11 @@ async def regenerate_course_cheatsheet(course_id: str, req: CheatsheetReq) -> di
             continue
         unit_notes.append(f"单元{u['unit_index']} {u['title']}: {u.get('summary','')}")
 
+    from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
+
     sys_prompt = (
         "你是高密度学科速查表设计师。请把给定课程梳理成适合一页打印复习的清晰速查表 JSON（分 3~4 个主题模块，每块 2~3 条核心条目）。\n"
+        f"{OMNIEDU_MODULE_GUIDES['cheatsheet']}\n"
         "用词简明精确，公式用 `$...$`，不要出现浮夸词汇。\n"
         '严格输出 JSON：{"title": "...", "subtitle": "...", "sections": [{"title": "模块名", "badge": "分类标签", "items": [{"term": "概念/定理名", "formula_or_rule": "核心表达式与条件", "highlight_color": "blue|yellow|none", "trap_note": "易错反例提示"}]}]}'
     )
@@ -2962,6 +2970,7 @@ async def regenerate_course_cheatsheet(course_id: str, req: CheatsheetReq) -> di
             user_prompt=user_prompt,
             max_tokens=2800,
             temperature=0.2,
+            role_hint="pedagogy",
         )
         if isinstance(parsed, dict) and parsed.get("sections"):
             cs_obj = parsed
@@ -2982,8 +2991,11 @@ async def generate_custom_cheatsheet(req: CustomCheatsheetReq) -> dict[str, Any]
     if not topic:
         raise HTTPException(status_code=400, detail="请输入速查表主题")
 
+    from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
+
     sys_prompt = (
-        "你是高密度学科速查表设计师。请为指定知识点制作一份多栏打印级速查表 JSON，涵盖核心定义与公式、标准求解程序、典型反例与边界陷阱三个板块。\n"
+        "你是高密度学科速查表设计师。请为指定知识点制作一份多栏打印级速查表 JSON，涵盖前置公式衔接、核心定义与求解步骤、典型反例与边界陷阱三个板块。\n"
+        f"{OMNIEDU_MODULE_GUIDES['cheatsheet']}\n"
         "语言简短平实，公式用 `$...$`。\n"
         '严格输出 JSON：{"title": "...", "subtitle": "...", "sections": [{"title": "板块名", "badge": "标签", "items": [{"term": "要点名", "formula_or_rule": "公式或判定规则", "highlight_color": "blue|yellow|none", "trap_note": "易错提示"}]}]}'
     )
@@ -2994,6 +3006,7 @@ async def generate_custom_cheatsheet(req: CustomCheatsheetReq) -> dict[str, Any]
             user_prompt=f"主题：{topic} | 学科：{req.subject} | 学段：{req.grade_level}",
             max_tokens=2600,
             temperature=0.2,
+            role_hint="pedagogy",
         )
         if isinstance(parsed, dict) and parsed.get("sections"):
             cs_obj = parsed

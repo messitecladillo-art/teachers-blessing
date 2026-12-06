@@ -103,71 +103,100 @@ OMNIEDU_SHORT_ALIASES: dict[str, str] = {
 OMNIEDU_PEDAGOGICAL_TASKS: dict[str, dict[str, str]] = {
     "standard": {
         "id": "standard",
-        "label": "标准全解核验",
-        "badge": "全步推导+验算",
+        "label": "完整分步讲解",
+        "badge": "步骤拆解与验算",
         "category": "solving",
         "en_instruction": (
             "Solve the problem independently and accurately using all provided text and visual evidence. "
             "Give a clear, self-contained derivation and finish with one unambiguous final answer in the requested format."
         ),
-        "zh_directive": "完整呈现条件检查、三级提示与严密推导步骤，并输出可由 SymPy 核验的算式与最终结论。",
+        "zh_directive": "完整呈现审题条件核查、渐进式提示与清晰分步推导，并给出可精确验算的计算过程与最终结论。",
     },
     "mathtutor_scaffolding": {
         "id": "mathtutor_scaffolding",
-        "label": "最小脚手架 (Scaffolding)",
-        "badge": "两句微提示",
+        "label": "两句话轻点拨",
+        "badge": "只给关键一步",
         "category": "tutoring",
         "en_instruction": (
             "You are an experienced math teacher responding to a student in a useful and caring way. "
             "Give the smallest helpful next scaffold and keep the response to at most two sentences."
         ),
         "zh_directive": (
-            "【OmniEdu 最小脚手架协议 (mathtutor_scaffolding)】：在直接互动回复/首轮点拨中，只给出推进下一步所需的「最小有效提示」，"
+            "在首轮点拨或互动回复中，只给出推进下一步思考所需的最精炼提示，"
             "严格控制在最多两句话以内，绝不直接替学生把整道题算完。"
         ),
     },
     "active_probe": {
         "id": "active_probe",
-        "label": "反剧透追问 (Active Probe)",
-        "badge": "严禁剧透答案",
+        "label": "启发追问",
+        "badge": "先想不给答案",
         "category": "tutoring",
         "en_instruction": (
             "Facilitate active learning with one actionable question that asks the learner to calculate, compare, "
             "retrieve, test, explain, or inspect something relevant. Do not reveal the final answer."
         ),
         "zh_directive": (
-            "【OmniEdu 主动探究追问协议 (active_probe)】：提出且仅提出一个具体可操作的探究性问题（让学生亲手计算、比对、检验特例或检查某处边界），"
+            "提出且仅提出一个具体可操作的追问（引导学生亲手计算一步、比对符号、代入特值或检查某处边界），"
             "严禁在点拨与互动回复中直接透露最终答案！"
         ),
     },
     "diagnose_and_correct": {
         "id": "diagnose_and_correct",
-        "label": "保对抓首错 (ErrorRadar)",
-        "badge": "首错点定位",
+        "label": "检查草稿找首错",
+        "badge": "先肯定对再纠错",
         "category": "diagnosis",
         "en_instruction": (
             "Diagnose the learner's actual error from the supplied work or dialogue. Preserve correct work, "
             "identify the first material issue, explain why it matters, and provide the most useful next correction or resolution."
         ),
         "zh_directive": (
-            "【OmniEdu 保对抓首错诊断协议 (diagnose_and_correct)】：仔细核查学生的手写草稿或已写思路，先明确肯定并保留其正确的推导部分，"
-            "精准定位「第一个实质性出错步骤（First Material Error）」，解释错因根源并给出针对性的下一步修正建议。"
+            "仔细核查学生的手写草稿或已写思路，先明确肯定并保留做对的步骤，"
+            "精准找出第一处真正出错的地方，讲清为什么错，并给出下一步怎么订正。"
         ),
     },
     "mathfish_multirelation": {
         "id": "mathfish_multirelation",
-        "label": "课标图谱锚定 (MathFish)",
-        "badge": "前置/邻近/后继",
+        "label": "串联前后知识",
+        "badge": "前置·核心·进阶",
         "category": "curriculum",
         "en_instruction": (
             "Analyze the curriculum relationship requested by the MathFish task. Distinguish direct alignment "
             "from prerequisites, neighboring skills, and later applications, and return only the requested relation format."
         ),
         "zh_directive": (
-            "【OmniEdu 课标多维锚定协议 (mathfish_multirelation)】：严格区分该题考查的「直接课标核心概念（Direct Alignment）」、"
-            "「必备前置基础（Prerequisites）」、「易混淆邻近技能（Neighboring Skills）」与「后续高阶应用（Later Applications）」。"
+            "清晰梳理本题对应的核心考点、必备前置知识、容易混淆的相近概念以及后续综合延伸方向。"
         ),
     },
+}
+
+OMNIEDU_MODULE_GUIDES: dict[str, str] = {
+    "course": (
+        "教学能力要求：每个学习单元严格遵循「唤醒前置基础 → 建立直观画面 → 规范步骤推演 → 正误反例辨析 → 变式迁移」顺序组织；"
+        "用自然亲切的教师语言表达，严禁出现任何模型名、算法名、编程或软件技术词汇。"
+    ),
+    "lesson": (
+        "教学能力要求：在教学过程中明确预设「学生最容易卡壳的误区」以及教师对应的「两句话不剧透追问话术」，"
+        "打通前置旧知与后续进阶应用，严禁出现任何技术栈名词。"
+    ),
+    "ppt": (
+        "教学能力要求：课件版式兼顾「直观引入」「先想后看的留白设问」「正误对比避坑」与「方法口诀收束」，"
+        "所有标题与要点平实自然，严禁出现任何底层引擎或技术名词。"
+    ),
+    "exam": (
+        "教学能力要求：客观题的每个干扰项必须对应一种真实学生常见错因（如漏判定义域、忘验变号、符号看反），"
+        "解析中先点明易错陷阱再给规范步骤，严禁出现任何技术名词。"
+    ),
+    "mindmap": (
+        "教学能力要求：按「前置基础 → 核心概念与法则 → 易混边界与反例 → 典型题型与迁移应用」四层脉络组织分支节点，"
+        "节点文字精炼直观，严禁出现任何软件或技术术语。"
+    ),
+    "analytics": (
+        "教学能力要求：深入剖析低得分率题目背后的共性认知迷思（而非仅罗列分数），"
+        "并按「基础补漏组」「易错纠偏组」「综合拓展组」给出可直接落地的分层辅导建议，严禁出现技术术语。"
+    ),
+    "cheatsheet": (
+        "教学能力要求：速查表须兼顾「前置公式衔接」「核心判定步骤」「高频易混反例」与「考前自测追问」，方便一页温故知新。"
+    ),
 }
 
 
@@ -193,6 +222,11 @@ def is_omniedu_model(name: str) -> bool:
 def get_omniedu_task_spec(task_id: str | None) -> dict[str, str]:
     key = str(task_id or "standard").strip().lower()
     return OMNIEDU_PEDAGOGICAL_TASKS.get(key, OMNIEDU_PEDAGOGICAL_TASKS["standard"])
+
+
+def get_omniedu_module_guide(module: str | None) -> str:
+    key = str(module or "course").strip().lower()
+    return OMNIEDU_MODULE_GUIDES.get(key, OMNIEDU_MODULE_GUIDES["course"])
 
 
 def resolve_eduforge_bank_paths(base_dir: str | Path | None = None) -> tuple[Path | None, Path | None]:
