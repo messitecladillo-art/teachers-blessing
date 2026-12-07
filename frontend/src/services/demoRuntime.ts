@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v76';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v77';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -2664,9 +2664,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.6' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.7' });
     const billing = loadDemoBilling();
-    st.version = 'v7.6';
+    st.version = 'v7.7';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -4428,6 +4428,23 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const mapId = makeId('mmap');
     const artId = makeId('art');
     const drawioXml = compileDrawioXmlInBrowser(graph, mapId);
+    const nowSec = Date.now() / 1000;
+    const art = {
+      id: artId,
+      title: `思维导图：${title}`,
+      category: 'drawio',
+      module: 'tutor',
+      filename: `${title}.drawio`,
+      file_path: '',
+      mime_type: 'application/xml',
+      size_bytes: drawioXml.length,
+      verified_status: 'verified',
+      revision_count: 0,
+      download_url: `/api/artifacts/${artId}/download`,
+      created_at: nowSec,
+      updated_at: nowSec,
+      meta: { mindmap_id: mapId, node_count: Array.isArray(graph.nodes) ? graph.nodes.length : 0 },
+    };
     const createdMap = {
       id: mapId,
       title,
@@ -4437,7 +4454,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       graph,
       drawio_xml: drawioXml,
       artifact_id: artId,
+      artifact: art,
     };
+    state.artifacts.unshift(art);
     state.mindmaps.unshift(createdMap);
     persistState();
     return { ok: true, mindmap: cloneJson(createdMap) } as T;
@@ -4504,6 +4523,15 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       mm.graph = nextGraph;
       if (nextGraph.title) mm.title = String(nextGraph.title);
       mm.drawio_xml = compileDrawioXmlInBrowser(nextGraph, mid);
+    }
+    const linkedArt = state.artifacts.find((a) => a.id === mm?.artifact_id);
+    if (linkedArt && mm) {
+      linkedArt.title = `思维导图：${mm.title}`;
+      linkedArt.filename = `${mm.title}.drawio`;
+      linkedArt.size_bytes = String(mm.drawio_xml || '').length;
+      linkedArt.revision_count = Number(linkedArt.revision_count || 0) + 1;
+      linkedArt.updated_at = Date.now() / 1000;
+      mm.artifact = linkedArt;
     }
     persistState();
     return { ok: true, mindmap: cloneJson(mm) } as T;
@@ -5758,17 +5786,23 @@ export async function demoSseStream(
   }
 
   if (path === '/api/mindmap/generate') {
-    const topicStr = String(body.topic || '').trim();
+    const topicStr = String(body.topic || '').trim() || '学科核心思维导图';
+    callbacks.onStage?.('parse', `正在梳理「${topicStr}」核心原理分支…`);
+    await pause(180, signal);
+    callbacks.onStage?.('layout', '正在构建跨学科关联与反例节点…');
+    await pause(160, signal);
+    assertNotAborted(signal);
     const res = await demoApiJson<{ mindmap: Record<string, unknown> }>('/api/mindmap/from-topic', {
       method: 'POST',
       body: JSON.stringify({
-        custom_title: topicStr || '学科核心思维导图',
+        custom_title: topicStr,
         subject: body.subject || '通用学科',
         domain_id: body.domain || '',
         branch: body.branch || '',
       }),
     });
-    callbacks.onResult({ mindmap: res.mindmap, duration_ms: 300 });
+    assertNotAborted(signal);
+    callbacks.onResult({ mindmap: res.mindmap, duration_ms: 340 });
     return;
   }
 

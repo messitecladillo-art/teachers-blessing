@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson } from '../services/api';
 import { CourseRecord, MarketplaceCourse } from '../types';
 import { assetUrl } from '../utils/assets';
-import { useAnimatedPresence } from '../utils/motion';
+import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
 
 function normCourseTitle(s: string): string {
   return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
@@ -33,6 +33,8 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
   const [previewItem, setPreviewItem] = useState<MarketplaceCourse | null>(null);
   const [cachedPreview, setCachedPreview] = useState<MarketplaceCourse | null>(null);
   const { mounted: previewMounted, phase: previewPhase } = useAnimatedPresence(Boolean(previewItem));
+  const reqSeqRef = useRef(0);
+  const catBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const desiredMode = tabMode === 'teaching' ? 'teaching' : 'self_study';
 
   const findEnrolled = useCallback(
@@ -60,13 +62,19 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
   useEffect(() => {
     if (!previewItem) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPreviewItem(null);
+      if (e.isComposing || enrollingId) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setPreviewItem(null);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [previewItem]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [previewItem, enrollingId]);
 
   const loadMarketplace = async (cat: string, qText: string, mode: 'curated' | 'teaching') => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setErrorMsg('');
     try {
@@ -76,13 +84,17 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
         featured_bento: MarketplaceCourse[];
         items: MarketplaceCourse[];
       }>(`/api/courses/marketplace?${qs}`);
+      if (seq !== reqSeqRef.current) return;
       setCategories(res.categories || ['全部']);
       setBento(res.featured_bento || []);
       setItems(res.items || []);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : '加载课程集市失败，请稍后重试');
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -221,6 +233,8 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
 
       {/* 11-Category Horizontal Bar */}
       <div
+        role="tablist"
+        aria-label="课程学科分类"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -230,14 +244,48 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
           paddingBottom: 10,
           marginBottom: 20,
         }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || categories.length === 0) return;
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            const curIdx = Math.max(0, categories.indexOf(category));
+            const nextCat =
+              e.key === 'Home'
+                ? categories[0]
+                : e.key === 'End'
+                ? categories[categories.length - 1]
+                : categories[(curIdx + (e.key === 'ArrowRight' ? 1 : -1) + categories.length) % categories.length];
+            setCategory(nextCat);
+            window.requestAnimationFrame(() => {
+              const btn = catBtnRefs.current[nextCat];
+              btn?.focus();
+              btn?.scrollIntoView({ behavior: smoothScrollBehavior(), inline: 'center', block: 'nearest' });
+            });
+          }
+        }}
       >
         {categories.map((cat) => {
           const active = category === cat;
           return (
             <button
               key={cat}
+              ref={(el) => {
+                catBtnRefs.current[cat] = el;
+              }}
               type="button"
-              onClick={() => setCategory(cat)}
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              onClick={() => {
+                setCategory(cat);
+                window.requestAnimationFrame(() => {
+                  catBtnRefs.current[cat]?.scrollIntoView({
+                    behavior: smoothScrollBehavior(),
+                    inline: 'center',
+                    block: 'nearest',
+                  });
+                });
+              }}
               style={{
                 border: 'none',
                 borderBottom: active ? '2px solid var(--ink-primary)' : '2px solid transparent',
@@ -401,7 +449,12 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
         const previewEnrolled = findEnrolled(cachedPreview.title);
         const previewDirectOpen = Boolean(previewEnrolled && previewEnrolled.mode === desiredMode && onOpenExistingCourse);
         return (
-          <div className={`modal-backdrop ${previewPhase}`} onClick={() => setPreviewItem(null)}>
+          <div
+            className={`modal-backdrop ${previewPhase}`}
+            onClick={() => {
+              if (!enrollingId) setPreviewItem(null);
+            }}
+          >
             <div
               className={`modal-panel ${previewPhase}`}
               role="dialog"
@@ -414,7 +467,10 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                 type="button"
                 className="hk-circle-btn"
                 aria-label="关闭预览"
-                onClick={() => setPreviewItem(null)}
+                disabled={Boolean(enrollingId)}
+                onClick={() => {
+                  if (!enrollingId) setPreviewItem(null);
+                }}
                 style={{
                   position: 'absolute',
                   top: 14,
@@ -450,7 +506,14 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                 {cachedPreview.description}
               </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-surface btn-sm" onClick={() => setPreviewItem(null)}>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  disabled={Boolean(enrollingId)}
+                  onClick={() => {
+                    if (!enrollingId) setPreviewItem(null);
+                  }}
+                >
                   关闭
                 </button>
                 <button

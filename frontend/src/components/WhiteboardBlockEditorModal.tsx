@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BoardBlock } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
+import { MathText } from './MathText';
 
 export interface BoardEditorPayload {
   op: 'add_block' | 'update_block' | 'add_page';
@@ -81,12 +82,28 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     }
   }, [open, mode, initialBlock, pageIndex, totalPages]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || saving) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, saving, onClose]);
+
   if (!mounted || typeof document === 'undefined') return null;
 
   const lines = linesText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+
+  const hasMathSyntax = [heading, linesText, highlightNote].some((s) => /\$|\\[a-zA-Z(|[]/.test(s));
 
   const canSubmit =
     mode === 'add_page' ? Boolean(roadmapTitle.trim()) : Boolean(heading.trim() || lines.length > 0);
@@ -109,15 +126,24 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
   };
 
   return createPortal(
-    <div className={`modal-backdrop ${phase}`} onClick={onClose}>
+    <div
+      className={`modal-backdrop ${phase}`}
+      onClick={() => {
+        if (!saving) onClose();
+      }}
+    >
       <div
         className={`modal-panel ${phase}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wb-block-editor-title"
         style={{ maxWidth: 560, maxHeight: '88vh', overflowY: 'auto' }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
           if (e.key === 'Escape') {
             e.stopPropagation();
-            onClose();
+            if (!saving) onClose();
           } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
             handleSubmit();
@@ -125,10 +151,10 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-          <h3 style={{ margin: 0, fontSize: 18 }}>
+          <h3 id="wb-block-editor-title" style={{ margin: 0, fontSize: 18 }}>
             {mode === 'edit_block' ? '编辑板书块' : mode === 'add_page' ? '新建白板页面' : `新增板书块（第 ${pageIndex} 页）`}
           </h3>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭" disabled={saving} onClick={onClose}>
             <IconCloseX size={18} />
           </button>
         </div>
@@ -227,8 +253,42 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
             />
           </div>
 
+          {hasMathSyntax && (
+            <div
+              className="hk-stage-swap"
+              data-testid="wb-editor-math-preview"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                fontSize: 13,
+              }}
+            >
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>公式排版实时预览</div>
+              {heading.trim() && (
+                <div style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
+                  <MathText inline text={heading.trim()} />
+                </div>
+              )}
+              {lines.map((ln, idx) => (
+                <div key={idx} style={{ color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                  <MathText text={ln} />
+                </div>
+              ))}
+              {highlightNote.trim() && (
+                <div style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 600 }}>
+                  提醒：<MathText inline text={highlightNote.trim()} />
+                </div>
+              )}
+            </div>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 6 }}>
-            <button type="button" className="btn btn-surface btn-sm" onClick={onClose}>
+            <button type="button" className="btn btn-surface btn-sm" disabled={saving} onClick={onClose}>
               取消
             </button>
             <button

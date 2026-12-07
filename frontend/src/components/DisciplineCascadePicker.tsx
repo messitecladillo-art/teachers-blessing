@@ -100,6 +100,12 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
               background: 'var(--bg-subtle)',
               border: '1px solid var(--border-hairline)',
             }}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && e.key === 'Escape') {
+                e.stopPropagation();
+                setExpanded(false);
+              }
+            }}
           >
             <div>
               <label className="field-label">学科门类</label>
@@ -152,6 +158,32 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
                 />
               </div>
             </div>
+
+            {activeDomain?.default_grades && activeDomain.default_grades.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>常用学段：</span>
+                {activeDomain.default_grades.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    className={`hk-chip-btn ${gradeLevel === g ? 'active' : ''}`}
+                    style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                    onClick={() =>
+                      onChange({
+                        domainId: activeDomain.id,
+                        domainName: activeDomain.name,
+                        branch: activeBranchObj?.name || branch,
+                        subject,
+                        gradeLevel: g,
+                      })
+                    }
+                    data-testid={`cascade-grade-chip-${g}`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

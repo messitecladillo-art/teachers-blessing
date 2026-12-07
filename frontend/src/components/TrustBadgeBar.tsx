@@ -83,13 +83,13 @@ export const TrustBadgeBar: React.FC<TrustBadgeBarProps> = ({ verification, unce
                   }}
                 >
                   {chk.passed ? (
-                    <IconVerifyCheck size={15} color="#047857" style={{ marginTop: 2, flexShrink: 0 }} />
+                    <IconVerifyCheck size={15} color="var(--success)" style={{ marginTop: 2, flexShrink: 0 }} />
                   ) : (
-                    <IconCrossCircle size={15} color="#BE123C" style={{ marginTop: 2, flexShrink: 0 }} />
+                    <IconCrossCircle size={15} color="var(--seal)" style={{ marginTop: 2, flexShrink: 0 }} />
                   )}
                   <div style={{ minWidth: 0 }}>
                     <strong>{cleanUserFacingText(chk.label)}：</strong>
-                    <MathText inline text={chk.detail} />
+                    <MathText inline text={cleanUserFacingText(chk.detail)} />
                   </div>
                 </div>
               ))}
@@ -101,7 +101,7 @@ export const TrustBadgeBar: React.FC<TrustBadgeBarProps> = ({ verification, unce
       {uncertaintyNote && uncertaintyNote !== '无歧义' && (
         <div style={{ marginTop: 8, fontSize: 12, color: 'var(--warn)' }}>
           <strong>审题与边界提醒：</strong>
-          {uncertaintyNote}
+          {cleanUserFacingText(uncertaintyNote)}
         </div>
       )}
     </div>

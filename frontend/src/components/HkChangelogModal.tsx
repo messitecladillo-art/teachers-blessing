@@ -9,10 +9,15 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
 
   if (!mounted || typeof document === 'undefined') return null;
@@ -23,14 +28,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.6"
+        aria-label="版本更新 · v7.7"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.6</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.6 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.7</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.7 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -39,21 +44,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 全站工作台与白板课堂统一支持随时停止且无损保留原内容</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 结构思维导图深色自适应、随时停止与双向撤销重做</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              教学设计、演示课件、智能组卷、成绩分析与互动白板追问全线支持中途点击停止，立即保留当前文稿、输入参数与草稿配图；白板荧光批注新增快捷键撤销与重做。
+              导图画布节点全面适配深浅双色护眼对比度，支持生成途中点击停止并完好保留原导图，新增重做栈（Ctrl+Shift+Z）与双击空白处一键居中复位。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 课程空间拖拽扩课、参考资料分章速览与随堂微测升级</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 白板板书编辑器公式实时排版预览与随堂检验防漏答保护</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课程空间支持直接拖入讲义扩充新单元，左侧参考资料卡点击即可浏览章节摘录或围绕章节提问；随堂微测新增已答计数、防漏选保护与一键重做。
+              编辑板书输入数学算式时自动按需展开实时公式排版预览，中文输入法选词不再误关弹窗；随堂即时检验新增漏答二次轻确认与得分缓动揭晓。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 个人知识库章节页内检索与历史记录精细管理</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 学科专题库键盘翻阅、学段一键点选与集市分类顺滑居中</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              知识库修复页面划词拖拽误触，新增分章预览页内关键词筛选与导入确认提示；历史记录支持单条对话二次确认删除与课程双入口跳转。
+              专题知识库支持上下方向键快速翻阅，四大工作台新增常用学段一键胶囊，课程集市补齐并发切换竞态锁与窄屏分类自动居中。
             </div>
           </div>
 

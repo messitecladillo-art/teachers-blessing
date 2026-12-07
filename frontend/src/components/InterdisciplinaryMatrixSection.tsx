@@ -5,6 +5,7 @@ import {
   PedagogyTopic,
   SandboxPresetConfig,
 } from '../types';
+import { useAutoDismiss } from '../utils/motion';
 import {
   IconCompassBook,
   IconFunctionCurve,
@@ -38,6 +39,8 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
   const [searchQ, setSearchQ] = useState<string>('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [buildingMapId, setBuildingMapId] = useState<string>('');
+  const [errToast, setErrToast] = useState<string>('');
+  useAutoDismiss(errToast, () => setErrToast(''), 4000);
 
   const selectedDomainObj = useMemo(
     () => domains.find((d) => d.id === activeDomainId) || null,
@@ -180,8 +183,8 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
           <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>细分分支：</span>
           <button
             type="button"
-            className="preset-chip"
-            style={activeBranch === '全部' ? { background: 'var(--accent)', color: '#FFFFFF', borderColor: 'var(--accent)' } : undefined}
+            className={`hk-chip-btn ${activeBranch === '全部' ? 'active' : ''}`}
+            style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
             onClick={() => setActiveBranch('全部')}
           >
             全部分支
@@ -193,8 +196,8 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
               <button
                 key={br.id}
                 type="button"
-                className="preset-chip"
-                style={bActive ? { background: 'var(--accent)', color: '#FFFFFF', borderColor: 'var(--accent)' } : undefined}
+                className={`hk-chip-btn ${bActive ? 'active' : ''}`}
+                style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                 onClick={() => setActiveBranch(br.name)}
                 data-testid={`matrix-branch-${br.id}`}
               >
@@ -202,6 +205,12 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
               </button>
             );
           })}
+        </div>
+      )}
+
+      {errToast && (
+        <div className="callout-danger hk-stage-swap" style={{ marginBottom: 10, padding: '6px 12px', fontSize: 12 }}>
+          {errToast}
         </div>
       )}
 
@@ -357,8 +366,11 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                       disabled={buildingMapId === ft.id}
                       onClick={async () => {
                         setBuildingMapId(ft.id);
+                        setErrToast('');
                         try {
                           await onCreateMindmap(ft);
+                        } catch (err) {
+                          setErrToast(err instanceof Error ? err.message : '导图生成未完成，请稍后重试');
                         } finally {
                           setBuildingMapId('');
                         }

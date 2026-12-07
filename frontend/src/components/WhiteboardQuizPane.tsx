@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
 import { CourseLecture, CourseRecord, LectureQuizItem, LectureQuizSubmitResult } from '../types';
+import { useAnimatedNumber } from '../utils/motion';
 import { MathText } from './MathText';
 
 interface WhiteboardQuizPaneProps {
@@ -70,6 +71,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const [savingErrIds, setSavingErrIds] = useState<Record<string, boolean>>({});
   const [batchSaving, setBatchSaving] = useState(false);
   const [confirmRetake, setConfirmRetake] = useState(false);
+  const [confirmIncompleteSubmit, setConfirmIncompleteSubmit] = useState(false);
+  const { value: animatedScorePct, pulsing: scorePulsing } = useAnimatedNumber(result ? result.score_pct : 0, 460);
 
   const inFlightErrRef = useRef<Set<string>>(new Set());
   const batchInFlightRef = useRef(false);
@@ -86,6 +89,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
     setSavingErrIds({});
     setBatchSaving(false);
     setConfirmRetake(false);
+    setConfirmIncompleteSubmit(false);
   }, [storageKey]);
 
   useEffect(() => {
@@ -225,6 +229,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
 
   const handleSubmit = async () => {
     if (!quizItems.length || submitting || !lecture?.id) return;
+    setConfirmIncompleteSubmit(false);
     setSubmitting(true);
     setErrorMsg('');
     try {
@@ -267,19 +272,30 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const answeredCount = quizItems.filter((q) => Boolean(answers[q.id])).length;
   const unansweredCount = Math.max(0, quizItems.length - answeredCount);
 
+  const requestSubmitQuiz = () => {
+    if (!quizItems.length || submitting || answeredCount === 0) return;
+    if (unansweredCount > 0 && !confirmIncompleteSubmit) {
+      setConfirmIncompleteSubmit(true);
+      return;
+    }
+    void handleSubmit();
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop')) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         if (!result && !submitting && answeredCount > 0) {
           e.preventDefault();
-          void handleSubmit();
+          requestSubmitQuiz();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, submitting, answeredCount, answers, lecture?.id]);
+  }, [result, submitting, answeredCount, unansweredCount, confirmIncompleteSubmit, answers, lecture?.id]);
 
   return (
     <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -350,8 +366,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
           }}
         >
           <div>
-            <div className="mono-num" style={{ fontSize: 15, fontWeight: 700, color: result.score_pct >= 60 ? 'var(--success)' : 'var(--warn)' }}>
-              本次得分：{result.score_pct}%（答对 {result.correct_count} / {result.total_count} 题）
+            <div className={`mono-num tabular-nums ${scorePulsing ? 'hk-num-pulse' : ''}`} style={{ fontSize: 15, fontWeight: 700, color: result.score_pct >= 60 ? 'var(--success)' : 'var(--warn)' }}>
+              本次得分：{animatedScorePct}%（答对 {result.correct_count} / {result.total_count} 题）
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
               本讲掌握度已更新为「{badge.text}」{wrongPairs.length > 0 ? `，${wrongPairs.length} 道错题已自动记入错题本` : ''}。
@@ -497,14 +513,15 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                         key={oi}
                         type="button"
                         disabled={Boolean(graded)}
-                        onClick={() =>
+                        onClick={() => {
+                          setConfirmIncompleteSubmit(false);
                           setAnswers((prev) => {
                             const next = { ...prev };
                             if (next[q.id] === letter) delete next[q.id];
                             else next[q.id] = letter;
                             return next;
-                          })
-                        }
+                          });
+                        }}
                         style={{
                           textAlign: 'left',
                           padding: '10px 14px',
@@ -578,16 +595,41 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                 已答 {answeredCount} / {quizItems.length} 题
                 {unansweredCount > 0 && answeredCount > 0 ? `（尚有 ${unansweredCount} 题未选）` : ''}
               </span>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={submitting || answeredCount === 0}
-                title="快捷键 Ctrl+Enter"
-                onClick={handleSubmit}
-                data-testid="wb-submit-quiz-btn"
-              >
-                {submitting ? '正在自动批改…' : '提交批改并更新掌握度'}
-              </button>
+              {confirmIncompleteSubmit && unansweredCount > 0 ? (
+                <span className="hk-inline-confirm" data-testid="wb-incomplete-submit-confirm">
+                  <span style={{ fontSize: 12.5, color: 'var(--warn)', fontWeight: 600 }}>
+                    还有 {unansweredCount} 题未作答，直接交卷将按未答计分
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={submitting}
+                    onClick={() => void handleSubmit()}
+                    data-testid="wb-confirm-partial-submit-btn"
+                  >
+                    {submitting ? '正在自动批改…' : '仍要交卷'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={submitting}
+                    onClick={() => setConfirmIncompleteSubmit(false)}
+                  >
+                    继续作答
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={submitting || answeredCount === 0}
+                  title="快捷键 Ctrl+Enter"
+                  onClick={requestSubmitQuiz}
+                  data-testid="wb-submit-quiz-btn"
+                >
+                  {submitting ? '正在自动批改…' : '提交批改并更新掌握度'}
+                </button>
+              )}
             </div>
           )}
         </>

@@ -342,3 +342,41 @@ export function usePersistedDraft(
 
   return [value, setValue, clearDraft];
 }
+
+function readCurrentDomTheme(): 'light' | 'dark' {
+  if (typeof document !== 'undefined') {
+    const dt = document.documentElement.dataset.theme;
+    if (dt === 'dark' || dt === 'light') return dt;
+  }
+  const pref = getSavedThemePreference();
+  if (pref === 'dark' || pref === 'light') return pref;
+  const sysDark =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  return sysDark ? 'dark' : 'light';
+}
+
+/**
+ * Tracks the active resolved theme ('light' | 'dark') across TopBar, Settings, and system media changes.
+ */
+export function useResolvedTheme(): 'light' | 'dark' {
+  const [theme, setTheme] = useState<'light' | 'dark'>(readCurrentDomTheme);
+
+  useEffect(() => {
+    const sync = () => setTheme(readCurrentDomTheme());
+    sync();
+    window.addEventListener('eduforge:theme-change', sync);
+    let obs: MutationObserver | null = null;
+    if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+      obs = new MutationObserver(sync);
+      obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+    return () => {
+      window.removeEventListener('eduforge:theme-change', sync);
+      obs?.disconnect();
+    };
+  }, []);
+
+  return theme;
+}

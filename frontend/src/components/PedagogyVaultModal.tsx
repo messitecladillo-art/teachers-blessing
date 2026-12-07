@@ -40,23 +40,27 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   const [activeBranch, setActiveBranch] = useState('全部');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<PedagogyTopic | null>(null);
+  const [loadingTopics, setLoadingTopics] = useState(false);
   const detailRef = useRef<HTMLDivElement | null>(null);
+  const itemBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const stepRef = useRef<(delta: 1 | -1) => void>(() => {});
   const queryRef = useRef(query);
   queryRef.current = query;
 
   useEffect(() => {
     if (!open) return;
+    if (topics.length === 0) setLoadingTopics(true);
     apiJson<{ topics: PedagogyTopic[]; domains?: DisciplineDomain[] }>('/api/pedagogy/topics')
       .then((res) => {
         setTopics(res.topics || []);
         if (res.domains?.length) setDomains(res.domains);
-        if (!selected && res.topics?.length) {
-          setSelected(res.topics[0]);
-        }
+        setSelected((curr) => curr || res.topics?.[0] || null);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingTopics(false));
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -65,10 +69,14 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
         } else {
           onClose();
         }
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        stepRef.current(e.key === 'ArrowDown' ? 1 : -1);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, onClose]);
 
   const activeDomObj = domains.find((d) => d.id === activeDomainId) || null;
@@ -106,6 +114,19 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
     detailRef.current?.scrollTo({ top: 0 });
   }, [selected?.id]);
 
+  const handleStepSelection = (delta: 1 | -1) => {
+    if (filtered.length === 0) return;
+    const curIdx = selected ? filtered.findIndex((t) => t.id === selected.id) : -1;
+    const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + filtered.length) % filtered.length;
+    const nextTopic = filtered[nextIdx];
+    if (!nextTopic) return;
+    setSelected(nextTopic);
+    window.requestAnimationFrame(() => {
+      itemBtnRefs.current[nextTopic.id]?.scrollIntoView({ block: 'nearest' });
+    });
+  };
+  stepRef.current = handleStepSelection;
+
   if (!mounted || typeof document === 'undefined') return null;
 
   return createPortal(
@@ -142,12 +163,6 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                 placeholder="搜索学科、公式、专题关键词…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && query) {
-                    e.stopPropagation();
-                    setQuery('');
-                  }
-                }}
                 data-testid="pedagogy-search-input"
               />
               {query && (
@@ -193,8 +208,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
               <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>细分方向：</span>
               <button
                 type="button"
-                className="preset-chip"
-                style={activeBranch === '全部' ? { background: 'var(--accent)', color: '#FFFFFF', borderColor: 'var(--accent)' } : undefined}
+                className={`hk-chip-btn ${activeBranch === '全部' ? 'active' : ''}`}
+                style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                 onClick={() => setActiveBranch('全部')}
               >
                 全部
@@ -203,8 +218,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                 <button
                   key={br.id}
                   type="button"
-                  className="preset-chip"
-                  style={activeBranch === br.name ? { background: 'var(--accent)', color: '#FFFFFF', borderColor: 'var(--accent)' } : undefined}
+                  className={`hk-chip-btn ${activeBranch === br.name ? 'active' : ''}`}
+                  style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                   onClick={() => setActiveBranch(br.name)}
                 >
                   {br.name}
@@ -214,7 +229,11 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
           )}
         </div>
 
-        {filtered.length === 0 ? (
+        {loadingTopics && topics.length === 0 ? (
+          <div style={{ padding: '44px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5 }}>
+            正在加载学科专题库…
+          </div>
+        ) : filtered.length === 0 ? (
           <div style={{ padding: '44px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-primary)', marginBottom: 8 }}>
               未找到匹配的学科专题
@@ -233,12 +252,19 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
           </div>
         ) : (
           <div className="hk-pedagogy-vault-grid">
-            <div className="hk-pedagogy-vault-list" style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}>
+            <div
+              className="hk-pedagogy-vault-list"
+              style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
+            >
               {filtered.map((t) => (
                 <button
                   key={t.id}
+                  ref={(el) => {
+                    itemBtnRefs.current[t.id] = el;
+                  }}
                   type="button"
                   className={`spine-item ${selected?.id === t.id ? 'active' : ''}`}
+                  data-testid={`pedagogy-topic-item-${t.id}`}
                   style={{ padding: '9px 11px', flexDirection: 'column', alignItems: 'flex-start', gap: 3, height: 'auto' }}
                   onClick={() => {
                     setSelected(t);
