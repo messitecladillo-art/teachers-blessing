@@ -1775,6 +1775,87 @@ def test_v90_companion_mindmap_cheatsheet_and_source_rename() -> None:
             client.delete(f"/api/courses/{tmp_crs_id}")
 
 
+def test_v91_version_and_offline_mindmap_resilience(monkeypatch) -> None:
+    import asyncio
+    from core.bootstrap import SHOWCASE_VERSION
+    import engines.agent_tools as agent_tools
+    from core.database import get_conn
+
+    assert SHOWCASE_VERSION == "v9.1"
+
+    async def _boom_llm(*args, **kwargs):
+        raise RuntimeError("simulated transient cloud disconnect")
+
+    monkeypatch.setattr(agent_tools, "call_llm_json", _boom_llm)
+    ctx: dict = {}
+    res = asyncio.run(
+        agent_tools.tool_create_mindmap(
+            {"topic": "导数极值与驻点变号辨析", "subject": "高中数学"},
+            ctx,
+        )
+    )
+    assert res["ok"] is True
+    mm_id = ctx["artifacts"]["mindmap_id"]
+    assert mm_id.startswith("mmap_")
+    with TestClient(app) as client:
+        del_res = client.delete(f"/api/mindmap/{mm_id}")
+        assert del_res.status_code == 200
+    with get_conn() as conn:
+        assert conn.execute("SELECT 1 FROM mindmaps WHERE id = ?", (mm_id,)).fetchone() is None
+
+    # Verify multi-turn plan confirmation clears prior messages' needs_confirmation
+    import engines.agent_orchestrator as agent_orch
+    from core.database import new_id
+    import time
+
+    async def _mock_plan(*args, **kwargs):
+        return (
+            {
+                "thought": "梳理任务步骤",
+                "decision": "execute",
+                "plan_summary": "将生成一页重点速查表",
+                "steps": [{"tool": "generate_cheatsheet", "step_label": "整理速查表", "args": {"topic": "导数极值"}}],
+            },
+            {},
+        )
+
+    monkeypatch.setattr(agent_orch, "call_llm_json", _mock_plan)
+    tmp_tid = new_id("athr")
+    now_ts = time.time()
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO agent_threads (id, title, status, plan_json, pending_goal, artifacts_json, created_at, updated_at) VALUES (?, '测试会话', 'awaiting_confirmation', '[]', '旧目标', '{}', ?, ?)",
+                (tmp_tid, now_ts, now_ts),
+            )
+            conn.execute(
+                "INSERT INTO agent_messages (id, thread_id, role, content, thoughts_json, plan_json, tool_traces_json, linked_items_json, needs_confirmation, created_at) VALUES (?, ?, 'assistant', '旧待确认方案', '[]', '[]', '[]', '[]', 1, ?)",
+                (new_id("amsg"), tmp_tid, now_ts),
+            )
+
+        with TestClient(app) as client:
+            chat_res = client.post(
+                "/api/agent/chat",
+                json={
+                    "thread_id": tmp_tid,
+                    "message": "调整为包含反例警示的速查表",
+                    "require_confirmation": True,
+                    "speed_mode": "standard",
+                },
+            )
+            assert chat_res.status_code == 200
+        th = agent_orch.get_agent_thread(tmp_tid)
+        conf_msgs = [m for m in th["messages"] if m.get("needs_confirmation")]
+        assert len(conf_msgs) == 1
+        assert conf_msgs[0]["id"] == th["messages"][-1]["id"]
+    finally:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM agent_messages WHERE thread_id = ?", (tmp_tid,))
+            conn.execute("DELETE FROM agent_threads WHERE id = ?", (tmp_tid,))
+
+
+
+
 
 
 

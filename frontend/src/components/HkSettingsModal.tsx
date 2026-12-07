@@ -21,6 +21,7 @@ interface HkSettingsModalProps {
   onClose: () => void;
   onLlmUpdated: (next: LLMStatusSummary) => void;
   onStartRemediationExam: (examId: string) => void;
+  onStartWeakTutor?: (topicTag: string, subject?: string, gradeLevel?: string) => void;
 }
 
 function formatLedgerTime(ts?: number): string {
@@ -41,6 +42,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   onClose,
   onLlmUpdated,
   onStartRemediationExam,
+  onStartWeakTutor,
 }) => {
   const { mounted, phase } = useAnimatedPresence(open);
   const [tab, setTab] = useState<'general' | 'memory' | 'model'>(initialTab);
@@ -664,7 +666,27 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                         <strong style={{ fontSize: 13.5 }}>{w.topic_tag}</strong>
                         <span className="badge badge-info mono-num">掌握度 {Math.round(w.mastery_score)}%</span>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        {onStartWeakTutor && (
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            style={{ padding: '2px 9px', fontSize: 11.5 }}
+                            disabled={makingQuiz || Boolean(remediatingWeakId)}
+                            onClick={() => {
+                              suppressReturnFocusRef.current = true;
+                              onClose();
+                              onStartWeakTutor(
+                                w.topic_tag,
+                                w.subject || prefs.preferred_subject,
+                                w.grade_level || prefs.preferred_grade
+                              );
+                            }}
+                            data-testid={`settings-tutor-weak-${w.id}`}
+                          >
+                            💡 去答疑
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-surface btn-sm"

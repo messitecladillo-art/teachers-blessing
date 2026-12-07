@@ -490,6 +490,10 @@ async def _run_plan_steps_stream(
                 thread_id,
             ),
         )
+        conn.execute(
+            "UPDATE agent_messages SET needs_confirmation = 0 WHERE thread_id = ? AND needs_confirmation != 0",
+            (thread_id,),
+        )
         msg_id = new_id("amsg")
         conn.execute(
             """
@@ -631,6 +635,10 @@ async def handle_agent_chat_stream(
                 (time.time(), tid),
             )
             conn.execute(
+                "UPDATE agent_messages SET needs_confirmation = 0 WHERE thread_id = ? AND needs_confirmation != 0",
+                (tid,),
+            )
+            conn.execute(
                 """
                 INSERT INTO agent_messages (id, thread_id, role, content, thoughts_json, plan_json, tool_traces_json, linked_items_json, needs_confirmation, created_at)
                 VALUES (?, ?, 'assistant', ?, ?, '[]', '[]', '[]', 0, ?)
@@ -661,6 +669,10 @@ async def handle_agent_chat_stream(
                 WHERE id = ?
                 """,
                 (json.dumps(steps, ensure_ascii=False), goal, time.time(), tid),
+            )
+            conn.execute(
+                "UPDATE agent_messages SET needs_confirmation = 0 WHERE thread_id = ? AND needs_confirmation != 0",
+                (tid,),
             )
             conn.execute(
                 """

@@ -821,9 +821,14 @@ body,
   background: var(--bg-subtle);
   border-color: var(--accent);
 }
+.hk-circle-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .hk-circle-btn.submit {
-  background: #e5e7eb;
-  color: #ffffff;
+  background: var(--bg-muted);
+  color: var(--ink-faint);
   border-color: transparent;
 }
 .hk-circle-btn.submit.ready {
@@ -1020,8 +1025,8 @@ body,
   height: 38px;
   padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid #e5e7eb;
-  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
   color: var(--ink-secondary);
   font-size: 13px;
   font-weight: 500;
@@ -1030,8 +1035,14 @@ body,
   gap: 8px;
   cursor: pointer;
   font-family: inherit;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
-  transition: border-color var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast) var(--ease-out-expo);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  transition: background-color var(--dur-fast) var(--ease-out-expo), border-color var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast) var(--ease-out-expo);
+}
+.preset-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
 }
 .hk-cap-chip:hover {
   border-color: var(--accent);

@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程空间微测红绿对照与错题直达、知识结构导图一键补齐</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 首页即刻协助讲义胶囊多选、步骤确认开关与已入课程防重识别</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课程空间侧栏实时显示「单元 / 资料 / 练习」数量，支持一键补齐本课知识结构导图；随堂微测提交后即时红绿高亮正误选项，错题可一键直达错题本复盘，空题讲次亦可直接生成整课配套测验卷或进入白板课堂。
+              即刻协助支持将多份个人知识库讲义添加为可移除引用胶囊，一键直传本地文档无需多级菜单，并在「标准」模式下提供「先确认步骤再执行」快捷开关；首页集市精选卡片自动识别已加入课程并直接进入继续学习。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 个人知识库讲义直转教案与课件、页内重命名排序及速查表卡片精修</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 课件画布双击直编与全套讲稿复制、题库跨册搜考点与键盘顺畅作答</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              知识库文档支持原位重命名、按上传时间或章节字数排序、分章语音朗读，并可一键带入核心摘录生成教学教案或演示课件；学科速查表支持单节卡片就地编辑保存（Ctrl+S）与一键转为教学教案，打印时自动收起编辑框。
+              课件工坊支持双击画布文字直达编辑框、Alt+↑/↓ 切换文字项、一键复制全套试讲逐字稿、单页重排快捷方向及试讲模式页码直跳；组卷工坊新增全册考点跨单元即时检索、新增试题自动聚焦选中、单题换题预设，以及在线作答 J / K 键逐题跳转。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 学习日历打卡与去学习分离、课件组卷双向互通及历史记录直下</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 导图大纲复制与节点检索、函数特征点定位及专题直转测验闭环</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              学习日历将勾选完成与「去学习」拆分为独立动作，薄弱专题新增分步精讲与已掌握标记，月历格子实时展示当日完成进度；课件工坊与组卷工坊实现同步教案与随堂出卷双向互通，历史记录支持对话重命名、搜索词高亮与文件一键下载，并支持 Alt+← 安全返回。
+              结构导图新增一键复制层级大纲、节点关键词查找定位、空格键折叠展开分支、关联连线说明改写与一键转为测验卷；动态函数实验舱支持驻点与极值点一键吸附定位及参数复位；文件库精准区分学习计划与教案并支持时间/大小排序，专题库与薄弱点设置补齐出测验卷和分步答疑入口。
             </div>
           </div>
 

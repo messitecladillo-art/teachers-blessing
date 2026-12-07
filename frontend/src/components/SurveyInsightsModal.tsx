@@ -86,18 +86,26 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
     setNotice('');
     setErrorMsg('');
     apiJson<TelemetryResp>('/api/system/telemetry').then(setData).catch(() => {});
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || purgingKind !== null) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        onClose();
+        if (confirmAction) {
+          setConfirmAction(null);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, purgingKind, onClose]);
+  }, [open, purgingKind, confirmAction, onClose]);
 
   if (!mounted || typeof document === 'undefined') return null;
 

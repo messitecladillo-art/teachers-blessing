@@ -13,6 +13,7 @@ import {
 } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
 import {
@@ -71,6 +72,13 @@ const PPT_PRESETS = [
   { label: '概率论·全概率与贝叶斯', domainId: 'math', branch: '概率论与数理统计', subject: '概率论', grade: '大学数学', title: '全概率公式与贝叶斯逆概率思维' },
   { label: '高中物理·动量守恒定律', domainId: 'physics', branch: '经典力学与运动学', subject: '高中物理', grade: '高二年级', title: '动量守恒定律实验验证与碰撞模型' },
   { label: '跨学科项目·传染病增长防控', domainId: 'interdisciplinary', branch: '数学×生态×公卫（动力学建模）', subject: '跨学科项目式学习', grade: '高中/大学通识', title: '受限增长动力学与公共卫生干预阈值' },
+];
+
+const PPT_REGEN_PRESETS = [
+  '精简字数突出结论',
+  '改为左右对比卡',
+  '补充典型例题步骤',
+  '强化易错反例警示',
 ];
 
 const EDITORIAL_THEME_IDS = new Set(['porcelain_daylight', 'emerald_chalkboard', 'warm_academy']);
@@ -170,8 +178,12 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [toastMsg, setToastMsg] = useState('');
   const [pendingSwitchDeck, setPendingSwitchDeck] = useState<PptDeck | null>(null);
   const [pendingSlideIdx, setPendingSlideIdx] = useState<number | null>(null);
+  const [structuringSlide, setStructuringSlide] = useState(false);
+  const [confirmDeleteSlide, setConfirmDeleteSlide] = useState(false);
+  useAutoDismiss(confirmDeleteSlide, () => setConfirmDeleteSlide(false), 3800);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const presenterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const inlineTextEditorRef = useRef<HTMLTextAreaElement | null>(null);
   const thumbRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const hasSelectedDeckRef = useRef(false);
   const userTouchedFormRef = useRef(Boolean(transferPayload));
@@ -469,16 +481,27 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   useEffect(() => {
     if (presenterMode || !activeDeck) return;
     const onStageKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase() || '';
-      if (
+      const isField =
         tag === 'input' ||
         tag === 'textarea' ||
         tag === 'select' ||
-        Boolean(target?.isContentEditable)
-      ) {
+        Boolean(target?.isContentEditable);
+      if (e.key === 'Escape' && !isField) {
+        if (confirmDeleteSlide) {
+          e.preventDefault();
+          setConfirmDeleteSlide(false);
+          return;
+        }
+        if (focusStage && pendingSlideIdx === null && !pendingSwitchDeck) {
+          e.preventDefault();
+          setFocusStage(false);
+          return;
+        }
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || isField) {
         return;
       }
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
@@ -492,7 +515,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     window.addEventListener('keydown', onStageKey);
     return () => window.removeEventListener('keydown', onStageKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [presenterMode, activeDeck, activeSlideIdx, isSlideDirty]);
+  }, [presenterMode, activeDeck, activeSlideIdx, isSlideDirty, focusStage, confirmDeleteSlide, pendingSlideIdx, pendingSwitchDeck]);
 
   const handleBrowserSpeak = () => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -610,6 +633,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     }
   };
 
+  const cycleEditableTextItem = (delta: -1 | 1) => {
+    if (!currentSlide || currentSlide.editable_texts.length < 2) return;
+    const list = currentSlide.editable_texts;
+    const curIdx = Math.max(0, list.findIndex((t) => t.id === selectedTextId));
+    const nextIdx = (curIdx + delta + list.length) % list.length;
+    setSelectedTextId(list[nextIdx].id);
+  };
+
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!currentSlide) return;
     const target = e.target as Element | null;
@@ -620,6 +651,27 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     if (found) {
       setSelectedTextId(found.id);
       setInspectorTab('text');
+    }
+  };
+
+  const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!currentSlide) return;
+    const target = e.target as Element | null;
+    const textNode = target?.closest('text[id]');
+    if (!textNode) return;
+    const tid = textNode.getAttribute('id') || '';
+    const found = currentSlide.editable_texts.find((item) => item.id === tid);
+    if (found) {
+      setSelectedTextId(found.id);
+      setInspectorTab('text');
+      window.requestAnimationFrame(() => {
+        const el = inlineTextEditorRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
     }
   };
 
@@ -743,10 +795,6 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       setRegenerating(false);
     }
   };
-
-  const [structuringSlide, setStructuringSlide] = useState(false);
-  const [confirmDeleteSlide, setConfirmDeleteSlide] = useState(false);
-  useAutoDismiss(confirmDeleteSlide, () => setConfirmDeleteSlide(false), 3800);
 
   const handleDeckStructureChange = async (
     nextSlides: PptDeck['slides'],
@@ -1609,6 +1657,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     key={activeSlideIdx}
                     className="slide-stage-frame hk-view-enter"
                     onClick={handleCanvasClick}
+                    onDoubleClick={handleCanvasDoubleClick}
+                    title="单击选中画布文字，双击直达下方文字编辑框"
                     data-testid="ppt-svg-stage"
                     dangerouslySetInnerHTML={{ __html: livePreviewSvgCode || currentSlide.svg_code }}
                   />
@@ -1711,7 +1761,33 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 {inspectorTab === 'text' && (
                   <div className="hk-stage-swap hk-ppt-inspector-grid">
                     <div>
-                      <label className="field-label">本页可改文字项 ({currentSlide.editable_texts.length})</label>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                        <label className="field-label" style={{ margin: 0 }}>本页可改文字项 ({currentSlide.editable_texts.length})</label>
+                        {currentSlide.editable_texts.length > 1 && (
+                          <div style={{ display: 'inline-flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ padding: '1px 6px', fontSize: 11.5, height: 22 }}
+                              onClick={() => cycleEditableTextItem(-1)}
+                              title="切换到上一处文字（Alt + ↑）"
+                              data-testid="ppt-prev-text-item"
+                            >
+                              ‹ 上一项
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ padding: '1px 6px', fontSize: 11.5, height: 22 }}
+                              onClick={() => cycleEditableTextItem(1)}
+                              title="切换到下一处文字（Alt + ↓）"
+                              data-testid="ppt-next-text-item"
+                            >
+                              下一项 ›
+                            </button>
+                          </div>
+                        )}
+                      </div>
                       <select
                         className="select"
                         value={selectedTextId}
@@ -1745,8 +1821,16 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       </div>
                     </div>
                     <div>
-                      <label className="field-label">修改文字内容</label>
+                      <label className="field-label">
+                        修改文字内容
+                        {selectedTextId && (
+                          <span style={{ fontWeight: 400, color: 'var(--ink-muted)', marginLeft: 6 }}>
+                            （{getReadableElementLabel(selectedTextId, currentSlide.editable_texts)}）
+                          </span>
+                        )}
+                      </label>
                       <textarea
+                        ref={inlineTextEditorRef}
                         className="textarea"
                         rows={3}
                         value={currentEditValue}
@@ -1757,9 +1841,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                           }
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !savingSlide) {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !savingSlide) {
                             e.preventDefault();
                             void handleSaveInlineEdit();
+                          } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                            e.preventDefault();
+                            cycleEditableTextItem(e.key === 'ArrowUp' ? -1 : 1);
                           }
                         }}
                         data-testid="ppt-inline-text-editor"
@@ -1809,6 +1897,23 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                           {browserSpeaking ? '⏹ 停止朗读' : '本页即刻试听'}
                         </button>
                       )}
+                      <CopyActionBtn
+                        compact
+                        label="复制全套讲稿"
+                        testId="ppt-copy-full-script"
+                        className="btn btn-surface btn-sm"
+                        getText={() =>
+                          activeDeck.slides
+                            .map((sl, sIdx) => {
+                              const notes =
+                                sIdx === activeSlideIdx && draftSlideKey === currentSlideKey
+                                  ? editNotesValue
+                                  : sl.speaker_notes;
+                              return `【第 ${sl.slide_number} 页】${sl.title}\n${(notes || '（暂无逐字稿）').trim()}`;
+                            })
+                            .join('\n\n')
+                        }
+                      />
                     </div>
                     {audioUrl && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--bg-subtle)', padding: '8px 10px', borderRadius: 8 }}>
@@ -1836,27 +1941,55 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 )}
 
                 {inspectorTab === 'regen' && (
-                  <div className="hk-stage-swap" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <input
-                      className="input"
-                      value={regenInstruction}
-                      onChange={(e) => setRegenInstruction(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && !regenerating) {
-                          e.preventDefault();
-                          void handleRegenerateSlide();
-                        }
-                      }}
-                      placeholder="输入对当前页的修改要求…"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={regenerating}
-                      onClick={handleRegenerateSlide}
-                    >
-                      <IconWandRefine size={13} /> {regenerating ? '更新中…' : '重写本页'}
-                    </button>
+                  <div className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="ppt-regen-presets">
+                      {PPT_REGEN_PRESETS.map((pr) => (
+                        <button
+                          key={pr}
+                          type="button"
+                          className={`preset-chip ${regenInstruction === pr ? 'active' : ''}`}
+                          onClick={() => setRegenInstruction(pr)}
+                        >
+                          {pr}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <div className="hk-input-clear-wrap" style={{ flex: 1 }}>
+                        <input
+                          className="input"
+                          value={regenInstruction}
+                          onChange={(e) => setRegenInstruction(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing && !regenerating) {
+                              e.preventDefault();
+                              void handleRegenerateSlide();
+                            }
+                          }}
+                          placeholder="输入对当前页的修改要求…"
+                          data-testid="ppt-regen-input"
+                        />
+                        {regenInstruction && (
+                          <button
+                            type="button"
+                            className="hk-input-clear-btn"
+                            aria-label="清空修改要求"
+                            onClick={() => setRegenInstruction('')}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={regenerating || !regenInstruction.trim()}
+                        onClick={handleRegenerateSlide}
+                        data-testid="btn-ppt-regen-slide"
+                      >
+                        <IconWandRefine size={13} /> {regenerating ? '更新中…' : '重写本页'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1995,7 +2128,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               </button>
             </div>
 
-            <div style={{ height: 3, background: '#1F302A', borderRadius: 999, overflow: 'hidden', marginBottom: 14 }}>
+            <div style={{ height: 3, background: '#1F302A', borderRadius: 999, overflow: 'hidden', marginBottom: 10 }}>
               <div
                 style={{
                   width: '100%',
@@ -2007,6 +2140,42 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 }}
               />
             </div>
+
+            {activeDeck.slides.length > 1 && (
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}
+                data-testid="presenter-slide-pills"
+              >
+                <span style={{ fontSize: 11, color: '#94A3B8' }}>直达页码：</span>
+                {activeDeck.slides.map((sl, sIdx) => {
+                  const isCur = sIdx === activeSlideIdx;
+                  return (
+                    <button
+                      key={sl.slide_number}
+                      type="button"
+                      className="mono-num"
+                      onClick={() => setActiveSlideIdx(sIdx)}
+                      title={`第 ${sl.slide_number} 页：${sl.title}`}
+                      data-testid={`presenter-pill-${sl.slide_number}`}
+                      style={{
+                        minWidth: 26,
+                        height: 24,
+                        padding: '0 7px',
+                        borderRadius: 6,
+                        border: `1px solid ${isCur ? '#8FD3B8' : '#2A3F38'}`,
+                        background: isCur ? 'rgba(143, 211, 184, 0.2)' : 'rgba(255,255,255,0.04)',
+                        color: isCur ? '#8FD3B8' : '#CBD5E1',
+                        fontSize: 11.5,
+                        fontWeight: isCur ? 700 : 500,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {sl.slide_number}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="presenter-grid">
               <div

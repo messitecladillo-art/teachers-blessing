@@ -22,6 +22,7 @@ interface PedagogyVaultModalProps {
   onApplyToTutor: (topic: PedagogyTopic) => void;
   onApplyToLesson: (topic: PedagogyTopic) => void;
   onApplyToPpt: (topic: PedagogyTopic) => void;
+  onApplyToExam?: (topic: PedagogyTopic) => void;
   onCreateMindmap?: (topic: PedagogyTopic) => Promise<void> | void;
   onCraftCourse?: (topic: PedagogyTopic) => void;
   onOpenSandbox?: (topic: PedagogyTopic) => void;
@@ -33,6 +34,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   onApplyToTutor,
   onApplyToLesson,
   onApplyToPpt,
+  onApplyToExam,
   onCreateMindmap,
   onCraftCourse,
   onOpenSandbox,
@@ -538,6 +540,21 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                     >
                       <IconLessonDoc size={14} color="var(--accent)" /> 写教案
                     </button>
+                    {onApplyToExam && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={Boolean(creatingMapId)}
+                        onClick={() => {
+                          suppressReturnFocusRef.current = true;
+                          onApplyToExam(selected);
+                          onClose();
+                        }}
+                        data-testid="pedagogy-apply-exam-btn"
+                      >
+                        📝 出测验卷
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"

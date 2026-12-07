@@ -19,6 +19,7 @@ import {
   ExamRecord,
   ExamSubmissionResult,
   TeacherPreferences,
+  TeachingTransferPayload,
 } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
@@ -37,6 +38,8 @@ import {
 } from '../components/EduIcons';
 
 interface ExamBuilderWorkspaceProps {
+  transferPayload?: TeachingTransferPayload | null;
+  onConsumeTransfer?: () => void;
   externalExamId?: string | null;
   externalViewMode?: 'teacher' | 'student' | 'take' | 'edit';
   onConsumeExternalExam?: () => void;
@@ -145,6 +148,12 @@ interface BankCatalog {
   reasoning_items: number;
 }
 
+const EXAM_REPLACE_PRESETS = [
+  '偏重基础概念辨析',
+  '改为含参分类讨论',
+  '结合实际生活情境',
+];
+
 const EXAM_PRESETS = [
   { label: '导数单调性与极值专项测验', subject: '高中数学', grade: '高二年级', kp: '导数符号与单调区间、驻点与极值点辨析、三次函数最值' },
   { label: '三角函数与解三角形过关卷', subject: '高中数学', grade: '高一年级', kp: '正弦定理、余弦定理、诱导公式与图像平移' },
@@ -152,6 +161,8 @@ const EXAM_PRESETS = [
 ];
 
 export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
+  transferPayload,
+  onConsumeTransfer,
   externalExamId,
   externalViewMode,
   onConsumeExternalExam,
@@ -192,6 +203,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
   // Question Bank Mode state
   const [catalog, setCatalog] = useState<BankCatalog | null>(null);
+  const [bankTopicQuery, setBankTopicQuery] = useState('');
   const [selectedBook, setSelectedBook] = useState('r1');
   const [selectedUnit, setSelectedUnit] = useState('r1-2');
   const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
@@ -231,9 +243,11 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [confirmRetake, setConfirmRetake] = useState(false);
   const [confirmDeleteQIdx, setConfirmDeleteQIdx] = useState<number | null>(null);
   const [showWrongOnly, setShowWrongOnly] = useState(false);
+  const [activeTakeQIdx, setActiveTakeQIdx] = useState(0);
   const [archiveQuery, setArchiveQuery] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const userTouchedFormRef = useRef(false);
+  const editStemRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const userTouchedFormRef = useRef(Boolean(transferPayload));
   const { value: animatedExamScore, pulsing: scorePulsing } = useAnimatedNumber(submissionResult?.score ?? 0, 520);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
   useAutoDismiss(stopNote, () => setStopNote(''), 3600);
@@ -433,6 +447,36 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
+    if (transferPayload && transferPayload.target_tab === 'exam') {
+      userTouchedFormRef.current = true;
+      setSourceTab('ai');
+      const nextSubj = transferPayload.subject || '高中数学';
+      setSubject(nextSubj);
+      setGradeLevel(transferPayload.grade_level || '高二年级');
+      const resolved = resolveSubjectDomainBranch(nextSubj);
+      if (transferPayload.domain) setDomainId(transferPayload.domain);
+      else if (resolved) setDomainId(resolved.domainId);
+      if (transferPayload.branch) setBranch(transferPayload.branch);
+      else if (resolved) setBranch(resolved.branch);
+      const summaryLines = (transferPayload.context_summary || '')
+        .split('\n')
+        .map((l) => l.replace(/^[#\-*\s]+/, '').trim())
+        .filter(Boolean)
+        .slice(0, 4)
+        .join('；');
+      setKnowledgePoints(
+        summaryLines
+          ? `${transferPayload.title}（${summaryLines.slice(0, 180)}）`
+          : transferPayload.title
+      );
+      setErrorMsg('');
+      setToastMsg(`已带入《${transferPayload.title}》考查范围，点击「生成试卷」即可出题。`);
+      setMobilePane('input');
+      onConsumeTransfer?.();
+    }
+  }, [transferPayload, onConsumeTransfer]);
+
+  useEffect(() => {
     if (!externalExamId) return;
     apiJson<{ exams: ExamRecord[] }>('/api/exam/list')
       .then((exRes) => {
@@ -521,10 +565,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         }
         return;
       }
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      const keyLower = e.key.toLowerCase();
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (keyLower === 'k' || keyLower === 'w')) {
+        if (e.defaultPrevented) return;
         const target = e.target as HTMLElement | null;
         const tag = (target?.tagName || '').toUpperCase();
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+        if (keyLower === 'k' && target?.closest('[data-take-question-card="true"]')) return;
         if (submissionResult.item_results.some((it) => !it.correct)) {
           e.preventDefault();
           setShowWrongOnly((v) => !v);
@@ -627,6 +674,35 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       }
     }
   };
+
+  const crossBookTopicHits = useMemo(() => {
+    const q = bankTopicQuery.trim().toLowerCase();
+    if (!q || !catalog?.chapters?.length) return [];
+    const hits: Array<{
+      bookId: string;
+      bookName: string;
+      unitId: string;
+      unitName: string;
+      topic: BankTopic;
+    }> = [];
+    for (const ch of catalog.chapters) {
+      const bookName = catalog.books?.[ch.book] || ch.book;
+      const chMatch = ch.name.toLowerCase().includes(q);
+      for (const tp of ch.topics) {
+        if (chMatch || tp.name.toLowerCase().includes(q)) {
+          hits.push({
+            bookId: ch.book,
+            bookName,
+            unitId: ch.id,
+            unitName: ch.name,
+            topic: tp,
+          });
+          if (hits.length >= 12) return hits;
+        }
+      }
+    }
+    return hits;
+  }, [bankTopicQuery, catalog]);
 
   const bookChapters = useMemo(
     () => (catalog?.chapters || []).filter((c) => c.book === selectedBook),
@@ -937,6 +1013,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       ...activeExam,
       exam: { ...activeExam.exam, questions, total_score: recalcTotalScore(questions) },
     });
+    window.requestAnimationFrame(() => {
+      const el = editStemRefs.current[qid];
+      if (el) {
+        el.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+        el.focus();
+        el.select();
+      }
+    });
   };
 
   const updateQuestionOption = (qIdx: number, optIdx: number, value: string) => {
@@ -1073,6 +1157,108 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   ? `人教 A 版 · ${catalog.chapters.length} 个单元 · ${catalog.total_items.toLocaleString('zh-CN')} 道题（含 ${catalog.reasoning_items.toLocaleString('zh-CN')} 道递进题）`
                   : '正在读取高中数学题库…'}
               </div>
+
+              {catalog && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="hk-input-clear-wrap">
+                    <input
+                      className="input"
+                      style={{ fontSize: 12.5, height: 32 }}
+                      placeholder="搜索全册考点，如：零点、导数、向量…"
+                      value={bankTopicQuery}
+                      onChange={(e) => setBankTopicQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && bankTopicQuery) {
+                          e.stopPropagation();
+                          setBankTopicQuery('');
+                        }
+                      }}
+                      data-testid="bank-topic-search-input"
+                    />
+                    {bankTopicQuery && (
+                      <button
+                        type="button"
+                        className="hk-input-clear-btn"
+                        aria-label="清空考点搜索"
+                        onClick={() => setBankTopicQuery('')}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {bankTopicQuery.trim() && (
+                    <div
+                      className="hk-stage-swap"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        maxHeight: 176,
+                        overflowY: 'auto',
+                        padding: 6,
+                        borderRadius: 8,
+                        background: 'var(--bg-subtle)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                      data-testid="bank-topic-search-results"
+                    >
+                      {crossBookTopicHits.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '4px 6px' }}>
+                          未找到匹配考点，可切换到「自定义出题」自由设定范围。
+                        </div>
+                      ) : (
+                        crossBookTopicHits.map((hit) => {
+                          const isCurrentChecked =
+                            selectedUnit === hit.unitId && selectedTopics.includes(hit.topic.id);
+                          return (
+                            <button
+                              key={`${hit.unitId}-${hit.topic.id}`}
+                              type="button"
+                              onClick={() => {
+                                setSelectedBook(hit.bookId);
+                                if (selectedUnit !== hit.unitId) {
+                                  setSelectedUnit(hit.unitId);
+                                  setSelectedTopics([hit.topic.id]);
+                                } else {
+                                  toggleTopic(hit.topic.id);
+                                }
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '5px 8px',
+                                borderRadius: 6,
+                                border: `1px solid ${isCurrentChecked ? 'var(--accent)' : 'var(--border-hairline)'}`,
+                                background: isCurrentChecked ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                                color: 'var(--ink-primary)',
+                                fontSize: 12,
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                              }}
+                              data-testid={`bank-search-hit-${hit.topic.id}`}
+                            >
+                              <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                                <span style={{ fontWeight: 600 }}>
+                                  {isCurrentChecked ? '✓ ' : ''}
+                                  {hit.topic.name}
+                                </span>
+                                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {hit.bookName} · {hit.unitName}
+                                </span>
+                              </span>
+                              <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)', flexShrink: 0 }}>
+                                {hit.topic.count}题
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="pane-section-div" style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 8 }}>
                 <div>
@@ -2134,56 +2320,79 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
                           {examLoopItems.length > 0 && (
                             <div className="hk-diag-loop-grid">
-                              {examLoopItems.map((item) => (
-                                <div key={`${item.kind}-${item.id}`} className="hk-diag-loop-card">
-                                  <div>
-                                    <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>
-                                      {item.subtitle}
-                                    </div>
-                                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', marginTop: 2 }}>
-                                      {item.title}
-                                    </div>
-                                  </div>
-                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    <button
-                                      type="button"
-                                      className="btn btn-primary btn-sm"
-                                      onClick={() => {
-                                        if (onOpenLinkedItem) {
-                                          onOpenLinkedItem(item, item.kind === 'exam' ? 'take' : 'view');
-                                          return;
+                              {examLoopItems.map((item) => {
+                                const triggerOpenLoopItem = () => {
+                                  if (onOpenLinkedItem) {
+                                    onOpenLinkedItem(item, item.kind === 'exam' ? 'take' : 'view');
+                                    return;
+                                  }
+                                  if (item.kind === 'exam') {
+                                    apiJson<{ exams: ExamRecord[] }>('/api/exam/list')
+                                      .then((exRes) => {
+                                        setExams(exRes.exams);
+                                        const found = exRes.exams.find((e) => e.id === item.id);
+                                        if (found) {
+                                          selectAndSnapshotExam(found);
+                                          resetExamAttemptState();
+                                          setViewMode('take');
                                         }
-                                        if (item.kind === 'exam') {
-                                          apiJson<{ exams: ExamRecord[] }>('/api/exam/list')
-                                            .then((exRes) => {
-                                              setExams(exRes.exams);
-                                              const found = exRes.exams.find((e) => e.id === item.id);
-                                              if (found) {
-                                                selectAndSnapshotExam(found);
-                                                resetExamAttemptState();
-                                                setViewMode('take');
-                                              }
-                                            })
-                                            .catch(() => {});
-                                        }
-                                      }}
-                                    >
-                                      {getExamLoopActionLabel(item.kind)}
-                                    </button>
-                                    {item.download_url && (
-                                      <a
-                                        href={resolveApiUrl(item.download_url)}
-                                        download
-                                        onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
-                                        className="btn btn-surface btn-sm"
-                                        style={{ textDecoration: 'none' }}
+                                      })
+                                      .catch(() => {});
+                                  }
+                                };
+                                return (
+                                  <div
+                                    key={`${item.kind}-${item.id}`}
+                                    className="hk-diag-loop-card"
+                                    role="button"
+                                    tabIndex={0}
+                                    style={{ cursor: 'pointer' }}
+                                    onClick={triggerOpenLoopItem}
+                                    onKeyDown={(e) => {
+                                      if (e.target !== e.currentTarget) return;
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        triggerOpenLoopItem();
+                                      }
+                                    }}
+                                  >
+                                    <div>
+                                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>
+                                        {item.subtitle}
+                                      </div>
+                                      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', marginTop: 2 }}>
+                                        {item.title}
+                                      </div>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          triggerOpenLoopItem();
+                                        }}
                                       >
-                                        下载
-                                      </a>
-                                    )}
+                                        {getExamLoopActionLabel(item.kind)}
+                                      </button>
+                                      {item.download_url && (
+                                        <a
+                                          href={resolveApiUrl(item.download_url)}
+                                          download
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleSafeDownload(e, item.download_url, item.title);
+                                          }}
+                                          className="btn btn-surface btn-sm"
+                                          style={{ textDecoration: 'none' }}
+                                        >
+                                          下载
+                                        </a>
+                                      )}
+                                    </div>
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -2216,9 +2425,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             type="button"
                             className="mono-num"
                             onClick={() => {
+                              setActiveTakeQIdx(idx);
                               if (showWrongOnly && graded?.correct) setShowWrongOnly(false);
                               window.requestAnimationFrame(() => {
-                                takeQRefs.current[qid]?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                                const el = takeQRefs.current[qid];
+                                el?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                                el?.focus({ preventScroll: true });
                               });
                             }}
                             style={{
@@ -2232,6 +2444,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               fontSize: 12,
                               fontWeight: 700,
                               cursor: 'pointer',
+                              boxShadow: activeTakeQIdx === idx ? '0 0 0 2px var(--accent-soft)' : undefined,
                             }}
                             title={`跳转至第 ${idx + 1} 题`}
                             data-testid={`exam-qnav-${idx + 1}`}
@@ -2260,12 +2473,11 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                           ref={(el) => {
                             takeQRefs.current[qid] = el;
                           }}
-                          tabIndex={q.options && q.options.length > 0 && !submissionResult ? 0 : undefined}
+                          data-take-question-card="true"
+                          tabIndex={0}
+                          onFocus={() => setActiveTakeQIdx(idx)}
                           onKeyDown={(e) => {
                             if (
-                              !q.options ||
-                              q.options.length === 0 ||
-                              submissionResult ||
                               e.nativeEvent.isComposing ||
                               e.ctrlKey ||
                               e.metaKey ||
@@ -2276,6 +2488,40 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             const targetEl = e.target as HTMLElement | null;
                             const tag = targetEl?.tagName?.toLowerCase() || '';
                             if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+                            const isCardFocus = targetEl === e.currentTarget;
+                            if (
+                              e.key === 'j' ||
+                              e.key === 'J' ||
+                              e.key === 'k' ||
+                              e.key === 'K' ||
+                              (isCardFocus && (e.key === 'ArrowDown' || e.key === 'ArrowUp'))
+                            ) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const step = e.key === 'j' || e.key === 'J' || e.key === 'ArrowDown' ? 1 : -1;
+                              const visibleIndices = activeExam.exam.questions
+                                .map((qq, qi) => ({ qq, qi }))
+                                .filter(({ qq, qi }) => {
+                                  if (!showWrongOnly || !submissionResult) return true;
+                                  const gId = qq.id || `q${qi + 1}`;
+                                  return !submissionResult.item_results.find((it) => it.question_id === gId)?.correct;
+                                })
+                                .map(({ qi }) => qi);
+                              const pos = visibleIndices.indexOf(idx);
+                              const nextIdx = pos !== -1 ? visibleIndices[pos + step] : undefined;
+                              if (nextIdx !== undefined) {
+                                setActiveTakeQIdx(nextIdx);
+                                const nextQ = activeExam.exam.questions[nextIdx];
+                                const nextQid = nextQ.id || `q${nextIdx + 1}`;
+                                const nextEl = takeQRefs.current[nextQid];
+                                nextEl?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                                nextEl?.focus({ preventScroll: true });
+                              }
+                              return;
+                            }
+                            if (!q.options || q.options.length === 0 || submissionResult) {
+                              return;
+                            }
                             const keyUp = e.key.toUpperCase();
                             const lIdx = 'ABCDEF'.indexOf(keyUp);
                             const nIdx = '123456'.indexOf(keyUp);
@@ -2589,39 +2835,65 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                         </div>
 
                         {replaceTargetIdx === idx && (
-                          <div className="hk-stage-swap" style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-                            <input
-                              className="input"
-                              autoFocus
-                              value={replaceInstruction}
-                              onChange={(e) => setReplaceInstruction(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.nativeEvent.isComposing) return;
-                                if (e.key === 'Escape') {
-                                  e.stopPropagation();
-                                  setReplaceTargetIdx(null);
-                                } else if (e.key === 'Enter' && replacingIdx !== idx) {
-                                  e.preventDefault();
-                                  void handleReplaceQuestion(idx);
-                                }
-                              }}
-                              placeholder="输入换题方向…"
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={replacingIdx === idx}
-                              onClick={() => handleReplaceQuestion(idx)}
-                            >
-                              {replacingIdx === idx ? '更换中…' : '确认换题'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => setReplaceTargetIdx(null)}
-                            >
-                              取消
-                            </button>
+                          <div className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid={`exam-replace-presets-${idx}`}>
+                              {EXAM_REPLACE_PRESETS.map((pr) => (
+                                <button
+                                  key={pr}
+                                  type="button"
+                                  className={`preset-chip ${replaceInstruction === pr ? 'active' : ''}`}
+                                  onClick={() => setReplaceInstruction(pr)}
+                                >
+                                  {pr}
+                                </button>
+                              ))}
+                            </div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <div className="hk-input-clear-wrap" style={{ flex: 1 }}>
+                                <input
+                                  className="input"
+                                  autoFocus
+                                  value={replaceInstruction}
+                                  onChange={(e) => setReplaceInstruction(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.nativeEvent.isComposing) return;
+                                    if (e.key === 'Escape') {
+                                      e.stopPropagation();
+                                      setReplaceTargetIdx(null);
+                                    } else if (e.key === 'Enter' && replacingIdx !== idx && replaceInstruction.trim()) {
+                                      e.preventDefault();
+                                      void handleReplaceQuestion(idx);
+                                    }
+                                  }}
+                                  placeholder="输入换题方向…"
+                                />
+                                {replaceInstruction && (
+                                  <button
+                                    type="button"
+                                    className="hk-input-clear-btn"
+                                    aria-label="清空换题要求"
+                                    onClick={() => setReplaceInstruction('')}
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={replacingIdx === idx || !replaceInstruction.trim()}
+                                onClick={() => handleReplaceQuestion(idx)}
+                              >
+                                {replacingIdx === idx ? '更换中…' : '确认换题'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setReplaceTargetIdx(null)}
+                              >
+                                取消
+                              </button>
+                            </div>
                           </div>
                         )}
 
@@ -2767,7 +3039,16 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       </div>
                       <div>
                         <label className="field-label">题干</label>
-                        <textarea className="textarea" rows={2} value={q.stem} onChange={(e) => updateQuestionField(idx, 'stem', e.target.value)} />
+                        <textarea
+                          ref={(el) => {
+                            editStemRefs.current[q.id || String(idx)] = el;
+                          }}
+                          className="textarea"
+                          rows={2}
+                          value={q.stem}
+                          onChange={(e) => updateQuestionField(idx, 'stem', e.target.value)}
+                          data-testid={`exam-edit-stem-${idx}`}
+                        />
                       </div>
                       {q.options && q.options.length > 0 && (
                         <div>

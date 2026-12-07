@@ -34,7 +34,7 @@ interface FunctionPlotCardProps {
   onExpandMindmap?: () => void;
   onArtifactsChanged?: () => void;
   onTransferToTeach?: (
-    targetTab: 'lesson' | 'ppt',
+    targetTab: 'lesson' | 'ppt' | 'exam',
     title: string,
     material: string,
     meta?: { subject?: string; domainId?: string; branch?: string }
@@ -50,6 +50,16 @@ interface FunctionPlotCardProps {
 type Sandbox2DId = 'sympy' | 'cubic_extrema' | 'cyclic_group' | 'logistic' | 'damped_wave' | 'michaelis' | 'bayes_ppv' | 'marginal_econ';
 type Model3DId = 'saddle' | 'complex_surface' | 'wave_interf' | 'dihedral' | 'vsepr' | 'peaks' | 'custom_3d';
 type PhaseModelId = 'lorenz' | 'lotka' | 'dipole';
+
+const SANDBOX_2D_DEFAULTS: Record<Exclude<Sandbox2DId, 'sympy'>, { a: number; b: number }> = {
+  cubic_extrema: { a: 3.0, b: 2.0 },
+  cyclic_group: { a: 12, b: 5 },
+  logistic: { a: 1.5, b: 8.0 },
+  damped_wave: { a: 0.22, b: 3.2 },
+  michaelis: { a: 8.0, b: 1.5 },
+  bayes_ppv: { a: 0.95, b: 0.96 },
+  marginal_econ: { a: 6.0, b: 0.8 },
+};
 
 function gcdInt(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -931,26 +941,62 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   const yTicks = buildCleanTicks(yLo, yHi, 4);
   const xTicks = buildCleanTicks(xLo, xHi, 5);
 
+  const snapTol = Math.max(1e-4, (xHi - xLo) * 0.008);
   let activeSample: { x: number; y: number; dy: number } | null = null;
   if (dynamic2D && dynamic2D.fPts.length >= 2) {
-    let bestIdx = 0;
-    let bestD = Infinity;
-    dynamic2D.fPts.forEach((pt, idx) => {
-      const d = Math.abs(pt[0] - xCursor);
-      if (d < bestD) { bestD = d; bestIdx = idx; }
-    });
-    const prev = dynamic2D.fPts[Math.max(0, bestIdx - 1)];
-    const next = dynamic2D.fPts[Math.min(dynamic2D.fPts.length - 1, bestIdx + 1)];
-    const slope = (next[1] - prev[1]) / Math.max(1e-5, next[0] - prev[0]);
-    activeSample = { x: dynamic2D.fPts[bestIdx][0], y: dynamic2D.fPts[bestIdx][1], dy: slope };
-  } else if (plot?.ok && plot.curve_samples?.length) {
-    let best = plot.curve_samples[0];
-    let minDist = Math.abs(best.x - xCursor);
-    for (const s of plot.curve_samples) {
-      const d = Math.abs(s.x - xCursor);
-      if (d < minDist) { minDist = d; best = s; }
+    const pts = dynamic2D.fPts;
+    const clampedX = Math.max(pts[0][0], Math.min(pts[pts.length - 1][0], xCursor));
+    let segIdx = 0;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      if (pts[i + 1][0] >= clampedX) {
+        segIdx = i;
+        break;
+      }
+      segIdx = i;
     }
-    activeSample = best;
+    const p0 = pts[segIdx];
+    const p1 = pts[Math.min(pts.length - 1, segIdx + 1)];
+    const dx = Math.max(1e-6, p1[0] - p0[0]);
+    const t = Math.max(0, Math.min(1, (clampedX - p0[0]) / dx));
+    let yInterp = p0[1] + t * (p1[1] - p0[1]);
+    const pPrev = pts[Math.max(0, segIdx - 1)];
+    const pNext = pts[Math.min(pts.length - 1, segIdx + 2)];
+    let slope = (pNext[1] - pPrev[1]) / Math.max(1e-5, pNext[0] - pPrev[0]);
+    const hitHl = dynamic2D.highlights.find((h) => Math.abs(h.x - xCursor) <= snapTol);
+    if (hitHl) {
+      yInterp = hitHl.y;
+      if (/极大|极小|驻点|峰值|最优/.test(hitHl.label)) {
+        slope = 0;
+      } else {
+        slope = (p1[1] - p0[1]) / dx;
+      }
+    }
+    activeSample = { x: hitHl ? hitHl.x : clampedX, y: yInterp, dy: slope };
+  } else if (plot?.ok && plot.curve_samples?.length) {
+    const hitCp = (plot.critical_points || []).find((cp) => Math.abs(cp.x - xCursor) <= snapTol);
+    if (hitCp) {
+      activeSample = { x: hitCp.x, y: hitCp.y, dy: 0 };
+    } else {
+      const samples = plot.curve_samples;
+      const clampedX = Math.max(samples[0].x, Math.min(samples[samples.length - 1].x, xCursor));
+      let segIdx = 0;
+      for (let i = 0; i < samples.length - 1; i += 1) {
+        if (samples[i + 1].x >= clampedX) {
+          segIdx = i;
+          break;
+        }
+        segIdx = i;
+      }
+      const s0 = samples[segIdx];
+      const s1 = samples[Math.min(samples.length - 1, segIdx + 1)];
+      const dx = Math.max(1e-6, s1.x - s0.x);
+      const t = Math.max(0, Math.min(1, (clampedX - s0.x) / dx));
+      activeSample = {
+        x: clampedX,
+        y: s0.y + t * (s1.y - s0.y),
+        dy: s0.dy + t * (s1.dy - s0.dy),
+      };
+    }
   }
 
   let tangentLine: { x1: number; y1: number; x2: number; y2: number } | null = null;
@@ -1798,6 +1844,18 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                       style={{ width: 88, accentColor: '#B43B2A' }}
                     />
                   </label>
+                  {(Math.abs(paramA - SANDBOX_2D_DEFAULTS[sandbox2D].a) > 1e-3 ||
+                    Math.abs(paramB - SANDBOX_2D_DEFAULTS[sandbox2D].b) > 1e-3) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm hk-stage-swap"
+                      style={{ padding: '2px 7px', height: 24, fontSize: 11.5 }}
+                      onClick={() => handleSelect2DSandbox(sandbox2D)}
+                      data-testid="plot-reset-params-btn"
+                    >
+                      ↺ 复位
+                    </button>
+                  )}
                 </div>
               </div>
             )
@@ -2092,6 +2150,46 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                   </div>
                 )}
               </div>
+              {(() => {
+                const snapItems = (
+                  dynamic2D
+                    ? dynamic2D.highlights
+                    : (plot?.critical_points || []).map((cp) => ({
+                        x: cp.x,
+                        y: cp.y,
+                        label: `${cp.kind_cn} (${cp.x})`,
+                      }))
+                ).slice(0, 5);
+                if (snapItems.length === 0) return null;
+                return (
+                  <div
+                    className="no-print"
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8 }}
+                    data-testid="plot-critical-snap-strip"
+                  >
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>特征点定位：</span>
+                    {snapItems.map((hl, hIdx) => {
+                      const snapped = Math.abs(xCursor - hl.x) <= snapTol;
+                      return (
+                        <button
+                          key={`${hl.x}-${hIdx}`}
+                          type="button"
+                          className={`preset-chip mono-num ${snapped ? 'active' : ''}`}
+                          style={
+                            snapped
+                              ? { borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: 700 }
+                              : undefined
+                          }
+                          onClick={() => setXCursor(hl.x)}
+                          data-testid={`plot-snap-chip-${hIdx}`}
+                        >
+                          {hl.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </>
           ) : loading2D ? (
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '16px 8px', textAlign: 'center' }}>
@@ -2240,10 +2338,31 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 按住画布可拖动旋转三维视角，观察曲面高低与凹凸特征
               </span>
             )}
-            <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-              <input type="checkbox" checked={showContour3D} onChange={(e) => setShowContour3D(e.target.checked)} />
-              <span>显示底投影网格</span>
-            </label>
+            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+              {((model3D === 'dihedral' && dihedralDeg !== 118) ||
+                (model3D === 'vsepr' && vseprMolecule !== 'H2O') ||
+                Math.abs(yaw - 0.65) > 0.03 ||
+                Math.abs(pitch - 0.58) > 0.03) && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm hk-stage-swap"
+                  style={{ padding: '2px 7px', height: 24, fontSize: 11.5 }}
+                  onClick={() => {
+                    setYaw(0.65);
+                    setPitch(0.58);
+                    if (model3D === 'dihedral') setDihedralDeg(118);
+                    if (model3D === 'vsepr') setVseprMolecule('H2O');
+                  }}
+                  data-testid="plot-reset-params-btn"
+                >
+                  ↺ 复位
+                </button>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                <input type="checkbox" checked={showContour3D} onChange={(e) => setShowContour3D(e.target.checked)} />
+                <span>显示底投影网格</span>
+              </label>
+            </div>
           </div>
 
           <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: pal.bg, overflow: 'hidden', position: 'relative' }}>
@@ -2324,6 +2443,20 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                   ρ={lorenzRho}
                   <input type="range" aria-label="洛伦兹参数 ρ" min={14} max={34} step={1} value={lorenzRho} onChange={(e) => setLorenzRho(Number(e.target.value))} style={{ width: 78, accentColor: '#1B4D3E' }} />
                 </label>
+                {(lorenzRho !== 28 || Math.abs(phaseYaw - 0.6) > 0.03) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm hk-stage-swap"
+                    style={{ padding: '2px 7px', height: 24, fontSize: 11.5 }}
+                    onClick={() => {
+                      setLorenzRho(28);
+                      setPhaseYaw(0.6);
+                    }}
+                    data-testid="plot-reset-params-btn"
+                  >
+                    ↺ 复位
+                  </button>
+                )}
                 <button type="button" className="btn btn-surface btn-sm" onClick={() => setPhasePlaying((p) => !p)}>
                   {phasePlaying ? '暂停演化' : '继续演化'}
                 </button>
@@ -2331,10 +2464,23 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             )}
 
             {phaseModel === 'lotka' && (
-              <label className="mono-num" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
-                猎物再生 α={lotkaAlpha.toFixed(1)}
-                <input type="range" aria-label="猎物再生率 α" min={0.6} max={2.2} step={0.1} value={lotkaAlpha} onChange={(e) => setLotkaAlpha(Number(e.target.value))} style={{ width: 88, accentColor: '#1B4D3E' }} />
-              </label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <label className="mono-num" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
+                  猎物再生 α={lotkaAlpha.toFixed(1)}
+                  <input type="range" aria-label="猎物再生率 α" min={0.6} max={2.2} step={0.1} value={lotkaAlpha} onChange={(e) => setLotkaAlpha(Number(e.target.value))} style={{ width: 88, accentColor: '#1B4D3E' }} />
+                </label>
+                {Math.abs(lotkaAlpha - 1.2) > 0.02 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm hk-stage-swap"
+                    style={{ padding: '2px 7px', height: 24, fontSize: 11.5 }}
+                    onClick={() => setLotkaAlpha(1.2)}
+                    data-testid="plot-reset-params-btn"
+                  >
+                    ↺ 复位
+                  </button>
+                )}
+              </div>
             )}
           </div>
 

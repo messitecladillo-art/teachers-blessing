@@ -28,6 +28,8 @@ const FunctionPlotCard = lazy(() =>
 interface HkHomeViewProps {
   homeTab: HomeTab;
   activeThreadId: string | null;
+  courses?: CourseRecord[];
+  onOpenCourseSpace?: (courseId: string) => void;
   externalCraftDraft?: string | null;
   onConsumeCraftDraft?: () => void;
   externalInstantPrompt?: string | null;
@@ -43,6 +45,10 @@ interface HkHomeViewProps {
   onThreadsChanged: () => void;
   onArtifactsChanged: () => void;
   onOpenCustomCheatsheet: (topic: string) => void;
+}
+
+function normHomeCourseTitle(s: string): string {
+  return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
 }
 
 const CRAFT_SUGGESTIONS = [
@@ -118,6 +124,8 @@ function buildInstantFollowupChips(items?: AgentLinkedItem[]): { label: string; 
 export const HkHomeView: React.FC<HkHomeViewProps> = ({
   homeTab,
   activeThreadId,
+  courses = [],
+  onOpenCourseSpace,
   externalCraftDraft,
   onConsumeCraftDraft,
   externalInstantPrompt,
@@ -153,6 +161,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [instantPrompt, setInstantPrompt, clearInstantDraft] = usePersistedDraft('eduforge_draft_instant_v1', '');
   const [instantSpeed, setInstantSpeed] = useState<'standard' | 'fast'>('standard');
   const [confirmBeforeRun, setConfirmBeforeRun] = useState(false);
+  const [referencedDocs, setReferencedDocs] = useState<SourceDocMeta[]>([]);
   const [hoveredSpeed, setHoveredSpeed] = useState<'standard' | 'fast' | null>(null);
   const [instantToolsOpen, setInstantToolsOpen] = useState(false);
   const [instantAddOpen, setInstantAddOpen] = useState(false);
@@ -253,7 +262,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     setSpeakingMsgId(null);
     setConvKbOpen(false);
     setConvSpeedOpen(false);
+    if (activeThreadId !== justCreatedThreadIdRef.current && !inFlightThreadRef.current) {
+      setReferencedDocs([]);
+    }
   }, [homeTab, activeThreadId]);
+
+  useEffect(() => {
+    const validIds = new Set(docs.map((d) => d.id));
+    setReferencedDocs((prev) =>
+      prev.some((x) => !validIds.has(x.id)) ? prev.filter((x) => validIds.has(x.id)) : prev
+    );
+  }, [docs]);
 
   useEffect(() => {
     if (!externalSandboxPreset) return;
@@ -461,6 +480,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     const shouldAutoRun = Boolean(externalInstantAutoRun);
     resetRunningAgentStream();
     setThread(null);
+    setReferencedDocs([]);
     onConsumeInstantPrompt?.();
     if (shouldAutoRun) {
       void runInstantAssist(promptVal, null);
@@ -626,9 +646,25 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     }
   };
 
+  const toggleReferencedDoc = (doc: SourceDocMeta) => {
+    setReferencedDocs((prev) =>
+      prev.some((x) => x.id === doc.id) ? prev.filter((x) => x.id !== doc.id) : [...prev, doc]
+    );
+  };
+
   const runInstantAssist = async (customText?: string, explicitThreadId?: string | null) => {
-    const textVal = (customText ?? instantPrompt).trim();
-    if (!textVal || (runningAgent && explicitThreadId === undefined)) return;
+    const isCustom = customText !== undefined;
+    const rawInput = (customText ?? instantPrompt).trim();
+    const attachedDocs = isCustom ? [] : referencedDocs;
+    if (!rawInput && attachedDocs.length === 0) return;
+    if (runningAgent && explicitThreadId === undefined) return;
+    const docTitles = attachedDocs.map((d) => `《${d.title}》`).join('、');
+    const textVal =
+      attachedDocs.length > 0
+        ? rawInput
+          ? `${rawInput}\n（请结合个人知识库讲义：${docTitles}）`
+          : `请查阅个人知识库讲义${docTitles}，梳理核心要点、易错边界与典型例题`
+        : rawInput;
     const prevCtrl = abortControllerRef.current;
     abortControllerRef.current = null;
     prevCtrl?.abort();
@@ -637,7 +673,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     const targetThreadId = explicitThreadId !== undefined ? explicitThreadId : (thread?.id || null);
     inFlightThreadRef.current = targetThreadId || '__new__';
 
-    clearInstantDraft();
+    if (!isCustom) {
+      clearInstantDraft();
+      setReferencedDocs([]);
+    }
     setPendingUserPrompt(textVal);
     isNearBottomRef.current = true;
     setShowJumpLatestPill(false);
@@ -714,7 +753,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           } else if (evt === 'error') {
             setPendingUserPrompt(null);
             setErrorMsg(String(data.message || '执行遇到异常'));
-            setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
+            if (!isCustom) {
+              if (rawInput) setInstantPrompt((curr) => (curr.trim() ? curr : rawInput));
+              if (attachedDocs.length > 0) setReferencedDocs((curr) => (curr.length > 0 ? curr : attachedDocs));
+            }
           }
         },
         controller.signal
@@ -726,12 +768,16 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         setErrorMsg('');
         setStopNote('已手动停止当前执行');
         setLiveStages((s) => [...s, '已手动停止当前执行']);
-        if (!hasResult) {
-          setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
+        if (!hasResult && !isCustom) {
+          if (rawInput) setInstantPrompt((curr) => (curr.trim() ? curr : rawInput));
+          if (attachedDocs.length > 0) setReferencedDocs((curr) => (curr.length > 0 ? curr : attachedDocs));
         }
       } else {
         setErrorMsg(err instanceof Error ? err.message : '任务请求失败');
-        setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
+        if (!isCustom) {
+          if (rawInput) setInstantPrompt((curr) => (curr.trim() ? curr : rawInput));
+          if (attachedDocs.length > 0) setReferencedDocs((curr) => (curr.length > 0 ? curr : attachedDocs));
+        }
       }
     } finally {
       if (abortControllerRef.current === controller) {
@@ -924,6 +970,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   resetRunningAgentStream();
                   setThread(null);
                   setLoadingThread(false);
+                  setReferencedDocs([]);
                   onSelectThread(null);
                   setStopNote('');
                 }}
@@ -939,6 +986,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   resetRunningAgentStream();
                   setThread(null);
                   setLoadingThread(false);
+                  setReferencedDocs([]);
                   onSelectThread(null);
                   setStopNote('');
                   setErrorMsg('');
@@ -1116,13 +1164,14 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       </div>
                     )}
 
-                    {msg.needs_confirmation && thread?.status === 'awaiting_confirmation' && (
+                    {isLatestAssistant && msg.needs_confirmation && thread?.status === 'awaiting_confirmation' && (
                       <div style={{ display: 'flex', gap: 8, paddingTop: 4, flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
                           disabled={runningAgent}
                           onClick={() => handleConfirmPlan(thread.id)}
+                          data-testid="instant-confirm-plan-btn"
                         >
                           确认执行方案
                         </button>
@@ -1353,6 +1402,39 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             onDrop={handleComposerDrop}
           >
             <div className="hk-composer-input-row" style={{ padding: '12px 16px' }}>
+              {referencedDocs.length > 0 && (
+                <div
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}
+                  data-testid="instant-ref-docs-strip"
+                >
+                  {referencedDocs.map((rd) => (
+                    <span
+                      key={rd.id}
+                      className="badge badge-info hk-stage-swap"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px' }}
+                      data-testid={`instant-ref-pill-${rd.id}`}
+                    >
+                      <span>📄 《{rd.title}》</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleReferencedDoc(rd)}
+                        aria-label={`移除引用《${rd.title}》`}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          padding: '0 2px',
+                          fontSize: 13,
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <textarea
                 ref={convComposerRef}
                 className="hk-composer-textarea"
@@ -1376,7 +1458,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 <div style={{ position: 'relative' }} data-hk-popover-root="true">
                   <button
                     type="button"
-                    className="hk-circle-btn"
+                    className={`hk-circle-btn ${referencedDocs.length > 0 ? 'active' : ''}`}
                     title="引用个人知识库讲义"
                     aria-label="引用个人知识库讲义"
                     onClick={() => {
@@ -1389,21 +1471,26 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   </button>
                   {convKbOpen && (
                     <div className="hk-popover-menu up" style={{ minWidth: 230 }}>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '4px 8px 6px' }}>引用已收录讲义</div>
-                      {docs.slice(0, 4).map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          className="hk-popover-row"
-                          onClick={() => {
-                            setConvKbOpen(false);
-                            setInstantPrompt((p) => (p ? `${p} 结合《${d.title}》` : `请结合讲义《${d.title}》补充推演与例题`));
-                            window.requestAnimationFrame(() => convComposerRef.current?.focus());
-                          }}
-                        >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</span>
-                        </button>
-                      ))}
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '4px 8px 6px' }}>引用已收录讲义（可多选）</div>
+                      {docs.slice(0, 6).map((d) => {
+                        const picked = referencedDocs.some((x) => x.id === d.id);
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={picked}
+                            className="hk-popover-row"
+                            onClick={() => {
+                              toggleReferencedDoc(d);
+                              window.requestAnimationFrame(() => convComposerRef.current?.focus());
+                            }}
+                          >
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</span>
+                            {picked && <span style={{ color: 'var(--accent)', fontWeight: 700, flexShrink: 0 }}>✓</span>}
+                          </button>
+                        );
+                      })}
                       <button
                         type="button"
                         className="hk-popover-row"
@@ -1441,10 +1528,16 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     }}
                     data-testid="conv-speed-btn"
                   >
-                    <span>{instantSpeed === 'standard' ? '标准 ▾' : '快速 ▾'}</span>
+                    <span>
+                      {instantSpeed === 'standard'
+                        ? confirmBeforeRun
+                          ? '标准 · 先确认 ▾'
+                          : '标准 ▾'
+                        : '快速 ▾'}
+                    </span>
                   </button>
                   {convSpeedOpen && (
-                    <div className="hk-popover-menu up right" style={{ minWidth: 168 }}>
+                    <div className="hk-popover-menu up right" style={{ minWidth: 196 }}>
                       <button
                         type="button"
                         className="hk-popover-row"
@@ -1467,6 +1560,25 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         <span>快速</span>
                         {instantSpeed === 'fast' && <span>✓</span>}
                       </button>
+                      <div style={{ height: 1, background: 'var(--border-hairline)', margin: '4px 6px' }} />
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={instantSpeed === 'standard' && confirmBeforeRun}
+                        disabled={instantSpeed === 'fast'}
+                        className="hk-popover-row"
+                        style={instantSpeed === 'fast' ? { opacity: 0.52, cursor: 'not-allowed' } : undefined}
+                        onClick={() => setConfirmBeforeRun((v) => !v)}
+                        data-testid="toggle-confirm-before-run"
+                      >
+                        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
+                          <span>先确认步骤再执行</span>
+                          {instantSpeed === 'fast' && (
+                            <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>快速模式直接作答</span>
+                          )}
+                        </span>
+                        {instantSpeed === 'standard' && confirmBeforeRun && <span>✓</span>}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1483,8 +1595,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    className={`hk-circle-btn submit ${instantPrompt.trim() ? 'ready' : ''}`}
-                    disabled={!instantPrompt.trim()}
+                    className={`hk-circle-btn submit ${instantPrompt.trim() || referencedDocs.length > 0 ? 'ready' : ''}`}
+                    disabled={!instantPrompt.trim() && referencedDocs.length === 0}
                     onClick={() => runInstantAssist()}
                     aria-label="发送"
                   >
@@ -1982,39 +2094,67 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 16 }}>
-              {marketPreview.map((item) => (
-                <button
-                  key={item.market_id}
-                  type="button"
-                  className="hk-market-preview-card"
-                  onClick={() => onOpenMarketplaceCourse(item.market_id)}
-                  style={{
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid var(--border-hairline)',
-                    borderRadius: 16,
-                    overflow: 'hidden',
-                    textAlign: 'left',
-                    padding: 0,
-                    cursor: 'pointer',
-                    boxShadow: 'var(--shadow-paper)',
-                  }}
-                >
-                  <div style={{ height: 138, overflow: 'hidden', background: 'var(--bg-subtle)' }}>
-                    <img src={assetUrl(item.cover_image)} alt={item.title.replace(/\$/g, '')} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                  </div>
-                  <div style={{ padding: '14px 16px' }}>
-                    <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
-                      {item.curator} · {item.hours}
+              {marketPreview.map((item) => {
+                const enrolled = courses.find(
+                  (c) =>
+                    normHomeCourseTitle(c.title) === normHomeCourseTitle(item.title) &&
+                    (c.mode || 'self_study') === 'self_study'
+                );
+                return (
+                  <button
+                    key={item.market_id}
+                    type="button"
+                    className="hk-market-preview-card"
+                    onClick={() => {
+                      if (enrolled && onOpenCourseSpace) {
+                        onOpenCourseSpace(enrolled.id);
+                      } else {
+                        onOpenMarketplaceCourse(item.market_id);
+                      }
+                    }}
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-hairline)',
+                      borderRadius: 16,
+                      overflow: 'hidden',
+                      textAlign: 'left',
+                      padding: 0,
+                      cursor: 'pointer',
+                      boxShadow: 'var(--shadow-paper)',
+                    }}
+                  >
+                    <div style={{ height: 138, overflow: 'hidden', background: 'var(--bg-subtle)', position: 'relative' }}>
+                      <img src={assetUrl(item.cover_image)} alt={item.title.replace(/\$/g, '')} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                      {enrolled && (
+                        <span
+                          className="badge badge-verified"
+                          style={{
+                            position: 'absolute',
+                            top: 10,
+                            right: 10,
+                            boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
+                            backdropFilter: 'blur(6px)',
+                          }}
+                          data-testid={`home-market-enrolled-${item.market_id}`}
+                        >
+                          ✓ 已加入 · 继续学习
+                        </span>
+                      )}
                     </div>
-                    <div className="serif-heading" style={{ fontSize: 16, fontWeight: 700, marginTop: 4, color: 'var(--ink-primary)' }}>
-                      <MathText inline text={item.title} />
+                    <div style={{ padding: '14px 16px' }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
+                        {item.curator} · {item.hours}
+                      </div>
+                      <div className="serif-heading" style={{ fontSize: 16, fontWeight: 700, marginTop: 4, color: 'var(--ink-primary)' }}>
+                        <MathText inline text={item.title} />
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                        <MathText inline text={item.description} />
+                      </div>
                     </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      <MathText inline text={item.description} />
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </>
@@ -2065,6 +2205,39 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             onDrop={handleComposerDrop}
           >
             <div className="hk-composer-input-row">
+              {referencedDocs.length > 0 && (
+                <div
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}
+                  data-testid="instant-ref-docs-strip"
+                >
+                  {referencedDocs.map((rd) => (
+                    <span
+                      key={rd.id}
+                      className="badge badge-info hk-stage-swap"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px' }}
+                      data-testid={`instant-ref-pill-${rd.id}`}
+                    >
+                      <span>📄 《{rd.title}》</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleReferencedDoc(rd)}
+                        aria-label={`移除引用《${rd.title}》`}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          padding: '0 2px',
+                          fontSize: 13,
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <textarea
                 ref={instantComposerRef}
                 className="hk-composer-textarea"
@@ -2091,44 +2264,32 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
             <div className="hk-composer-toolbar">
               <div className="hk-composer-tools-left">
-                {/* + Upload */}
-                <div style={{ position: 'relative' }} data-hk-popover-root="true">
-                  <button
-                    type="button"
-                    className="hk-circle-btn"
-                    aria-label="添加资料"
-                    onClick={() => {
-                      setInstantAddOpen((v) => !v);
-                      setInstantKbOpen(false);
-                      setInstantToolsOpen(false);
-                      setInstantSpeedOpen(false);
-                    }}
-                  >
-                    +
-                  </button>
-                  {instantAddOpen && (
-                    <div className="hk-popover-menu">
-                      <button
-                        type="button"
-                        className="hk-popover-row"
-                        onClick={() => {
-                          setInstantAddOpen(false);
-                          fileInputRef.current?.click();
-                        }}
-                      >
-                        <span>添加本地文档</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {/* + Upload (direct 1-click file picker) */}
+                <button
+                  type="button"
+                  className="hk-circle-btn"
+                  aria-label="添加资料"
+                  title="添加本地文档"
+                  data-testid="instant-upload-btn"
+                  onClick={() => {
+                    setInstantAddOpen(false);
+                    setInstantKbOpen(false);
+                    setInstantToolsOpen(false);
+                    setInstantSpeedOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                >
+                  +
+                </button>
 
                 {/* KB Quick Import */}
                 <div style={{ position: 'relative' }} data-hk-popover-root="true">
                   <button
                     type="button"
-                    className="hk-circle-btn"
+                    className={`hk-circle-btn ${referencedDocs.length > 0 ? 'active' : ''}`}
                     title="引用个人知识库讲义"
                     aria-label="个人知识库"
+                    data-testid="instant-kb-btn"
                     onClick={() => {
                       setInstantKbOpen((v) => !v);
                       setInstantAddOpen(false);
@@ -2140,20 +2301,26 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   </button>
                   {instantKbOpen && (
                     <div className="hk-popover-menu" style={{ minWidth: 230 }}>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '4px 8px 6px' }}>引用已收录讲义</div>
-                      {docs.slice(0, 4).map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          className="hk-popover-row"
-                          onClick={() => {
-                            setInstantKbOpen(false);
-                            setInstantPrompt((p) => (p ? `${p} 结合《${d.title}》` : `请查阅《${d.title}》并梳理重点与典型例题`));
-                          }}
-                        >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</span>
-                        </button>
-                      ))}
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '4px 8px 6px' }}>引用已收录讲义（可多选）</div>
+                      {docs.slice(0, 6).map((d) => {
+                        const picked = referencedDocs.some((x) => x.id === d.id);
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={picked}
+                            className="hk-popover-row"
+                            onClick={() => {
+                              toggleReferencedDoc(d);
+                              window.requestAnimationFrame(() => instantComposerRef.current?.focus());
+                            }}
+                          >
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</span>
+                            {picked && <span style={{ color: 'var(--accent)', fontWeight: 700, flexShrink: 0 }}>✓</span>}
+                          </button>
+                        );
+                      })}
                       <button
                         type="button"
                         className="hk-popover-row"
@@ -2279,6 +2446,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   <button
                     type="button"
                     className="hk-chip-btn"
+                    data-testid="instant-speed-btn"
                     onClick={() => {
                       setInstantSpeedOpen((v) => !v);
                       setInstantToolsOpen(false);
@@ -2286,10 +2454,16 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       setInstantKbOpen(false);
                     }}
                   >
-                    <span>{instantSpeed === 'standard' ? '标准 ▾' : '快速 ▾'}</span>
+                    <span>
+                      {instantSpeed === 'standard'
+                        ? confirmBeforeRun
+                          ? '标准 · 先确认 ▾'
+                          : '标准 ▾'
+                        : '快速 ▾'}
+                    </span>
                   </button>
                   {instantSpeedOpen && (
-                    <div className="hk-popover-menu right" style={{ minWidth: 176 }}>
+                    <div className="hk-popover-menu right" style={{ minWidth: 196 }}>
                       <button
                         type="button"
                         className="hk-popover-row"
@@ -2316,6 +2490,25 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         <span>快速</span>
                         {instantSpeed === 'fast' && <span>✓</span>}
                       </button>
+                      <div style={{ height: 1, background: 'var(--border-hairline)', margin: '4px 6px' }} />
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={instantSpeed === 'standard' && confirmBeforeRun}
+                        disabled={instantSpeed === 'fast'}
+                        className="hk-popover-row"
+                        style={instantSpeed === 'fast' ? { opacity: 0.52, cursor: 'not-allowed' } : undefined}
+                        onClick={() => setConfirmBeforeRun((v) => !v)}
+                        data-testid="toggle-confirm-before-run"
+                      >
+                        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
+                          <span>先确认步骤再执行</span>
+                          {instantSpeed === 'fast' && (
+                            <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>快速模式直接作答</span>
+                          )}
+                        </span>
+                        {instantSpeed === 'standard' && confirmBeforeRun && <span>✓</span>}
+                      </button>
                       {hoveredSpeed && (
                         <div className="hk-dark-tooltip">
                           {hoveredSpeed === 'standard'
@@ -2340,8 +2533,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    className={`hk-circle-btn submit ${instantPrompt.trim() ? 'ready' : ''}`}
-                    disabled={!instantPrompt.trim()}
+                    className={`hk-circle-btn submit ${instantPrompt.trim() || referencedDocs.length > 0 ? 'ready' : ''}`}
+                    disabled={!instantPrompt.trim() && referencedDocs.length === 0}
                     aria-label="发送需求"
                     onClick={() => runInstantAssist()}
                   >

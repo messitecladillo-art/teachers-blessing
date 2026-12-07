@@ -31,7 +31,19 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function categoryMeta(cat: string): { label: string; icon: React.ReactNode } {
+function formatRelTime(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  const dt = new Date(ts * 1000);
+  return `${dt.getMonth() + 1}月${dt.getDate()}日`;
+}
+
+function categoryMeta(art: ArtifactItem): { label: string; icon: React.ReactNode } {
+  const cat = art.category;
+  const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
   if (cat === 'pptx') {
     return { label: '演示课件', icon: <IconSlideDeck size={18} color="var(--accent)" /> };
   }
@@ -40,6 +52,9 @@ function categoryMeta(cat: string): { label: string; icon: React.ReactNode } {
   }
   if (cat === 'ics') {
     return { label: '复习日程', icon: <IconCalendarPlan size={18} color="var(--warn)" /> };
+  }
+  if (isPlanDoc) {
+    return { label: '学习计划', icon: <IconCalendarPlan size={18} color="var(--accent)" /> };
   }
   if (cat === 'drawio') {
     return { label: '思维导图', icon: <IconMindMap size={18} color="var(--accent)" /> };
@@ -66,6 +81,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   const { mounted, phase } = useAnimatedPresence(open, 180);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [catFilter, setCatFilter] = useState<'all' | 'ppt' | 'lesson' | 'exam' | 'other'>('all');
+  const [sortMode, setSortMode] = useState<'newest' | 'size'>('newest');
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(-1);
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -131,7 +147,9 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        if (query) {
+        if (confirmDeleteId) {
+          setConfirmDeleteId(null);
+        } else if (query) {
           setQuery('');
         } else {
           onClose();
@@ -140,7 +158,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose, query]);
+  }, [open, onClose, query, confirmDeleteId]);
 
   const queryMatchedArtifacts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -193,7 +211,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   );
 
   const filteredArtifacts = useMemo(() => {
-    return queryMatchedArtifacts.filter((art) => {
+    const matched = queryMatchedArtifacts.filter((art) => {
       const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
       if (catFilter === 'ppt' && art.category !== 'pptx' && art.category !== 'mp3') return false;
       if (catFilter === 'lesson' && (art.category !== 'docx_lesson' || isPlanDoc)) return false;
@@ -209,7 +227,15 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
       }
       return true;
     });
-  }, [queryMatchedArtifacts, catFilter]);
+    return [...matched].sort((a, b) => {
+      if (sortMode === 'size') {
+        return (b.size_bytes || 0) - (a.size_bytes || 0);
+      }
+      const ta = a.updated_at || a.created_at || 0;
+      const tb = b.updated_at || b.created_at || 0;
+      return tb - ta;
+    });
+  }, [queryMatchedArtifacts, catFilter, sortMode]);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -304,43 +330,55 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                   </button>
                 )}
               </div>
-              <div
-                role="tablist"
-                aria-label="文件类型筛选"
-                style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
-                onKeyDown={(e) => {
-                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                  if (visibleCatTabs.length <= 1) return;
-                  e.preventDefault();
-                  const curIdx = Math.max(
-                    0,
-                    visibleCatTabs.findIndex((t) => t.id === catFilter)
-                  );
-                  const nextIdx =
-                    (curIdx + (e.key === 'ArrowRight' ? 1 : visibleCatTabs.length - 1)) %
-                    visibleCatTabs.length;
-                  const nextTab = visibleCatTabs[nextIdx];
-                  setCatFilter(nextTab.id);
-                  catTabRefs.current[nextTab.id]?.focus();
-                }}
-              >
-                {visibleCatTabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    ref={(el) => {
-                      catTabRefs.current[tab.id] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    aria-selected={catFilter === tab.id}
-                    tabIndex={catFilter === tab.id ? 0 : -1}
-                    className={`hk-chip-btn tabular-nums ${catFilter === tab.id ? 'active' : ''}`}
-                    style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
-                    onClick={() => setCatFilter(tab.id)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div
+                  role="tablist"
+                  aria-label="文件类型筛选"
+                  style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                    if (visibleCatTabs.length <= 1) return;
+                    e.preventDefault();
+                    const curIdx = Math.max(
+                      0,
+                      visibleCatTabs.findIndex((t) => t.id === catFilter)
+                    );
+                    const nextIdx =
+                      (curIdx + (e.key === 'ArrowRight' ? 1 : visibleCatTabs.length - 1)) %
+                      visibleCatTabs.length;
+                    const nextTab = visibleCatTabs[nextIdx];
+                    setCatFilter(nextTab.id);
+                    catTabRefs.current[nextTab.id]?.focus();
+                  }}
+                >
+                  {visibleCatTabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        catTabRefs.current[tab.id] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      aria-selected={catFilter === tab.id}
+                      tabIndex={catFilter === tab.id ? 0 : -1}
+                      className={`hk-chip-btn tabular-nums ${catFilter === tab.id ? 'active' : ''}`}
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      onClick={() => setCatFilter(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ height: 28, padding: '0 8px', fontSize: 11.5 }}
+                  onClick={() => setSortMode((m) => (m === 'newest' ? 'size' : 'newest'))}
+                  title="切换文件排序方式"
+                  data-testid="vault-sort-btn"
+                >
+                  {sortMode === 'newest' ? '最新 ↓' : '大小 ↓'}
+                </button>
               </div>
             </div>
           )}
@@ -366,9 +404,10 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
               </button>
             </div>
           ) : (
-            <div key={`${catFilter}-${Boolean(query.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div key={`${catFilter}-${sortMode}-${Boolean(query.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {filteredArtifacts.map((art, artIdx) => {
-                const meta = categoryMeta(art.category);
+                const meta = categoryMeta(art);
+                const relTime = formatRelTime(art.updated_at || art.created_at);
                 const isConfirming = confirmDeleteId === art.id;
                 const isRoved = activeIdx === artIdx;
                 const openLabel =
@@ -442,8 +481,9 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                           <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)', lineHeight: 1.35 }}>
                             <MathText inline text={art.title} highlightQuery={query} />
                           </div>
-                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                             {meta.label} · {formatBytes(art.size_bytes)}
+                            {relTime ? ` · ${relTime}` : ''}
                           </div>
                         </div>
                       </div>

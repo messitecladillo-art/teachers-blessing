@@ -838,6 +838,10 @@ export const App: React.FC = () => {
             <HkHomeView
               homeTab={homeTab}
               activeThreadId={activeThreadId}
+              courses={courses}
+              onOpenCourseSpace={(cid) => {
+                void openCourseSpace(cid);
+              }}
               externalCraftDraft={externalCraftDraft}
               onConsumeCraftDraft={() => setExternalCraftDraft(null)}
               externalInstantPrompt={externalInstantPrompt}
@@ -1400,6 +1404,8 @@ export const App: React.FC = () => {
 
             {route === 'tool_exam' && (
               <ExamBuilderWorkspace
+                transferPayload={transferPayload}
+                onConsumeTransfer={() => setTransferPayload(null)}
                 externalExamId={externalExamId}
                 externalViewMode={externalExamView}
                 onConsumeExternalExam={() => setExternalExamId(null)}
@@ -1517,6 +1523,16 @@ export const App: React.FC = () => {
           setPrevRoute(route);
           setRoute('tool_exam');
         }}
+        onStartWeakTutor={(topicTag, subj, gradeLevel) => {
+          setExternalTutorPrompt({
+            subject: subj || '高中数学',
+            grade: gradeLevel || '高二年级',
+            question: `请针对我的薄弱知识点「${topicTag}」用直观模型梳理核心概念，分步精讲一道典型例题并总结高频易错边界。`,
+          });
+          setTutorTab('solve');
+          setPrevRoute(route);
+          setRoute('tool_tutor');
+        }}
       />
 
       <HkChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
@@ -1593,8 +1609,22 @@ export const App: React.FC = () => {
             title: topic.title.split('：')[0],
             subject: topic.subject,
             grade_level: topic.grade_level,
+            domain: topic.domain_id,
+            branch: topic.branch,
             context_summary: formatPedagogyContext(topic),
             target_tab: 'lesson',
+          });
+          setPedagogyOpen(false);
+        }}
+        onApplyToExam={(topic) => {
+          handleTransferToTeach({
+            title: topic.title.split('：')[0],
+            subject: topic.subject,
+            grade_level: topic.grade_level,
+            domain: topic.domain_id,
+            branch: topic.branch,
+            context_summary: formatPedagogyContext(topic),
+            target_tab: 'exam',
           });
           setPedagogyOpen(false);
         }}

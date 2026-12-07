@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v90';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v91';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
@@ -6111,6 +6111,9 @@ export async function demoEventStream(
       th.plan = steps;
       th.pending_goal = goal;
       th.updated_at = Date.now() / 1000;
+      for (const prevMsg of msgs) {
+        if (prevMsg.needs_confirmation) prevMsg.needs_confirmation = false;
+      }
       msgs.push({
         id: makeId('amsg'),
         role: 'assistant',
@@ -6235,6 +6238,9 @@ export async function demoEventStream(
     th.pending_goal = '';
     th.artifacts = nextArtifacts;
     th.updated_at = finishSec;
+    for (const prevMsg of msgs) {
+      if (prevMsg.needs_confirmation) prevMsg.needs_confirmation = false;
+    }
     msgs.push(assistantMsg);
     th.messages = msgs;
     syncDemoThreadSummary(state, th);

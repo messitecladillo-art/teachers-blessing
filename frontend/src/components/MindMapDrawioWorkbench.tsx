@@ -7,6 +7,7 @@ import {
   MindMapNode,
   MindMapRecord,
 } from '../types';
+import { CopyActionBtn } from './CopyActionBtn';
 import {
   IconCloseX,
   IconDownloadBox,
@@ -29,11 +30,47 @@ interface MindMapDrawioWorkbenchProps {
   onExpandFull?: () => void;
   onArtifactsChanged?: () => void;
   onTransferToTeach?: (
-    targetTab: 'lesson' | 'ppt',
+    targetTab: 'lesson' | 'ppt' | 'exam',
     title: string,
     material: string,
     meta?: { subject?: string; domainId?: string; branch?: string }
   ) => void;
+}
+
+function formatMindmapOutlineMarkdown(graph: MindMapGraph): string {
+  const nodes = graph.nodes || [];
+  if (nodes.length === 0) return '';
+  const root = nodes.find((n) => n.level === 0 || !n.parent_id) || nodes[0];
+  const byParent = new Map<string, MindMapNode[]>();
+  for (const n of nodes) {
+    if (!n.parent_id || n.id === root.id) continue;
+    const arr = byParent.get(n.parent_id) || [];
+    arr.push(n);
+    byParent.set(n.parent_id, arr);
+  }
+  const lines: string[] = [`# ${root.label}${root.note ? `（${root.note}）` : ''}`];
+  const walk = (pid: string, depth: number) => {
+    const children = [...(byParent.get(pid) || [])].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+    for (const ch of children) {
+      const indent = '  '.repeat(Math.max(0, depth));
+      lines.push(`${indent}- **${ch.label}**${ch.note ? `：${ch.note}` : ''}`);
+      if (depth < 6) walk(ch.id, depth + 1);
+    }
+  };
+  walk(root.id, 0);
+  if ((graph.cross_links || []).length > 0) {
+    const labelMap = new Map(nodes.map((n) => [n.id, n.label]));
+    lines.push('');
+    lines.push('## 跨分支关联');
+    for (const lk of graph.cross_links || []) {
+      lines.push(
+        `- ${labelMap.get(lk.source) || lk.source} ⇄ ${labelMap.get(lk.target) || lk.target}${
+          lk.label ? `（${lk.label}）` : ''
+        }`
+      );
+    }
+  }
+  return lines.join('\n');
 }
 
 const CAT_PALETTE_LIGHT: Record<MindMapCategory, { fill: string; stroke: string; text: string; label: string }> = {
@@ -205,6 +242,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   const [confirmDeleteNodeId, setConfirmDeleteNodeId] = useState<string | null>(null);
   const [confirmDeleteMap, setConfirmDeleteMap] = useState(false);
   const [deletingMap, setDeletingMap] = useState(false);
+  const [nodeSearchQuery, setNodeSearchQuery] = useState('');
+  const [nodeSearchCursor, setNodeSearchCursor] = useState(0);
   useAutoDismiss(confirmDeleteNodeId, () => setConfirmDeleteNodeId(null), 4000);
   useAutoDismiss(confirmDeleteMap, () => setConfirmDeleteMap(false), 4000);
 
@@ -240,12 +279,14 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     setRedoStack([]);
     setConfirmDeleteNodeId(null);
     setConfirmDeleteMap(false);
+    setNodeSearchQuery('');
+    setNodeSearchCursor(0);
     editUndoKeyRef.current = '';
     setErrMsg('');
     setToast('已还原到上次保存状态');
   };
 
-  const handleBridgeToTeach = async (targetTab: 'lesson' | 'ppt') => {
+  const handleBridgeToTeach = async (targetTab: 'lesson' | 'ppt' | 'exam') => {
     if (!draftGraph || !onTransferToTeach || saving || generating) return;
     if (activeMap && isDirty) {
       const saved = await handleSaveMap();
@@ -310,6 +351,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     setRedoStack([]);
     setConfirmDeleteNodeId(null);
     setConfirmDeleteMap(false);
+    setNodeSearchQuery('');
+    setNodeSearchCursor(0);
     editUndoKeyRef.current = '';
     setErrMsg('');
     setToast(toastText);
@@ -376,6 +419,47 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     () => draftGraph?.nodes.find((n) => n.id === selectedId) || null,
     [draftGraph, selectedId]
   );
+
+  const matchedNodeIds = useMemo(() => {
+    const q = nodeSearchQuery.trim().toLowerCase();
+    if (!q || !draftGraph) return [];
+    return draftGraph.nodes
+      .filter((n) => n.label.toLowerCase().includes(q) || (n.note || '').toLowerCase().includes(q))
+      .map((n) => n.id);
+  }, [draftGraph, nodeSearchQuery]);
+
+  const matchedNodeSet = useMemo(() => new Set(matchedNodeIds), [matchedNodeIds]);
+
+  const revealAndSelectNode = (targetId: string, baseGraph: MindMapGraph) => {
+    const byId = new Map(baseGraph.nodes.map((n) => [n.id, n]));
+    const ancestorsToExpand = new Set<string>();
+    let cur = byId.get(targetId)?.parent_id || null;
+    let guard = 0;
+    while (cur && guard < 10) {
+      const p = byId.get(cur);
+      if (!p) break;
+      if (p.collapsed) ancestorsToExpand.add(p.id);
+      cur = p.parent_id;
+      guard += 1;
+    }
+    if (ancestorsToExpand.size > 0) {
+      pushUndo(baseGraph);
+      commitDraftGraph({
+        ...baseGraph,
+        nodes: baseGraph.nodes.map((n) => (ancestorsToExpand.has(n.id) ? { ...n, collapsed: false } : n)),
+      });
+    }
+    setConfirmDeleteNodeId(null);
+    setSelectedId(targetId);
+  };
+
+  const focusSearchHitAt = (hitIndex: number) => {
+    if (!draftGraph || matchedNodeIds.length === 0) return;
+    const bounded = ((hitIndex % matchedNodeIds.length) + matchedNodeIds.length) % matchedNodeIds.length;
+    const targetId = matchedNodeIds[bounded];
+    setNodeSearchCursor(bounded);
+    revealAndSelectNode(targetId, draftGraph);
+  };
 
   const childCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -729,6 +813,21 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     });
   };
 
+  const handleRenameCrossLink = (linkId: string, nextLabel: string) => {
+    if (!draftGraph) return;
+    const snapKey = `cl:${linkId}`;
+    if (editUndoKeyRef.current !== snapKey) {
+      pushUndo(draftGraph);
+      editUndoKeyRef.current = snapKey;
+    }
+    commitDraftGraph({
+      ...draftGraph,
+      cross_links: (draftGraph.cross_links || []).map((c) =>
+        c.id === linkId ? { ...c, label: nextLabel } : c
+      ),
+    });
+  };
+
   const hasCollapsedBranches = Boolean(draftGraph?.nodes.some((n) => n.collapsed));
 
   const handleExpandAllNodes = () => {
@@ -876,6 +975,15 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               ↷ 重做
             </button>
           )}
+          {draftGraph && (
+            <CopyActionBtn
+              compact
+              label="复制大纲"
+              testId="mindmap-copy-outline-btn"
+              className="btn btn-surface btn-sm"
+              getText={() => formatMindmapOutlineMarkdown(draftGraph)}
+            />
+          )}
           {draftGraph && onTransferToTeach && (
             <>
               <button
@@ -895,6 +1003,15 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 data-testid="btn-mindmap-to-ppt"
               >
                 <IconSlideDeck size={13} color="var(--accent)" /> 转为课件
+              </button>
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                disabled={saving || generating}
+                onClick={() => void handleBridgeToTeach('exam')}
+                data-testid="btn-mindmap-to-exam"
+              >
+                📝 转为测验
               </button>
             </>
           )}
@@ -1005,22 +1122,82 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
         )}
 
         {draftGraph && (
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            {(['mindmap_lr', 'tree_right', 'free'] as const).map((ly) => (
-              <button
-                key={ly}
-                type="button"
-                className={`btn btn-sm ${draftGraph.layout === ly ? 'btn-primary' : 'btn-surface'}`}
-                onClick={() => {
-                  if (draftGraph.layout === ly) return;
-                  pushUndo(draftGraph);
-                  editUndoKeyRef.current = '';
-                  commitDraftGraph(computeClientLayout({ ...draftGraph, layout: ly }));
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="hk-input-clear-wrap" style={{ width: 156 }}>
+              <input
+                className="input"
+                style={{ padding: '5px 26px 5px 9px', fontSize: 12, height: 30 }}
+                value={nodeSearchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNodeSearchQuery(val);
+                  setNodeSearchCursor(0);
+                  const q = val.trim().toLowerCase();
+                  if (q && draftGraph) {
+                    const firstHit = draftGraph.nodes.find(
+                      (n) => n.label.toLowerCase().includes(q) || (n.note || '').toLowerCase().includes(q)
+                    );
+                    if (firstHit) revealAndSelectNode(firstHit.id, draftGraph);
+                  }
                 }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Escape' && nodeSearchQuery) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setNodeSearchQuery('');
+                  } else if (e.key === 'Enter' && matchedNodeIds.length > 0) {
+                    e.preventDefault();
+                    focusSearchHitAt(nodeSearchCursor + (e.shiftKey ? -1 : 1));
+                  }
+                }}
+                placeholder="查找节点…"
+                data-testid="mindmap-node-search"
+              />
+              {nodeSearchQuery && (
+                <button
+                  type="button"
+                  className="hk-input-clear-btn"
+                  aria-label="清空节点查找"
+                  onClick={() => setNodeSearchQuery('')}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            {nodeSearchQuery.trim() && (
+              <button
+                type="button"
+                className="badge badge-info mono-num"
+                style={{ cursor: matchedNodeIds.length > 0 ? 'pointer' : 'default', border: 'none' }}
+                onClick={() => {
+                  if (matchedNodeIds.length > 0) focusSearchHitAt(nodeSearchCursor + 1);
+                }}
+                title="点击或按回车切换下一个匹配节点"
+                data-testid="mindmap-node-search-count"
               >
-                {ly === 'mindmap_lr' ? '双向发散' : ly === 'tree_right' ? '向右逻辑树' : '自由拖拽'}
+                {matchedNodeIds.length > 0
+                  ? `${(nodeSearchCursor % matchedNodeIds.length) + 1}/${matchedNodeIds.length}`
+                  : '0 命中'}
               </button>
-            ))}
+            )}
+            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              {(['mindmap_lr', 'tree_right', 'free'] as const).map((ly) => (
+                <button
+                  key={ly}
+                  type="button"
+                  className={`btn btn-sm ${draftGraph.layout === ly ? 'btn-primary' : 'btn-surface'}`}
+                  onClick={() => {
+                    if (draftGraph.layout === ly) return;
+                    pushUndo(draftGraph);
+                    editUndoKeyRef.current = '';
+                    commitDraftGraph(computeClientLayout({ ...draftGraph, layout: ly }));
+                  }}
+                >
+                  {ly === 'mindmap_lr' ? '双向发散' : ly === 'tree_right' ? '向右逻辑树' : '自由拖拽'}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -1096,7 +1273,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             )}
 
             <div style={{ position: 'absolute', bottom: 8, left: 10, zIndex: 5, fontSize: 11, color: 'var(--ink-muted)', pointerEvents: 'none' }}>
-              提示：方向键游走节点 · 拖动调位置 · 双击改字 · Tab 增子项 / Enter 增同级 / Del 删除 · Ctrl+滚轮缩放
+              提示：方向键游走节点 · Space 折叠分支 · 拖动调位置 · 双击改字 · Tab 增子项 / Enter 增同级 / Del 删除
             </div>
 
             <svg
@@ -1174,6 +1351,13 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                       setConfirmDeleteNodeId(null);
                       setSelectedId(parent.id);
                     }
+                  }
+                  return;
+                }
+                if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                  if (selectedNode.level > 0 && (childCounts.get(selectedNode.id) || 0) > 0) {
+                    e.preventDefault();
+                    mutateNode(selectedNode.id, { collapsed: !selectedNode.collapsed });
                   }
                   return;
                 }
@@ -1321,6 +1505,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 {visibleNodes.map((n) => {
                   const st = activePalette[n.category || 'intuition'] || activePalette.intuition;
                   const isSel = n.id === selectedId;
+                  const isSearchHit = matchedNodeSet.has(n.id);
                   const w = n.level === 0 ? 204 : n.level === 1 ? 172 : 164;
                   const h = n.level === 0 ? 48 : 38;
                   const nx = n.x ?? 540;
@@ -1356,6 +1541,18 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                       }}
                     >
                       <title>{`${n.label}${n.note ? ` — ${n.note}` : ''}`}</title>
+                      {isSearchHit && !isSel && (
+                        <rect
+                          x={-w / 2 - 4}
+                          y={-h / 2 - 4}
+                          width={w + 8}
+                          height={h + 8}
+                          rx={9}
+                          fill="none"
+                          stroke="#D99438"
+                          strokeWidth="2.2"
+                        />
+                      )}
                       {isSel && (
                         <rect
                           x={-w / 2 - 4}
@@ -1537,17 +1734,39 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                       const otherId = lk.source === selectedNode.id ? lk.target : lk.source;
                       const otherNode = draftGraph?.nodes.find((n) => n.id === otherId);
                       return (
-                        <button
+                        <span
                           key={lk.id}
-                          type="button"
-                          className="btn btn-surface btn-sm"
-                          style={{ padding: '2px 8px', fontSize: 11.5, gap: 4 }}
-                          title="点击断开此跨分支虚线关联"
-                          onClick={() => handleRemoveCrossLink(lk.id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '2px 6px',
+                            borderRadius: 6,
+                            border: '1px solid var(--border-hairline)',
+                            background: 'var(--bg-elevated)',
+                            fontSize: 11.5,
+                          }}
                         >
-                          <span>⇄ {(otherNode?.label || '关联节点').slice(0, 14)}</span>
-                          <span style={{ color: 'var(--seal)', fontWeight: 700 }}>×</span>
-                        </button>
+                          <span>⇄ {(otherNode?.label || '关联节点').slice(0, 12)}</span>
+                          <input
+                            className="input"
+                            aria-label="关联连线说明"
+                            value={lk.label || ''}
+                            onChange={(e) => handleRenameCrossLink(lk.id, e.target.value)}
+                            placeholder="关联说明"
+                            style={{ width: 84, height: 22, padding: '0 6px', fontSize: 11 }}
+                            data-testid={`mindmap-crosslink-label-${lk.id}`}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '0 4px', height: 20, color: 'var(--seal)', fontWeight: 700 }}
+                            title="点击断开此跨分支虚线关联"
+                            onClick={() => handleRemoveCrossLink(lk.id)}
+                          >
+                            ×
+                          </button>
+                        </span>
                       );
                     })}
                   </div>
