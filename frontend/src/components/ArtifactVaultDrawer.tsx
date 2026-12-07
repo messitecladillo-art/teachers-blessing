@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { handleSafeDownload, resolveApiUrl } from '../services/api';
 import { ArtifactItem } from '../types';
@@ -66,14 +66,61 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [catFilter, setCatFilter] = useState<'all' | 'ppt' | 'lesson' | 'exam' | 'other'>('all');
   const [query, setQuery] = useState('');
+  const wasOpenRef = useRef(false);
+  const suppressReturnFocusRef = useRef(false);
+  const focusedCurrentOpenRef = useRef(false);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const catTabRefs = useRef<Record<'all' | 'ppt' | 'lesson' | 'exam' | 'other', HTMLButtonElement | null>>({
+    all: null,
+    ppt: null,
+    lesson: null,
+    exam: null,
+    other: null,
+  });
 
   useEffect(() => {
-    if (!open) {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      suppressReturnFocusRef.current = false;
+      focusedCurrentOpenRef.current = false;
+      returnFocusRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
       setConfirmDeleteId(null);
       setQuery('');
       setCatFilter('all');
-      return;
+    } else if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      focusedCurrentOpenRef.current = false;
+      const shouldSuppress = suppressReturnFocusRef.current;
+      suppressReturnFocusRef.current = false;
+      const prevEl = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (!shouldSuppress) {
+        const raf = window.requestAnimationFrame(() => {
+          if (prevEl?.isConnected) {
+            prevEl.focus({ preventScroll: true });
+          } else {
+            document.querySelector<HTMLElement>('[data-testid="topbar-avatar-btn"]')?.focus({ preventScroll: true });
+          }
+        });
+        return () => window.cancelAnimationFrame(raf);
+      }
     }
+  }, [open]);
+
+  useEffect(() => {
+    if (open && mounted && !focusedCurrentOpenRef.current) {
+      focusedCurrentOpenRef.current = true;
+      const raf = window.requestAnimationFrame(() => {
+        (searchInputRef.current || closeBtnRef.current)?.focus();
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [open, mounted]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === 'Escape') {
@@ -90,6 +137,45 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose, query]);
+
+  const catCounts = useMemo(() => {
+    const counts = { all: artifacts.length, ppt: 0, lesson: 0, exam: 0, other: 0 };
+    for (const art of artifacts) {
+      const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
+      if (art.category === 'pptx' || art.category === 'mp3') counts.ppt += 1;
+      else if (art.category === 'docx_lesson' && !isPlanDoc) counts.lesson += 1;
+      else if (art.category.startsWith('docx_exam')) counts.exam += 1;
+      else if (
+        art.category === 'drawio' ||
+        art.category === 'ics' ||
+        art.category === 'docx_analytics' ||
+        isPlanDoc
+      ) {
+        counts.other += 1;
+      }
+    }
+    return counts;
+  }, [artifacts]);
+
+  useEffect(() => {
+    if (catFilter !== 'all' && catCounts[catFilter] === 0) {
+      setCatFilter('all');
+    }
+  }, [catFilter, catCounts]);
+
+  const visibleCatTabs = useMemo(
+    () =>
+      (
+        [
+          { id: 'all', label: `全部 (${catCounts.all})` },
+          { id: 'ppt', label: `课件 (${catCounts.ppt})` },
+          { id: 'lesson', label: `教案 (${catCounts.lesson})` },
+          { id: 'exam', label: `试卷 (${catCounts.exam})` },
+          { id: 'other', label: `导图/其他 (${catCounts.other})` },
+        ] as const
+      ).filter((t) => t.id === 'all' || catCounts[t.id] > 0),
+    [catCounts]
+  );
 
   const filteredArtifacts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -144,7 +230,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
               随时下载或管理保存的课件、教案、试卷与导图
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭" onClick={onClose}>
+          <button ref={closeBtnRef} type="button" className="btn btn-ghost btn-sm" aria-label="关闭" onClick={onClose}>
             <IconCloseX size={18} />
           </button>
         </div>
@@ -154,13 +240,14 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="artifact-vault-filter-bar">
               <div className="hk-input-clear-wrap" style={{ width: '100%' }}>
                 <input
+                  ref={searchInputRef}
                   className="input"
                   style={{ height: 34, fontSize: 12.5, borderRadius: 999, paddingLeft: 14 }}
                   placeholder="筛选文件名或课题…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape' && query) {
+                    if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       e.stopPropagation();
                       setQuery('');
@@ -178,20 +265,37 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                   </button>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(
-                  [
-                    { id: 'all', label: `全部 (${artifacts.length})` },
-                    { id: 'ppt', label: '课件' },
-                    { id: 'lesson', label: '教案' },
-                    { id: 'exam', label: '试卷' },
-                    { id: 'other', label: '导图/其他' },
-                  ] as const
-                ).map((tab) => (
+              <div
+                role="tablist"
+                aria-label="文件类型筛选"
+                style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                  if (visibleCatTabs.length <= 1) return;
+                  e.preventDefault();
+                  const curIdx = Math.max(
+                    0,
+                    visibleCatTabs.findIndex((t) => t.id === catFilter)
+                  );
+                  const nextIdx =
+                    (curIdx + (e.key === 'ArrowRight' ? 1 : visibleCatTabs.length - 1)) %
+                    visibleCatTabs.length;
+                  const nextTab = visibleCatTabs[nextIdx];
+                  setCatFilter(nextTab.id);
+                  catTabRefs.current[nextTab.id]?.focus();
+                }}
+              >
+                {visibleCatTabs.map((tab) => (
                   <button
                     key={tab.id}
+                    ref={(el) => {
+                      catTabRefs.current[tab.id] = el;
+                    }}
                     type="button"
-                    className={`hk-chip-btn ${catFilter === tab.id ? 'active' : ''}`}
+                    role="tab"
+                    aria-selected={catFilter === tab.id}
+                    tabIndex={catFilter === tab.id ? 0 : -1}
+                    className={`hk-chip-btn tabular-nums ${catFilter === tab.id ? 'active' : ''}`}
                     style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                     onClick={() => setCatFilter(tab.id)}
                   >
@@ -227,7 +331,14 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
               {filteredArtifacts.map((art) => {
                 const meta = categoryMeta(art.category);
                 const isConfirming = confirmDeleteId === art.id;
-                const openLabel = art.category === 'docx_exam_student' ? '在线作答' : art.category === 'ics' ? '查看日历' : '打开';
+                const openLabel =
+                  art.category === 'docx_exam_student'
+                    ? '在线作答'
+                    : art.category === 'docx_exam_teacher'
+                    ? '查看解析'
+                    : art.category === 'ics'
+                    ? '查看日历'
+                    : '打开';
                 return (
                   <div
                     key={art.id}
@@ -265,7 +376,10 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
-                            onClick={() => onOpenArtifact(art)}
+                            onClick={() => {
+                              suppressReturnFocusRef.current = true;
+                              onOpenArtifact(art);
+                            }}
                             data-testid={`vault-open-${art.id}`}
                           >
                             {openLabel}

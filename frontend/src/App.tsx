@@ -176,6 +176,10 @@ export const App: React.FC = () => {
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [cmdkShortcutsNonce, setCmdkShortcutsNonce] = useState(0);
   const cheatsheetCourseSeqRef = useRef(0);
+  const routeRef = useRef<HkRoute>(route);
+  routeRef.current = route;
+  const artifactsHydratedRef = useRef(false);
+  const [seenArtifactCount, setSeenArtifactCount] = useState(0);
 
   const navigateTo = useCallback(
     (next: HkRoute) => {
@@ -191,12 +195,28 @@ export const App: React.FC = () => {
         apiJson<{ llm: LLMStatusSummary }>('/api/system/status'),
         apiJson<{ artifacts: ArtifactItem[] }>('/api/artifacts'),
       ]);
+      const nextArts = artRes.artifacts || [];
       setLlmStatus(sysRes.llm);
-      setArtifacts(artRes.artifacts || []);
+      setArtifacts(nextArts);
+      if (!artifactsHydratedRef.current) {
+        artifactsHydratedRef.current = true;
+        setSeenArtifactCount(nextArts.length);
+      } else {
+        setSeenArtifactCount((prev) => (nextArts.length < prev ? nextArts.length : prev));
+      }
     } catch {
       /* ignore transient */
     }
   }, []);
+
+  useEffect(() => {
+    if (vaultOpen) {
+      setSeenArtifactCount(artifacts.length);
+    }
+  }, [vaultOpen, artifacts.length]);
+
+  const hasUnseenArtifacts =
+    artifactsHydratedRef.current && !vaultOpen && artifacts.length > seenArtifactCount;
 
   const refreshCourses = useCallback(async () => {
     try {
@@ -234,6 +254,17 @@ export const App: React.FC = () => {
         e.preventDefault();
         setCmdkShortcutsNonce(0);
         setCmdkOpen((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '\\') {
+        if (routeRef.current !== 'whiteboard' && !document.querySelector('.modal-backdrop, .drawer-backdrop')) {
+          e.preventDefault();
+          if (window.innerWidth <= 900) {
+            setMobileMenuOpen((v) => !v);
+          } else {
+            setSidebarCollapsed((v) => !v);
+          }
+        }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key === '/') {
@@ -654,6 +685,7 @@ export const App: React.FC = () => {
             sidebarCollapsed={sidebarCollapsed}
             llmStatus={llmStatus}
             artifactCount={artifacts.length}
+            hasUnseenArtifacts={hasUnseenArtifacts}
             onExpandSidebar={() => setSidebarCollapsed(false)}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onChangeHomeTab={(tab) => {

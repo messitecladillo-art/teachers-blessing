@@ -876,6 +876,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         }
       }
 
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '\\') {
+        e.preventDefault();
+        if (typeof window !== 'undefined' && window.innerWidth <= 1100) {
+          setMobileDrawerOpen((v) => !v);
+        } else {
+          setFocusMode((v) => !v);
+        }
+        return;
+      }
+
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const isInteractiveControl = Boolean(

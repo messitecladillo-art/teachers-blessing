@@ -8,6 +8,7 @@ interface CopyActionBtnProps {
   compact?: boolean;
   className?: string;
   style?: React.CSSProperties;
+  testId?: string;
 }
 
 export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
@@ -18,6 +19,7 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
   compact = false,
   className = 'hk-wb-anchor-chip',
   style,
+  testId = 'btn-copy-clean-text',
 }) => {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -60,7 +62,7 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
       className={className}
       onClick={handleCopy}
       title={copied ? '已复制到剪贴板' : '复制纯文本与公式'}
-      data-testid="btn-copy-clean-text"
+      data-testid={testId}
       style={{
         marginBottom: 0,
         ...(compact ? { padding: '2px 7px', fontSize: 11.5 } : null),

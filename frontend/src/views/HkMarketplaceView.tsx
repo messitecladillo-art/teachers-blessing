@@ -134,10 +134,15 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
         <div style={{ marginTop: 18, display: 'flex', justifyContent: 'center' }}>
           <div
             className="hk-segmented"
+            role="tablist"
+            aria-label="课程集市模式切换"
             style={{ '--seg-count': 2, '--seg-index': tabMode === 'curated' ? 0 : 1 } as React.CSSProperties}
           >
             <button
               type="button"
+              role="tab"
+              aria-selected={tabMode === 'curated'}
+              tabIndex={tabMode === 'curated' ? 0 : -1}
               className={`hk-segmented-btn ${tabMode === 'curated' ? 'active' : ''}`}
               onClick={() => setTabMode('curated')}
             >
@@ -145,6 +150,9 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={tabMode === 'teaching'}
+              tabIndex={tabMode === 'teaching' ? 0 : -1}
               className={`hk-segmented-btn ${tabMode === 'teaching' ? 'active' : ''}`}
               onClick={() => setTabMode('teaching')}
             >
@@ -161,7 +169,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && query) {
+              if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
                 e.stopPropagation();
                 setQuery('');
                 setDebouncedQuery('');
@@ -185,8 +193,18 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="callout-danger" style={{ marginBottom: 18, fontSize: 13 }}>
-          {errorMsg}
+        <div
+          className="callout-danger hk-stage-swap"
+          style={{ marginBottom: 18, fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            className="btn btn-surface btn-sm"
+            onClick={() => void loadMarketplace(category, debouncedQuery, tabMode)}
+          >
+            重新加载
+          </button>
         </div>
       )}
 
@@ -371,6 +389,22 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
             return (
               <div
                 key={it.market_id}
+                className="hk-market-card"
+                role="button"
+                tabIndex={0}
+                aria-label={`预览课程：${it.title}`}
+                data-testid={`market-card-${it.market_id}`}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                  setPreviewItem(it);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setPreviewItem(it);
+                  }
+                }}
                 style={{
                   background: 'var(--bg-elevated)',
                   border: '1px solid var(--border-hairline)',
@@ -380,6 +414,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
+                  cursor: 'pointer',
                 }}
               >
                 <div>
@@ -416,7 +451,8 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                     className={`btn btn-sm ${canDirectOpen ? 'btn-surface' : 'btn-primary'}`}
                     style={{ flex: 1 }}
                     disabled={enrollingId === it.market_id}
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       if (canDirectOpen && enrolled && onOpenExistingCourse) {
                         onOpenExistingCourse(enrolled);
                       } else {
@@ -434,7 +470,14 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                       ? '采用此模板备课'
                       : '加入我的课程'}
                   </button>
-                  <button type="button" className="btn btn-surface btn-sm" onClick={() => setPreviewItem(it)}>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPreviewItem(it);
+                    }}
+                  >
                     预览
                   </button>
                 </div>
@@ -502,9 +545,40 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                 )}
               </div>
               <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>{cachedPreview.title}</h2>
-              <p style={{ margin: '0 0 18px', fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
+              <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
                 {cachedPreview.description}
               </p>
+              <div
+                style={{
+                  background: 'var(--bg-subtle)',
+                  borderRadius: 12,
+                  padding: '10px 12px',
+                  marginBottom: 16,
+                  fontSize: 12.5,
+                  color: 'var(--ink-secondary)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                  <span>适用学段：<strong>{cachedPreview.grade_level}</strong></span>
+                  <span>课程策划：<strong>{cachedPreview.curator}</strong></span>
+                </div>
+                {previewEnrolled?.units && previewEnrolled.units.length > 0 ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                    {previewEnrolled.units.slice(0, 4).map((u) => (
+                      <span key={u.unit_index} className="badge badge-neutral">
+                        单元 {u.unit_index} · {u.title}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                    加入后自动配置互动白板讲堂、分步板书大纲、随堂微测与学科速查表。
+                  </div>
+                )}
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button
                   type="button"

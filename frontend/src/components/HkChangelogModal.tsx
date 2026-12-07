@@ -28,14 +28,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v8.0"
+        aria-label="版本更新 · v8.1"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v8.0</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.0 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v8.1</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.1 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -44,21 +44,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 互动白板讲堂原地可逆「已掌握」切换、分屏拖拽双击归位与窄屏抽屉自动让位</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 首页即时协助第 0 帧乐观气泡、上翻阅读免打扰与一键回底胶囊</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              听完板书点击「标为已掌握」直接原地更新进度且再按可收回，不再意外退出课堂；顶栏随时可切换本讲掌握度，分屏拖拽条支持双击与左右方向键调宽，缩放比例点击一键回到 100%，窄屏点击大纲或定位板书自动收起抽屉露出画板。
+              提问发出瞬间即呈现清晰气泡（中断自动回填草稿），流式推进期间上翻阅读公式不再强行拉底，偏离底部自动浮现「回到最新回复 / 查看实时进展」轻胶囊，试卷产物卡支持直达解析卷，深色输入框消除聚焦亮边。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 课程空间随堂微测漏题二次确认、资料分章关键词筛选与短简介自适应</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 文件库非空分类动态计数漫游、焦点精准归还与侧边栏 Ctrl+\ 快捷收展</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              随堂微测未答完题时提供内联二次确认（与整卷模考、白板测验体验完全统一）；参考资料分章预览支持页内关键词筛选与实时节数统计，短课程简介自动隐藏无效展开按钮。
+              文件库实时统计各类别数量并自动隐藏空分类、支持左右方向键切换与关窗焦点归还，窄屏新生成文件提供头像轻提示；全站新增 Ctrl+\ 一键收起/展开侧边栏腾出画布。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 历史错题跨页精准定位高亮、试卷双入口直达与知识库/我的课程微交互升级</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 学习日历「整月 / 本周」聚焦切换、打卡一键撤回、集市整卡预览与速查表单节复制</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              从历史记录点击错题复盘自动滚至对应错题卡并柔和点亮，历史试卷支持一键在线作答或直达解析卷；知识库检索命中与所属讲义卡片联动标记，我的课程菜单补齐丝滑退场与上下方向键漫游。
+              学习日历新增整月与本周双视图（手机端默认聚焦本周）及完成待办 4 秒无打断撤回；课程集市支持整卡点击/键盘预览单元看点；学科速查表每节公式卡均可独立一键复制。
             </div>
           </div>
 

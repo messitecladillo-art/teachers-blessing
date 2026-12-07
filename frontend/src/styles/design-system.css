@@ -464,10 +464,12 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: inherit;
+  transition: background-color 150ms var(--ease-out-expo), color 150ms var(--ease-out-expo), transform 160ms var(--ease-out-expo);
 }
 .hk-recent-item:hover {
   background: var(--bg-subtle);
   color: var(--ink-primary);
+  transform: translate3d(2px, 0, 0);
 }
 .hk-recent-item.active {
   background: var(--accent-soft);
@@ -660,16 +662,33 @@ body,
 .hk-composer-card {
   width: 100%;
   max-width: 650px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
   border-radius: 22px;
   box-shadow: var(--shadow-composer);
   position: relative;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 180ms var(--ease-out-expo), box-shadow 180ms var(--ease-out-expo);
 }
 .hk-composer-card:focus-within {
-  border-color: #cbd5e1;
-  box-shadow: 0 14px 36px rgba(59, 79, 125, 0.09);
+  border-color: var(--accent);
+  box-shadow: 0 14px 36px rgba(59, 79, 125, 0.11);
+}
+:root[data-theme="dark"] .hk-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+}
+
+.hk-market-card {
+  transition: transform 200ms var(--ease-out-expo), box-shadow 200ms var(--ease-out-expo), border-color 180ms var(--ease-out-expo);
+}
+.hk-market-card:hover {
+  transform: translate3d(0, -2px, 0);
+  border-color: var(--border-strong) !important;
+  box-shadow: var(--shadow-float) !important;
+}
+.hk-market-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .hk-composer-input-row {

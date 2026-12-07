@@ -62,6 +62,15 @@ const DEFAULT_CHEATSHEET = (topic: string): CheatsheetData => ({
 
 const hasSections = (cs?: CheatsheetData | null): cs is CheatsheetData => Boolean(cs?.sections?.length);
 
+function formatSectionMarkdown(sec: CheatsheetData['sections'][number]): string {
+  const lines: string[] = [`## ${sec.title}${sec.badge ? `（${sec.badge}）` : ''}`];
+  for (const it of sec.items || []) {
+    lines.push(`- **${it.term}**：${it.formula_or_rule}`);
+    if (it.trap_note) lines.push(`  - 注意：${it.trap_note}`);
+  }
+  return lines.join('\n').trim();
+}
+
 function formatCheatsheetMarkdown(cs: CheatsheetData): string {
   const lines: string[] = [`# ${cs.title}`];
   if (cs.subtitle) lines.push(`> ${cs.subtitle}`, '');
@@ -102,6 +111,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const reqIdRef = useRef(0);
   const secRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const unitTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const flashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -328,7 +338,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && filterQuery) {
+                if (e.key === 'Escape' && filterQuery && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   e.stopPropagation();
                   setFilterQuery('');
@@ -376,13 +386,28 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       {selectedCourse && selectedCourse.units && selectedCourse.units.length > 0 && (
         <div
           className="no-print"
+          role="tablist"
+          aria-label="速查表单元切换"
           style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const keys: (number | null)[] = [null, ...(selectedCourse.units || []).map((u) => u.unit_index)];
+            const curIdx = Math.max(0, keys.indexOf(focusUnit));
+            const nextKey = keys[(curIdx + (e.key === 'ArrowRight' ? 1 : keys.length - 1)) % keys.length];
+            handleSelectUnitPill(nextKey);
+            unitTabRefs.current[nextKey === null ? 'all' : String(nextKey)]?.focus();
+          }}
         >
           <button
+            ref={(el) => { unitTabRefs.current.all = el; }}
             type="button"
+            role="tab"
+            aria-selected={focusUnit === null}
+            aria-busy={generating && focusUnit === null}
+            tabIndex={focusUnit === null ? 0 : -1}
             className={`hk-chip-btn ${focusUnit === null ? 'active' : ''}`}
             style={{ height: 30, fontSize: 12 }}
-            disabled={generating}
             onClick={() => handleSelectUnitPill(null)}
           >
             全部单元
@@ -390,11 +415,15 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
           {selectedCourse.units.map((u) => (
             <button
               key={u.unit_index}
+              ref={(el) => { unitTabRefs.current[String(u.unit_index)] = el; }}
               type="button"
+              role="tab"
+              aria-selected={focusUnit === u.unit_index}
+              aria-busy={generating && focusUnit === u.unit_index}
+              tabIndex={focusUnit === u.unit_index ? 0 : -1}
               title={u.title}
               className={`hk-chip-btn ${focusUnit === u.unit_index ? 'active' : ''}`}
               style={{ height: 30, fontSize: 12 }}
-              disabled={generating}
               onClick={() => handleSelectUnitPill(u.unit_index)}
             >
               单元 {u.unit_index}
@@ -434,7 +463,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       )}
 
       {errorMsg && (
-        <div className="callout-danger no-print" style={{ marginBottom: 14, fontSize: 13 }}>
+        <div className="callout-danger no-print hk-stage-swap" style={{ marginBottom: 14, fontSize: 13 }}>
           {errorMsg}
         </div>
       )}
@@ -485,11 +514,21 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               }}
               className={`hk-cheatsheet-card ${flashSecIdx === origIdx ? 'flash-target' : ''}`}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-hairline)', paddingBottom: 8, marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--border-hairline)', paddingBottom: 8, marginBottom: 10 }}>
                 <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>
                   <MathText text={sec.title} inline />
                 </strong>
-                {sec.badge && <span className="badge badge-info">{sec.badge}</span>}
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {sec.badge && <span className="badge badge-info">{sec.badge}</span>}
+                  <span className="no-print">
+                    <CopyActionBtn
+                      compact
+                      label="复制本节"
+                      testId={`btn-copy-cs-sec-${origIdx}`}
+                      getText={() => formatSectionMarkdown(sec)}
+                    />
+                  </span>
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

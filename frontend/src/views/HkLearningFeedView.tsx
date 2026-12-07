@@ -25,6 +25,9 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0-indexed
   const [selectedDay, setSelectedDay] = useState(today.getDate());
   const [taskTab, setTaskTab] = useState<'confirmed' | 'pending'>('confirmed');
+  const [calRange, setCalRange] = useState<'month' | 'week'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 'week' : 'month'
+  );
 
   const [calendarTasks, setCalendarTasks] = useState<CalendarTaskItem[]>([]);
   const [plans, setPlans] = useState<StudyPlanRecord[]>([]);
@@ -35,13 +38,18 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [remediatingKey, setRemediatingKey] = useState<string | null>(null);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
+  const [undoTaskInfo, setUndoTaskInfo] = useState<{ id: string; title: string } | null>(null);
+  const [undoTaskSeq, setUndoTaskSeq] = useState(0);
   const [planTopic, setPlanTopic] = useState('导数单调性与含参极值');
   const [feedNotice, setFeedNotice] = useState('');
   const [feedNoticeSeq, setFeedNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const calCellRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pendingFocusIsoRef = useRef<string | null>(null);
+  const togglingTaskIdsRef = useRef<Set<string>>(new Set());
   useAutoDismiss(feedNotice, () => setFeedNotice(''), 3600, feedNoticeSeq);
+  useAutoDismiss(confirmDeleteTaskId || '', () => setConfirmDeleteTaskId(null), 4000);
+  useAutoDismiss(undoTaskInfo?.id || '', () => setUndoTaskInfo(null), 4000, undoTaskSeq);
 
   const loadFeed = async () => {
     try {
@@ -99,9 +107,17 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     }
   };
 
-  const toggleTaskDone = async (task: CalendarTaskItem) => {
+  const toggleTaskDone = async (task: CalendarTaskItem, isUndo = false) => {
+    if (togglingTaskIdsRef.current.has(task.id)) return;
+    togglingTaskIdsRef.current.add(task.id);
     const nextDone = !task.completed;
     setErrorMsg('');
+    if (nextDone && !isUndo) {
+      setUndoTaskInfo({ id: task.id, title: task.title });
+      setUndoTaskSeq((n) => n + 1);
+    } else if (undoTaskInfo?.id === task.id) {
+      setUndoTaskInfo(null);
+    }
     setCalendarTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: nextDone } : t)));
     try {
       const res = await apiJson<{ task: CalendarTaskItem }>(`/api/tutor/calendar-tasks/${task.id}`, {
@@ -112,13 +128,17 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
         setCalendarTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
       }
     } catch (err) {
+      if (nextDone && !isUndo) setUndoTaskInfo(null);
       setCalendarTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: task.completed } : t)));
       setErrorMsg(err instanceof Error ? err.message : '更新任务状态失败');
+    } finally {
+      togglingTaskIdsRef.current.delete(task.id);
     }
   };
 
   const handleDeleteTask = async (taskId: string) => {
     setErrorMsg('');
+    if (undoTaskInfo?.id === taskId) setUndoTaskInfo(null);
     try {
       await apiJson(`/api/tutor/calendar-tasks/${taskId}`, { method: 'DELETE' });
       setCalendarTasks((prev) => prev.filter((t) => t.id !== taskId));
@@ -247,6 +267,23 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     });
   }, [viewYear, viewMonth, selectedDay]);
 
+  const visibleCalendarCells = useMemo(() => {
+    if (calRange === 'month') return calendarCells;
+    const selIdx = calendarCells.findIndex((c) => c.inMonth && c.day === selectedDay);
+    const weekStart = selIdx >= 0 ? Math.floor(selIdx / 7) * 7 : 0;
+    return calendarCells.slice(weekStart, weekStart + 7);
+  }, [calRange, calendarCells, selectedDay]);
+
+  const stepCalendarRange = (dir: -1 | 1) => {
+    if (calRange === 'week') {
+      const target = new Date(viewYear, viewMonth, selectedDay + dir * 7);
+      jumpToIsoDate(formatIsoDate(target.getFullYear(), target.getMonth(), target.getDate()));
+      return;
+    }
+    if (dir < 0) prevMonth();
+    else nextMonth();
+  };
+
   const selectedDayTasks = tasksByDate[selectedIso] || [];
   const completedTasks = calendarTasks.filter((t) => t.completed);
 
@@ -358,7 +395,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                     >
                       <button
                         type="button"
-                        onClick={() => toggleTaskDone(tk)}
+                        onClick={() => void toggleTaskDone(tk)}
                         aria-pressed={tk.completed}
                         style={{
                           flex: 1,
@@ -449,6 +486,44 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                   ))}
                 </div>
               )}
+
+              {undoTaskInfo && (
+                <div
+                  className="hk-stage-swap"
+                  data-testid="cal-task-undo-bar"
+                  style={{
+                    marginTop: 10,
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    background: 'var(--success-soft)',
+                    border: '1px solid var(--success)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    fontSize: 12,
+                  }}
+                >
+                  <span style={{ color: 'var(--success)', fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    ✓ 已完成「{undoTaskInfo.title}」
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    style={{ padding: '2px 8px', fontSize: 11.5, flexShrink: 0 }}
+                    onClick={() => {
+                      const target = calendarTasks.find((t) => t.id === undoTaskInfo.id);
+                      setUndoTaskInfo(null);
+                      if (target && target.completed) {
+                        void toggleTaskDone(target, true);
+                      }
+                    }}
+                    data-testid="cal-task-undo-btn"
+                  >
+                    撤回
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -533,28 +608,75 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {isViewingNonToday && (
+            {taskTab === 'confirmed' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div
+                  className="hk-segmented"
+                  role="tablist"
+                  aria-label="日历时间范围视图"
+                  style={{ '--seg-count': 2, '--seg-index': calRange === 'month' ? 0 : 1, padding: 2 } as React.CSSProperties}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calRange === 'month'}
+                    tabIndex={calRange === 'month' ? 0 : -1}
+                    className={`hk-segmented-btn ${calRange === 'month' ? 'active' : ''}`}
+                    style={{ padding: '3px 9px', fontSize: 12 }}
+                    onClick={() => setCalRange('month')}
+                    data-testid="cal-range-month"
+                  >
+                    整月
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calRange === 'week'}
+                    tabIndex={calRange === 'week' ? 0 : -1}
+                    className={`hk-segmented-btn ${calRange === 'week' ? 'active' : ''}`}
+                    style={{ padding: '3px 9px', fontSize: 12 }}
+                    onClick={() => setCalRange('week')}
+                    data-testid="cal-range-week"
+                  >
+                    本周
+                  </button>
+                </div>
+                {isViewingNonToday && (
+                  <button
+                    type="button"
+                    className="hk-chip-btn hk-stage-swap"
+                    style={{ height: 30, fontSize: 12 }}
+                    onClick={jumpToToday}
+                    data-testid="calendar-jump-today"
+                  >
+                    回到今天
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="hk-chip-btn hk-stage-swap"
-                  style={{ height: 30, fontSize: 12 }}
-                  onClick={jumpToToday}
-                  data-testid="calendar-jump-today"
+                  className="hk-circle-btn"
+                  style={{ width: 30, height: 30 }}
+                  onClick={() => stepCalendarRange(-1)}
+                  aria-label={calRange === 'week' ? '上一周' : '上个月'}
+                  title={calRange === 'week' ? '上一周' : '上个月'}
                 >
-                  回到今天
+                  ‹
                 </button>
-              )}
-              <button type="button" className="hk-circle-btn" style={{ width: 30, height: 30 }} onClick={prevMonth} aria-label="上个月">
-                ‹
-              </button>
-              <span style={{ fontWeight: 700, fontSize: 16, minWidth: 96, textAlign: 'center' }}>
-                {MONTHS_ZH[viewMonth]} {viewYear}
-              </span>
-              <button type="button" className="hk-circle-btn" style={{ width: 30, height: 30 }} onClick={nextMonth} aria-label="下个月">
-                ›
-              </button>
-            </div>
+                <span style={{ fontWeight: 700, fontSize: 16, minWidth: 96, textAlign: 'center' }}>
+                  {MONTHS_ZH[viewMonth]} {viewYear}
+                </span>
+                <button
+                  type="button"
+                  className="hk-circle-btn"
+                  style={{ width: 30, height: 30 }}
+                  onClick={() => stepCalendarRange(1)}
+                  aria-label={calRange === 'week' ? '下一周' : '下个月'}
+                  title={calRange === 'week' ? '下一周' : '下个月'}
+                >
+                  ›
+                </button>
+              </div>
+            )}
           </div>
 
           {errorMsg && (
@@ -598,7 +720,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
             )}
           </div>
 
-          <div key={`${viewYear}-${viewMonth}-${taskTab}`} className="hk-stage-swap">
+          <div key={taskTab === 'pending' ? 'pending' : `${viewYear}-${viewMonth}-${calRange}`} className="hk-stage-swap">
             {taskTab === 'pending' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {weakTopics.length === 0 ? (
@@ -637,15 +759,16 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                   ))}
                 </div>
                 <div className="hk-cal-grid-7">
-                  {calendarCells.map((cell, idx) => {
+                  {visibleCalendarCells.map((cell, idx) => {
                     const cellIso = formatIsoDate(cell.year, cell.month, cell.day);
                     const dayTasks = tasksByDate[cellIso] || [];
                     const selected = cell.inMonth && cell.day === selectedDay;
+                    const maxVisibleTasks = calRange === 'week' ? 4 : 2;
                     return (
                       <div
-                        key={idx}
+                        key={cellIso || idx}
                         ref={(el) => {
-                          if (cell.inMonth) {
+                          if (cell.inMonth || calRange === 'week') {
                             calCellRefs.current[`${viewYear}-${viewMonth}:${cellIso}`] = el;
                           }
                         }}
@@ -655,6 +778,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                         aria-label={`${cell.month + 1}月${cell.day}日，${dayTasks.length}项任务`}
                         data-testid={`cal-cell-${cellIso}`}
                         className={`hk-cal-cell ${!cell.inMonth ? 'muted' : ''} ${cell.isToday ? 'today' : ''} ${selected ? 'selected' : ''}`}
+                        style={calRange === 'week' ? { minHeight: 118 } : undefined}
                         onClick={() => jumpToIsoDate(cellIso)}
                         onKeyDown={(e) => {
                           if (e.nativeEvent.isComposing) return;
@@ -704,7 +828,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                           </span>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                          {dayTasks.slice(0, 2).map((tk) => (
+                          {dayTasks.slice(0, maxVisibleTasks).map((tk) => (
                             <div
                               key={tk.id}
                               style={{
@@ -724,7 +848,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                               {tk.title}
                             </div>
                           ))}
-                          {dayTasks.length > 2 && (
+                          {dayTasks.length > maxVisibleTasks && (
                             <div
                               className="mono-num"
                               style={{
@@ -737,7 +861,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                                 alignSelf: 'flex-start',
                               }}
                             >
-                              +{dayTasks.length - 2}
+                              +{dayTasks.length - maxVisibleTasks}
                             </div>
                           )}
                         </div>

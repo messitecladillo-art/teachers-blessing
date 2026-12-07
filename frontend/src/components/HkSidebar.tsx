@@ -82,9 +82,10 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
             <button
               type="button"
               className="hk-collapse-btn"
-              title="收起侧边栏"
-              aria-label="收起侧边栏"
+              title="收起侧边栏 (Ctrl+\)"
+              aria-label="收起侧边栏 (Ctrl+\)"
               onClick={onToggleCollapse}
+              data-testid="sidebar-collapse-btn"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M11 17l-5-5 5-5" />

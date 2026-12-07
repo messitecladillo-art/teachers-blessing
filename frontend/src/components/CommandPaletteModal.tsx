@@ -77,6 +77,7 @@ const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: 
     title: '全局导航与搜索',
     items: [
       { keys: ['Ctrl', 'K'], desc: '打开全局搜索与快速跳转' },
+      { keys: ['Ctrl', '\\'], desc: '随时收起或展开左侧导航栏腾出画布' },
       { keys: ['?'], desc: '查看全局键盘快捷键说明' },
       { keys: ['←', '→'], desc: '在分段切换栏中左右切换选项' },
       { keys: ['Esc'], desc: '清空当前搜索词或关闭浮层面板' },

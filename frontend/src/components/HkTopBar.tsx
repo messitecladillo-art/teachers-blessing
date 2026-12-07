@@ -10,6 +10,7 @@ interface HkTopBarProps {
   sidebarCollapsed: boolean;
   llmStatus: LLMStatusSummary | null;
   artifactCount: number;
+  hasUnseenArtifacts?: boolean;
   backLabel?: string;
   onExpandSidebar: () => void;
   onOpenMobileMenu: () => void;
@@ -29,6 +30,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   sidebarCollapsed,
   llmStatus,
   artifactCount,
+  hasUnseenArtifacts = false,
   backLabel = '返回首页',
   onExpandSidebar,
   onOpenMobileMenu,
@@ -135,9 +137,10 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           <button
             type="button"
             className="hk-icon-square-btn hk-hide-mobile"
-            aria-label="展开侧边栏"
-            title="展开侧边栏"
+            aria-label="展开侧边栏 (Ctrl+\)"
+            title="展开侧边栏 (Ctrl+\)"
             onClick={onExpandSidebar}
+            data-testid="topbar-expand-sidebar-btn"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M13 17l5-5-5-5" />
@@ -275,10 +278,27 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             aria-label="用户账户与设置"
             aria-haspopup="menu"
             aria-expanded={avatarMenuOpen}
-            style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', display: 'flex', borderRadius: '999px' }}
+            data-testid="topbar-avatar-btn"
+            style={{ position: 'relative', border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', display: 'flex', borderRadius: '999px' }}
             onClick={() => setAvatarMenuOpen((v) => !v)}
           >
             <HkScholarAvatar size={34} />
+            {hasUnseenArtifacts && (
+              <span
+                data-testid="topbar-unseen-artifact-dot"
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  right: 0,
+                  width: 9,
+                  height: 9,
+                  borderRadius: '999px',
+                  background: 'var(--accent)',
+                  border: '2px solid var(--bg-canvas)',
+                }}
+              />
+            )}
           </button>
 
           {avatarMenuMounted && (
@@ -338,6 +358,11 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                   }}
                 >
                   <span>已生成文件 ({artifactCount})</span>
+                  {hasUnseenArtifacts && (
+                    <span className="badge badge-info" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                      新
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"

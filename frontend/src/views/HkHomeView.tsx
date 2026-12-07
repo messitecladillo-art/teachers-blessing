@@ -161,6 +161,13 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [draggingFile, setDraggingFile] = useState(false);
   const [uploadingFileName, setUploadingFileName] = useState('');
   const [uploadNotice, setUploadNotice] = useState('');
+  const [pendingUserPrompt, setPendingUserPrompt] = useState<string | null>(null);
+  const [showJumpLatestPill, setShowJumpLatestPill] = useState(false);
+  const isNearBottomRef = useRef(true);
+  const prevMsgCountRef = useRef(0);
+  const justCreatedThreadIdRef = useRef<string | null>(null);
+  const stableConvKeyRef = useRef<string>('live-0');
+  const prevConvThreadIdRef = useRef<string | null>(activeThreadId);
   useAutoDismiss(uploadNotice, () => setUploadNotice(''), 3400);
   useAutoDismiss(stopNote, () => setStopNote(''), 4200);
 
@@ -171,6 +178,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       active.abort();
     }
     inFlightThreadRef.current = null;
+    setPendingUserPrompt(null);
     setRunningAgent(false);
     setLiveStages([]);
     setLiveThoughts([]);
@@ -225,6 +233,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       setHoveredSpeed(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         closeAllPopovers();
       }
@@ -314,10 +323,39 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, [externalInstantPrompt, externalInstantAutoRun]);
 
   useEffect(() => {
-    if (homeTab === 'instant' && runningAgent) {
+    const inConversation = homeTab === 'instant' && (Boolean(activeThreadId) || Boolean(thread) || runningAgent);
+    if (!inConversation || typeof IntersectionObserver === 'undefined') {
+      isNearBottomRef.current = true;
+      setShowJumpLatestPill(false);
+      return;
+    }
+    const anchor = threadBottomRef.current;
+    if (!anchor) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        isNearBottomRef.current = entry.isIntersecting;
+        if (entry.isIntersecting) {
+          setShowJumpLatestPill(false);
+        } else {
+          setShowJumpLatestPill(runningAgent || (thread?.messages?.length || 0) >= 2);
+        }
+      },
+      { root: null, rootMargin: '0px 0px 140px 0px', threshold: 0.01 }
+    );
+    obs.observe(anchor);
+    return () => obs.disconnect();
+  }, [homeTab, activeThreadId, thread?.id, thread?.messages?.length, runningAgent]);
+
+  useEffect(() => {
+    const curMsgCount = thread?.messages?.length || 0;
+    const msgGrew = curMsgCount > prevMsgCountRef.current;
+    prevMsgCountRef.current = curMsgCount;
+    if (homeTab === 'instant' && (runningAgent || msgGrew) && isNearBottomRef.current) {
       threadBottomRef.current?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'end' });
     }
-  }, [homeTab, runningAgent, liveStages.length, liveTraces.length, thread?.messages?.length]);
+  }, [homeTab, runningAgent, liveStages.length, livePlanSteps.length, liveTraces.length, thread?.messages?.length]);
 
   const currentCraftHint = CRAFT_SUGGESTIONS[suggestIdx % CRAFT_SUGGESTIONS.length];
   const currentHeadline = INSTANT_HEADLINES[suggestIdx % INSTANT_HEADLINES.length];
@@ -451,6 +489,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     inFlightThreadRef.current = targetThreadId || '__new__';
 
     clearInstantDraft();
+    setPendingUserPrompt(textVal);
+    isNearBottomRef.current = true;
+    setShowJumpLatestPill(false);
     setRunningAgent(true);
     setErrorMsg('');
     setStopNote('');
@@ -496,8 +537,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             setLiveTraces((t) => [...t, data as unknown as AgentToolTrace]);
           } else if (evt === 'clarify' || evt === 'plan_confirmation') {
             hasResult = true;
+            setPendingUserPrompt(null);
             const th = data.thread as unknown as AgentThread;
             if (th) {
+              if (!targetThreadId) {
+                justCreatedThreadIdRef.current = th.id;
+              }
               inFlightThreadRef.current = th.id;
               setThread(th);
               onSelectThread(th.id);
@@ -505,8 +550,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             }
           } else if (evt === 'result') {
             hasResult = true;
+            setPendingUserPrompt(null);
             const th = data.thread as unknown as AgentThread;
             if (th) {
+              if (!targetThreadId) {
+                justCreatedThreadIdRef.current = th.id;
+              }
               inFlightThreadRef.current = th.id;
               setThread(th);
               onSelectThread(th.id);
@@ -514,6 +563,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               onArtifactsChanged();
             }
           } else if (evt === 'error') {
+            setPendingUserPrompt(null);
             setErrorMsg(String(data.message || '执行遇到异常'));
             setInstantPrompt((curr) => (curr.trim() ? curr : textVal));
           }
@@ -522,6 +572,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       );
     } catch (err) {
       if (abortControllerRef.current !== controller) return;
+      setPendingUserPrompt(null);
       if (isAbortError(err)) {
         setErrorMsg('');
         setStopNote('已手动停止当前执行');
@@ -537,6 +588,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
         inFlightThreadRef.current = null;
+        setPendingUserPrompt(null);
         setRunningAgent(false);
       }
     }
@@ -549,6 +601,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
     inFlightThreadRef.current = tid;
+    setPendingUserPrompt(null);
 
     setRunningAgent(true);
     setErrorMsg('');
@@ -682,6 +735,19 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     );
   };
 
+  const inInstantConv = homeTab === 'instant' && (Boolean(activeThreadId) || Boolean(thread) || runningAgent);
+  const effectiveTid = activeThreadId || thread?.id || null;
+  if (!inInstantConv) {
+    prevConvThreadIdRef.current = null;
+  } else if (effectiveTid !== prevConvThreadIdRef.current) {
+    if (effectiveTid && justCreatedThreadIdRef.current === effectiveTid) {
+      justCreatedThreadIdRef.current = null;
+    } else {
+      stableConvKeyRef.current = effectiveTid ? `thread-${effectiveTid}` : `live-${Date.now()}`;
+    }
+    prevConvThreadIdRef.current = effectiveTid;
+  }
+
   return (
     <div className="hk-home-stage">
       <input
@@ -694,7 +760,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
       {/* ACTIVE THREAD CONVERSATION VIEW FOR INSTANT ASSIST */}
       <div
-        key={homeTab === 'instant' && (Boolean(activeThreadId) || thread || runningAgent) ? `thread-${activeThreadId || thread?.id || 'live'}` : homeTab}
+        key={inInstantConv ? stableConvKeyRef.current : homeTab}
         className="hk-stage-swap"
         style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
       >
@@ -809,6 +875,16 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                                   ? '查看学习日历'
                                   : '打开查看'}
                               </button>
+                              {item.kind === 'exam' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-surface btn-sm"
+                                  onClick={() => onOpenLinkedItem(item, 'view')}
+                                  data-testid={`instant-exam-teacher-${item.id}`}
+                                >
+                                  查看解析
+                                </button>
+                              )}
                               {item.download_url && (
                                 <a
                                   href={resolveApiUrl(item.download_url)}
@@ -828,6 +904,24 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 )}
               </div>
             ))}
+
+            {pendingUserPrompt && (
+              <div
+                className="hk-stage-swap"
+                data-testid="instant-optimistic-bubble"
+                style={{
+                  alignSelf: 'flex-end',
+                  maxWidth: '78%',
+                  background: 'var(--accent)',
+                  color: '#ffffff',
+                  borderRadius: 16,
+                  padding: '14px 18px',
+                  boxShadow: 'var(--shadow-paper)',
+                }}
+              >
+                <div style={{ fontSize: 14, lineHeight: 1.6 }}>{pendingUserPrompt}</div>
+              </div>
+            )}
 
             {runningAgent && (
               <div className="stream-trace hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -882,6 +976,25 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
           )}
 
+          {showJumpLatestPill && (
+            <div style={{ display: 'flex', justifyContent: 'center', position: 'sticky', bottom: 138, zIndex: 12, pointerEvents: 'none' }}>
+              <button
+                type="button"
+                className="hk-pill-control hk-stage-swap"
+                style={{ pointerEvents: 'auto', boxShadow: 'var(--shadow-float)' }}
+                onClick={() => {
+                  isNearBottomRef.current = true;
+                  setShowJumpLatestPill(false);
+                  threadBottomRef.current?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'end' });
+                }}
+                data-testid="instant-scroll-bottom-pill"
+              >
+                <span>↓</span>
+                <span>{runningAgent ? '查看实时进展' : '回到最新回复'}</span>
+              </button>
+            </div>
+          )}
+
           <div
             className="hk-composer-card"
             style={{
@@ -923,7 +1036,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 {runningAgent ? (
                   <button
                     type="button"
-                    data-testid="agent-stop-btn"
+                    data-testid="agent-composer-stop-btn"
                     className="btn btn-danger-soft btn-sm"
                     onClick={() => abortControllerRef.current?.abort()}
                     aria-label="停止执行"
@@ -1608,7 +1721,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 {runningAgent ? (
                   <button
                     type="button"
-                    data-testid="agent-stop-btn"
+                    data-testid="agent-composer-stop-btn"
                     className="btn btn-danger-soft btn-sm"
                     onClick={() => abortControllerRef.current?.abort()}
                     aria-label="停止执行"
