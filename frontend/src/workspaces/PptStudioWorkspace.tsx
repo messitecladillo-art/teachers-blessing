@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
 import { ArtifactItem, PptDeck, PptTheme, TeachingTransferPayload } from '../types';
-import { smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { isAbortError, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -101,6 +101,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [stageMsg, setStageMsg] = useState('');
   const [thinkingText, setThinkingText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   // Inline SVG text editing state
   const [selectedTextId, setSelectedTextId] = useState<string>('');
@@ -129,6 +131,15 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const thumbRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const hasSelectedDeckRef = useRef(false);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4000);
+  useAutoDismiss(stopNote, () => setStopNote(''), 3600);
+
+  useEffect(() => {
+    return () => {
+      const c = streamAbortRef.current;
+      streamAbortRef.current = null;
+      c?.abort();
+    };
+  }, []);
 
   const loadInitial = async () => {
     try {
@@ -164,6 +175,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         setDecks(dkRes.decks);
         const found = dkRes.decks.find((d) => d.id === externalDeckId);
         if (found) {
+          const prevCtrl = streamAbortRef.current;
+          streamAbortRef.current = null;
+          prevCtrl?.abort();
+          setIsStreaming(false);
+          setStopNote('');
           hasSelectedDeckRef.current = true;
           setActiveDeck(found);
           setSelectedTheme(found.theme_id || 'porcelain_daylight');
@@ -218,6 +234,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   };
 
   const applySwitchDeck = (d: PptDeck) => {
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    setIsStreaming(false);
+    setStopNote('');
     hasSelectedDeckRef.current = true;
     setActiveDeck(d);
     setSelectedTheme(d.theme_id || 'porcelain_daylight');
@@ -391,10 +412,17 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   const handleGenerateDeck = async () => {
     if (!title.trim() || isStreaming) return;
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
     setIsStreaming(true);
     setStageMsg('正在规划课件结构与版式…');
     setThinkingText('');
     setErrorMsg('');
+    setStopNote('');
     setToastMsg('');
     setAudioArtifact(null);
 
@@ -412,9 +440,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           source_material: sourceMaterial,
         },
         {
-          onStage: (_, msg) => setStageMsg(msg),
-          onThinking: (d) => setThinkingText((p) => p + d),
+          onStage: (_, msg) => {
+            if (streamAbortRef.current === controller) setStageMsg(msg);
+          },
+          onThinking: (d) => {
+            if (streamAbortRef.current === controller) setThinkingText((p) => p + d);
+          },
           onResult: (data) => {
+            if (streamAbortRef.current !== controller) return;
             hasSelectedDeckRef.current = true;
             setActiveDeck(data.deck);
             setActiveSlideIdx(0);
@@ -424,13 +457,26 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             setToastMsg(`课件已生成，共 ${data.deck.slides.length} 页，可在右侧直接修改文本与备注。`);
             onArtifactsChanged();
           },
-          onError: (msg) => setErrorMsg(msg),
-        }
+          onError: (msg) => {
+            if (streamAbortRef.current === controller) setErrorMsg(msg);
+          },
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '生成失败');
+      if (streamAbortRef.current === controller) {
+        if (isAbortError(err)) {
+          setErrorMsg('');
+          setStopNote('已停止本次课件生成，原有课件与左侧参数保持不变。');
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : '生成失败');
+        }
+      }
     } finally {
-      setIsStreaming(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -749,17 +795,29 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         </div>
 
         <div className="pane-sticky-cta">
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: '100%', padding: '9px 14px' }}
-            onClick={handleGenerateDeck}
-            disabled={isStreaming || !title.trim()}
-            data-testid="btn-generate-ppt"
-          >
-            <IconSlideDeck size={15} />
-            {isStreaming ? '生成中…' : '生成课件'}
-          </button>
+          {isStreaming ? (
+            <button
+              type="button"
+              className="btn btn-danger-soft"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={() => streamAbortRef.current?.abort()}
+              data-testid="btn-stop-ppt"
+            >
+              ⏹ 停止生成
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={handleGenerateDeck}
+              disabled={!title.trim()}
+              data-testid="btn-generate-ppt"
+            >
+              <IconSlideDeck size={15} />
+              生成课件
+            </button>
+          )}
         </div>
       </div>
       )}
@@ -767,7 +825,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       {/* Right Stage: Keynote Filmstrip + 16:9 Stage + Tabbed Inspector */}
       <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 1120 }}>
-          <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
+          <AgentStreamTrace
+            isStreaming={isStreaming}
+            stageMessage={stageMsg}
+            thinkingText={thinkingText}
+            errorMessage={errorMsg}
+            onStop={() => streamAbortRef.current?.abort()}
+            stopNote={stopNote}
+          />
 
           {!activeDeck && loadingDecks && (
             <div className="paper-folio" style={{ minHeight: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -882,7 +947,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               )}
 
               {/* Keynote-style Left Vertical Filmstrip + 16:9 Stage */}
-              <div className="ppt-stage-layout">
+              <div
+                className="ppt-stage-layout"
+                style={{
+                  opacity: isStreaming ? 0.62 : 1,
+                  transition: 'opacity 180ms var(--ease-out-expo)',
+                }}
+              >
                 <div className="slide-filmstrip-vertical" aria-label="幻灯片页序缩略图">
                   {activeDeck.slides.map((sl, idx) => (
                     <button

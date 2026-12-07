@@ -769,6 +769,15 @@ export const App: React.FC = () => {
                 setActiveCourse(updated);
                 refreshCourses();
               }}
+              onArtifactsChanged={refreshSystemAndArtifacts}
+              onRefreshMaterials={async () => {
+                try {
+                  const res = await apiJson<{ course: CourseRecord; materials: SourceDocMeta[] }>(`/api/courses/${activeCourse.id}`);
+                  if (res.materials) setActiveCourseMaterials(res.materials);
+                } catch {
+                  /* ignore */
+                }
+              }}
               onOpenWhiteboard={(lid) => openWhiteboard(activeCourse.id, lid)}
               onOpenCheatsheet={() => {
                 setExternalCheatsheetData(null);
@@ -966,6 +975,11 @@ export const App: React.FC = () => {
                 setHomeTab('instant');
                 navigateTo('home');
               }}
+              onThreadDeleted={(tid) => {
+                if (activeThreadId === tid) setActiveThreadId(null);
+                refreshThreads();
+              }}
+              onOpenCourseSpace={openCourseSpace}
               onOpenCourseWhiteboard={openWhiteboard}
               onOpenSpecialist={(specRoute, itemId) => {
                 if (specRoute === 'tool_ppt' && itemId) setExternalDeckId(itemId);

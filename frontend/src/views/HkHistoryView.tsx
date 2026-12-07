@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { apiJson } from '../services/api';
 import { AgentThread, AnalyticsReport, CourseRecord, ErrorBookEntry, ExamRecord, HkRoute, LessonRecord, PptDeck } from '../types';
 import { MathText } from '../components/MathText';
+import { useAutoDismiss } from '../utils/motion';
 
 interface HkHistoryViewProps {
   threads: AgentThread[];
   courses: CourseRecord[];
   onNewChat: () => void;
   onOpenThread: (tid: string) => void;
+  onThreadDeleted?: (tid: string) => void;
+  onOpenCourseSpace?: (courseId: string) => void;
   onOpenCourseWhiteboard: (courseId: string, lectureId: string) => void;
   onOpenSpecialist: (route: HkRoute, itemId?: string) => void;
 }
@@ -17,6 +20,8 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   courses,
   onNewChat,
   onOpenThread,
+  onThreadDeleted,
+  onOpenCourseSpace,
   onOpenCourseWhiteboard,
   onOpenSpecialist,
 }) => {
@@ -29,6 +34,28 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const [reports, setReports] = useState<AnalyticsReport[]>([]);
   const [loadingRecords, setLoadingRecords] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
+  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
+  const [historyNotice, setHistoryNotice] = useState('');
+  const [historyNoticeSeq, setHistoryNoticeSeq] = useState(0);
+  useAutoDismiss(historyNotice, () => setHistoryNotice(''), 3600, historyNoticeSeq);
+
+  const handleDeleteThread = async (tid: string, title: string) => {
+    if (deletingThreadId) return;
+    setDeletingThreadId(tid);
+    setLoadError('');
+    try {
+      await apiJson(`/api/agent/threads/${tid}`, { method: 'DELETE' });
+      setConfirmDeleteThreadId(null);
+      setHistoryNotice(`✓ 已删除对话记录《${title}》`);
+      setHistoryNoticeSeq((n) => n + 1);
+      onThreadDeleted?.(tid);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '删除对话记录失败，请稍后重试');
+    } finally {
+      setDeletingThreadId(null);
+    }
+  };
 
   const fetchAllRecords = () => {
     setLoadingRecords(true);
@@ -233,7 +260,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
       </div>
 
       {loadError && (
-        <div className="callout-danger" style={{ marginBottom: 16, fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <div className="callout-danger hk-stage-swap" style={{ marginBottom: 16, fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <span>{loadError}</span>
           <button type="button" className="btn btn-surface btn-sm" onClick={fetchAllRecords}>
             重新加载
@@ -241,26 +268,84 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
         </div>
       )}
 
-      <div key={subTab} className="hk-stage-swap">
+      {historyNotice && (
+        <div className="callout-verified hk-stage-swap" style={{ marginBottom: 16, fontSize: 12.5 }} data-testid="history-notice-banner">
+          {historyNotice}
+        </div>
+      )}
+
+      <div key={`${subTab}-${Boolean(qLow)}`} className="hk-stage-swap">
 
       {subTab === 'chat' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {filteredThreads.map((t) => (
-            <button
+            <div
               key={t.id}
-              type="button"
               className="paper-folio"
-              style={{ padding: '16px 20px', textAlign: 'left', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              onClick={() => onOpenThread(t.id)}
+              style={{
+                padding: '16px 20px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
             >
-              <div>
+              <button
+                type="button"
+                onClick={() => onOpenThread(t.id)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  flex: '1 1 220px',
+                  minWidth: 0,
+                }}
+              >
                 <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{t.title}</div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
                   状态：{t.status === 'completed' ? '已完成' : '可继续追问'}
                 </div>
+              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button type="button" className="btn btn-surface btn-sm" onClick={() => onOpenThread(t.id)}>
+                  打开会话 →
+                </button>
+                {confirmDeleteThreadId === t.id ? (
+                  <span className="hk-inline-confirm">
+                    <button
+                      type="button"
+                      className="btn btn-danger-soft btn-sm"
+                      disabled={deletingThreadId === t.id}
+                      onClick={() => void handleDeleteThread(t.id, t.title)}
+                      data-testid={`history-confirm-delete-${t.id}`}
+                    >
+                      {deletingThreadId === t.id ? '删除中…' : '确认删除'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setConfirmDeleteThreadId(null)}
+                    >
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--seal)' }}
+                    onClick={() => setConfirmDeleteThreadId(t.id)}
+                    data-testid={`history-delete-thread-${t.id}`}
+                  >
+                    删除
+                  </button>
+                )}
               </div>
-              <span className="btn btn-surface btn-sm">打开会话 →</span>
-            </button>
+            </div>
           ))}
           {filteredThreads.length === 0 && renderEmptyState('暂无历史对话记录')}
         </div>
@@ -278,7 +363,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                   <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>{c.subject}</div>
                   <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>{c.title}</div>
                   <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>进度 {c.progress_pct}%</div>
-                  <div style={{ marginTop: 12 }}>
+                  <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
@@ -286,6 +371,15 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                     >
                       恢复白板课堂
                     </button>
+                    {onOpenCourseSpace && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        onClick={() => onOpenCourseSpace(c.id)}
+                      >
+                        进入课程空间
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -371,7 +465,9 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
             {filteredErrors.map((er) => (
               <div key={er.id} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                 <div>
-                  <span className="badge badge-warn">错题本 · 熟练度 Lv.{er.mastery_level}</span>
+                  <span className={`badge ${er.mastery_level >= 3 ? 'badge-verified' : er.mastery_level === 2 ? 'badge-info' : 'badge-warn'}`}>
+                    错题本 · {er.mastery_level >= 3 ? '已掌握' : er.mastery_level === 2 ? '较熟悉' : '待巩固'}
+                  </span>
                   <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: 'var(--ink-primary)' }}>{er.topic_tag}</div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
                     {er.subject} · {er.grade_level}

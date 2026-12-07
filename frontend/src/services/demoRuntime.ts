@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v75';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v76';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -2664,9 +2664,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.5' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.6' });
     const billing = loadDemoBilling();
-    st.version = 'v7.5';
+    st.version = 'v7.6';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -2888,7 +2888,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const idx = state.courses.findIndex((c) => c.id === cid);
     if (idx === -1) throw new Error('课程不存在');
     if (method === 'GET') {
-      return { ok: true, course: recomputeCourseProgress(state.courses[idx]), materials: state.sources.slice(0, 2) } as T;
+      return { ok: true, course: recomputeCourseProgress(state.courses[idx]), materials: state.sources.slice(0, 6) } as T;
     }
     if (method === 'PATCH') {
       state.courses[idx] = {
@@ -4787,8 +4787,11 @@ export async function demoEventStream(
     let traces: Record<string, unknown>[] = [];
     let linkedItems: Record<string, unknown>[] = [];
     let replyText = '';
+    let commitMutation: (() => void) | null = null;
 
     if (resolvedIntent === 'sync_lesson_ppt') {
+      const lesTitle = `${lecTitle} · 同步教学设计`;
+      const deckTitle = `${lecTitle} · 同步演示课件`;
       steps = [
         {
           tool: 'create_or_edit_lesson',
@@ -4810,31 +4813,13 @@ export async function demoEventStream(
       await pause(160, signal);
       assertNotAborted(signal);
 
-      const lesRes = createOfflineLessonRecord(state, snap, {
-        title: `${lecTitle} · 同步教学设计`,
-        subject,
-        gradeLevel,
-        lessonType: '45分钟新授课',
-        boardSummaryLines: boardHeadings,
-      });
-      const deckRes = createOfflineSixSlideDeck(state, {
-        title: `${lecTitle} · 同步演示课件`,
-        subject,
-        gradeLevel,
-        topics: boardHeadings.length ? boardHeadings : [lecTitle],
-        plotExpr: firstPlotExpr,
-      });
-      linkedIds.lesson_id = lesRes.lesson.id;
-      linkedIds.deck_id = deckRes.deck.id;
-      linkedItems = [lesRes.linkedItem, deckRes.linkedItem];
-
       traces = [
         {
           index: 1,
           tool: 'create_or_edit_lesson',
           label: steps[0].step_label,
           ok: true,
-          summary: `已生成教案《${String(lesRes.lesson.title)}》并关联至本课程`,
+          summary: `已生成教案《${lesTitle}》并关联至本课程`,
           auto_repaired: false,
           round: 1,
           parallel: true,
@@ -4845,7 +4830,7 @@ export async function demoEventStream(
           tool: 'create_or_edit_slides',
           label: steps[1].step_label,
           ok: true,
-          summary: `已制作 6 页配套课件《${String(deckRes.deck.title)}》并关联至本课程`,
+          summary: `已制作 6 页配套课件《${deckTitle}》并关联至本课程`,
           auto_repaired: false,
           round: 1,
           parallel: true,
@@ -4854,12 +4839,32 @@ export async function demoEventStream(
       ];
       traces.forEach((tr) => onEvent('step_done', tr));
       replyText = `已结合《${lecTitle}》板书要点并行生成配套教学设计与 6 页课堂演示课件，并同步绑定至当前课程空间，可直接点击下方卡片打开或微调。`;
+      commitMutation = () => {
+        const lesRes = createOfflineLessonRecord(state, snap, {
+          title: lesTitle,
+          subject,
+          gradeLevel,
+          lessonType: '45分钟新授课',
+          boardSummaryLines: boardHeadings,
+        });
+        const deckRes = createOfflineSixSlideDeck(state, {
+          title: deckTitle,
+          subject,
+          gradeLevel,
+          topics: boardHeadings.length ? boardHeadings : [lecTitle],
+          plotExpr: firstPlotExpr,
+        });
+        linkedIds.lesson_id = lesRes.lesson.id;
+        linkedIds.deck_id = deckRes.deck.id;
+        linkedItems = [lesRes.linkedItem, deckRes.linkedItem];
+      };
     } else if (resolvedIntent === 'remediation_quiz') {
       const memWeak = state.memory.weak_topics
         .slice(0, 2)
         .map((w) => String(w.topic_tag || '').trim())
         .filter(Boolean);
       const quizTopics = Array.from(new Set([lecTitle, ...boardHeadings.slice(0, 2), ...memWeak])).slice(0, 3);
+      const quizTitle = `${lecTitle} · 靶向巩固小测`.slice(0, 34);
       steps = [
         {
           tool: 'search_topics',
@@ -4881,15 +4886,6 @@ export async function demoEventStream(
       await pause(160, signal);
       assertNotAborted(signal);
 
-      const examRes = createOfflineRemediationExam(state, snap, {
-        title: `${lecTitle} · 靶向巩固小测`,
-        subject,
-        gradeLevel,
-        topics: quizTopics,
-      });
-      linkedIds.exam_id = examRes.examRecord.id;
-      linkedItems = [examRes.linkedItem];
-
       traces = [
         {
           index: 1,
@@ -4907,7 +4903,7 @@ export async function demoEventStream(
           tool: 'build_remediation_quiz',
           label: steps[1].step_label,
           ok: true,
-          summary: `已生成《${String(examRes.examRecord.title)}》并关联至本课程`,
+          summary: `已生成《${quizTitle}》并关联至本课程`,
           auto_repaired: false,
           round: 1,
           parallel: true,
@@ -4915,7 +4911,17 @@ export async function demoEventStream(
         },
       ];
       traces.forEach((tr) => onEvent('step_done', tr));
-      replyText = `已结合《${lecTitle}》重难点与个人学情记忆并行生成靶向巩固小测《${String(examRes.examRecord.title)}》，点击下方卡片即可直接在线作答批改。`;
+      replyText = `已结合《${lecTitle}》重难点与个人学情记忆并行生成靶向巩固小测《${quizTitle}》，点击下方卡片即可直接在线作答批改。`;
+      commitMutation = () => {
+        const examRes = createOfflineRemediationExam(state, snap, {
+          title: quizTitle,
+          subject,
+          gradeLevel,
+          topics: quizTopics,
+        });
+        linkedIds.exam_id = examRes.examRecord.id;
+        linkedItems = [examRes.linkedItem];
+      };
     } else if (resolvedIntent === 'study_calendar') {
       const planTopics = boardHeadings.length ? boardHeadings.slice(0, 3) : [lecTitle];
       steps = [
@@ -4943,22 +4949,7 @@ export async function demoEventStream(
         method: 'POST',
         body: JSON.stringify({ topic: lecTitle, subject, grade_level: gradeLevel }),
       });
-      const planRes = createOfflineStudyPlanRecord(state, {
-        title: `${lecTitle} · 7日复习计划`,
-        goal: `围绕《${lecTitle}》完成 7 日递进复盘与闭卷自测`,
-        subject,
-        topics: planTopics,
-        dailyMinutes: 35,
-      });
-      const csItem: Record<string, unknown> = {
-        kind: 'cheatsheet',
-        id: makeId('cs'),
-        title: `${lecTitle} · 重点速查表`,
-        subtitle: `${subject} · ${gradeLevel}`,
-        cheatsheet_data: course.cheatsheet || csResp.cheatsheet,
-      };
-      linkedItems = [planRes.linkedItem, csItem];
-
+      assertNotAborted(signal);
       traces = [
         {
           index: 1,
@@ -4985,8 +4976,26 @@ export async function demoEventStream(
       ];
       traces.forEach((tr) => onEvent('step_done', tr));
       replyText = `已将《${lecTitle}》核心规律整理为重点速查表，并同步排入未来 7 日学习流日历待办（每日 35 分钟），可在下方直接跳转查看。`;
+      commitMutation = () => {
+        const planRes = createOfflineStudyPlanRecord(state, {
+          title: `${lecTitle} · 7日复习计划`,
+          goal: `围绕《${lecTitle}》完成 7 日递进复盘与闭卷自测`,
+          subject,
+          topics: planTopics,
+          dailyMinutes: 35,
+        });
+        const csItem: Record<string, unknown> = {
+          kind: 'cheatsheet',
+          id: makeId('cs'),
+          title: `${lecTitle} · 重点速查表`,
+          subtitle: `${subject} · ${gradeLevel}`,
+          cheatsheet_data: course.cheatsheet || csResp.cheatsheet,
+        };
+        linkedItems = [planRes.linkedItem, csItem];
+      };
     } else {
       const focusTopic = rawMsg.slice(0, 18) || lecTitle;
+      const collabQuizTitle = `${lecTitle} · 课堂协同巩固卷`.slice(0, 34);
       steps = [
         {
           tool: 'generate_cheatsheet',
@@ -5012,22 +5021,7 @@ export async function demoEventStream(
         method: 'POST',
         body: JSON.stringify({ topic: focusTopic, subject, grade_level: gradeLevel }),
       });
-      const examRes = createOfflineRemediationExam(state, snap, {
-        title: `${lecTitle} · 课堂协同巩固卷`,
-        subject,
-        gradeLevel,
-        topics: [lecTitle, ...boardHeadings.slice(0, 2)],
-      });
-      linkedIds.exam_id = examRes.examRecord.id;
-      const csItem: Record<string, unknown> = {
-        kind: 'cheatsheet',
-        id: makeId('cs'),
-        title: `${focusTopic} · 重点速查表`,
-        subtitle: `${subject} · ${gradeLevel}`,
-        cheatsheet_data: csResp.cheatsheet,
-      };
-      linkedItems = [csItem, examRes.linkedItem];
-
+      assertNotAborted(signal);
       traces = [
         {
           index: 1,
@@ -5045,7 +5039,7 @@ export async function demoEventStream(
           tool: 'build_remediation_quiz',
           label: steps[1].step_label,
           ok: true,
-          summary: `已生成《${String(examRes.examRecord.title)}》并关联至本课程`,
+          summary: `已生成《${collabQuizTitle}》并关联至本课程`,
           auto_repaired: false,
           round: 1,
           parallel: true,
@@ -5054,6 +5048,23 @@ export async function demoEventStream(
       ];
       traces.forEach((tr) => onEvent('step_done', tr));
       replyText = `围绕你的指令「${userMsgText.slice(0, 28)}」，已结合《${lecTitle}》板书并行产出重点速查表与靶向巩固测验卷。`;
+      commitMutation = () => {
+        const examRes = createOfflineRemediationExam(state, snap, {
+          title: collabQuizTitle,
+          subject,
+          gradeLevel,
+          topics: [lecTitle, ...boardHeadings.slice(0, 2)],
+        });
+        linkedIds.exam_id = examRes.examRecord.id;
+        const csItem: Record<string, unknown> = {
+          kind: 'cheatsheet',
+          id: makeId('cs'),
+          title: `${focusTopic} · 重点速查表`,
+          subtitle: `${subject} · ${gradeLevel}`,
+          cheatsheet_data: csResp.cheatsheet,
+        };
+        linkedItems = [csItem, examRes.linkedItem];
+      };
     }
 
     for (let i = 0; i < replyText.length; i += 16) {
@@ -5061,6 +5072,7 @@ export async function demoEventStream(
       await pause(20, signal);
     }
     assertNotAborted(signal);
+    commitMutation?.();
 
     course.linked_ids = linkedIds;
     const nowSec = Date.now() / 1000;

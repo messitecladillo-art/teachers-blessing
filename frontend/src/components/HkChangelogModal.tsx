@@ -23,14 +23,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.5"
+        aria-label="版本更新 · v7.6"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.5</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.5 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.6</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.6 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -39,21 +39,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 解题答疑随时停止恢复、错题笔记原地编辑与复习计划复制</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 全站工作台与白板课堂统一支持随时停止且无损保留原内容</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              分步答疑过程中可随时停止解答并无损恢复输入草稿与上一份解析；已收录错题自动识别防重，错题本支持原地编辑错因与要点总结，7 日复习计划支持一键复制全文或移除。
+              教学设计、演示课件、智能组卷、成绩分析与互动白板追问全线支持中途点击停止，立即保留当前文稿、输入参数与草稿配图；白板荧光批注新增快捷键撤销与重做。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 学科速查表页内查找定位与学习动态月历交互升级</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 课程空间拖拽扩课、参考资料分章速览与随堂微测升级</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              多栏学科速查表新增页内关键词实时筛选、章节胶囊一键速跳与深色高对比荧光标签；学习动态月历支持薄弱点组卷防连点保护、弹性勾选动效与键盘方向选日。
+              课程空间支持直接拖入讲义扩充新单元，左侧参考资料卡点击即可浏览章节摘录或围绕章节提问；随堂微测新增已答计数、防漏选保护与一键重做。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 浅色 / 深色 / 跟随系统三态实时同步与全站无障碍细节</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 个人知识库章节页内检索与历史记录精细管理</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              设置中心新增浅色、深色与跟随系统三态切换并与顶栏及几何画板实时联动；头像菜单、文件抽屉与数据统计面板全面补齐丝滑过渡、清理确认回执与键盘焦点保护。
+              知识库修复页面划词拖拽误触，新增分章预览页内关键词筛选与导入确认提示；历史记录支持单条对话二次确认删除与课程双入口跳转。
             </div>
           </div>
 

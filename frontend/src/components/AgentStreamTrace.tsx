@@ -40,6 +40,7 @@ export const AgentStreamTrace: React.FC<AgentStreamTraceProps> = ({
             <IconSpinnerOrbit size={15} color="var(--accent)" />
           ) : null}
           <span
+            data-testid={!isStreaming && !errorMessage && stopNote ? 'stream-trace-stop-note' : undefined}
             style={{
               fontWeight: 600,
               color: errorMessage ? 'var(--seal)' : isStreaming ? 'var(--ink-primary)' : 'var(--ink-secondary)',

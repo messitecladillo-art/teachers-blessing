@@ -16,7 +16,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkMascot } from '../components/HkAssets';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
-import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, isAbortError, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import type { BoardEditorPayload } from '../components/WhiteboardBlockEditorModal';
 
 const FunctionPlotCard = lazy(() =>
@@ -169,6 +169,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const { mounted: settingsMounted, phase: settingsPhase } = useAnimatedPresence(settingsOpen);
   const { mounted: exitMounted, phase: exitPhase } = useAnimatedPresence(exitConfirmOpen);
+  const { mounted: mobileBackdropMounted, phase: mobileBackdropPhase } = useAnimatedPresence(
+    mobileDrawerOpen && !focusMode,
+    220,
+    false
+  );
   const [pulsedBlockId, setPulsedBlockId] = useState<string>('');
   const [focusedBlockId, setFocusedBlockId] = useState<string>('');
   const [pendingAnchorReq, setPendingAnchorReq] = useState<{ id: string; nonce: number } | null>(null);
@@ -184,6 +189,35 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [annotateMode, setAnnotateMode] = useState<'off' | 'draw' | 'laser'>('off');
   const [penColor, setPenColor] = useState<'#facc15' | '#ef4444' | '#2563eb'>('#facc15');
   const [strokesByPage, setStrokesByPage] = useState<Record<string, SavedStroke[]>>(() => loadSavedStrokes());
+  const [redoStrokesByPage, setRedoStrokesByPage] = useState<Record<string, SavedStroke[]>>({});
+  const strokesRef = useRef(strokesByPage);
+  strokesRef.current = strokesByPage;
+  const redoStrokesRef = useRef(redoStrokesByPage);
+  redoStrokesRef.current = redoStrokesByPage;
+
+  const handleUndoStroke = useCallback((key: string) => {
+    const list = strokesRef.current[key] || [];
+    if (!list.length) return;
+    const popped = list[list.length - 1];
+    const nextList = list.slice(0, -1);
+    const nextRedo = [...(redoStrokesRef.current[key] || []), popped];
+    strokesRef.current = { ...strokesRef.current, [key]: nextList };
+    redoStrokesRef.current = { ...redoStrokesRef.current, [key]: nextRedo };
+    setStrokesByPage(strokesRef.current);
+    setRedoStrokesByPage(redoStrokesRef.current);
+  }, []);
+
+  const handleRedoStroke = useCallback((key: string) => {
+    const rList = redoStrokesRef.current[key] || [];
+    if (!rList.length) return;
+    const restored = rList[rList.length - 1];
+    const nextRedo = rList.slice(0, -1);
+    const nextList = [...(strokesRef.current[key] || []), restored];
+    redoStrokesRef.current = { ...redoStrokesRef.current, [key]: nextRedo };
+    strokesRef.current = { ...strokesRef.current, [key]: nextList };
+    setRedoStrokesByPage(redoStrokesRef.current);
+    setStrokesByPage(strokesRef.current);
+  }, []);
   const [activeStroke, setActiveStroke] = useState<{
     id: string;
     color: string;
@@ -194,10 +228,20 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [laserTrail, setLaserTrail] = useState<{ x: number; y: number; ts: number }[]>([]);
 
   // Chat & Streaming State
-  const [chatInput, setChatInput] = useState('');
+  const wbDraftStorageKey = `eduforge_wb_chat_${course.id}_${foundLecture?.id || lectureId}`;
+  const [chatInput, setChatInput] = useState(() => {
+    try {
+      return typeof window !== 'undefined' ? window.sessionStorage?.getItem(wbDraftStorageKey) || '' : '';
+    } catch {
+      return '';
+    }
+  });
   const [wbImages, setWbImages] = useState<string[]>([]);
+  const [isChatImgDrag, setIsChatImgDrag] = useState(false);
   const wbImgInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
+  const [wbStopNote, setWbStopNote] = useState('');
+  useAutoDismiss(wbStopNote, () => setWbStopNote(''), 3400);
   const [optimisticUserMsg, setOptimisticUserMsg] = useState('');
   const [streamingStage, setStreamingStage] = useState('');
   const [streamingReply, setStreamingReply] = useState('');
@@ -336,9 +380,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     setFocusedBlockId('');
     setPendingAnchorReq(null);
     setBoardMutationError('');
-    wbAbortRef.current?.abort();
+    setWbStopNote('');
+    const prevCtrl = wbAbortRef.current;
     wbAbortRef.current = null;
+    prevCtrl?.abort();
+    setSending(false);
     setLiveWbTraces([]);
+    try {
+      const savedDraft = typeof window !== 'undefined' ? window.sessionStorage?.getItem(wbDraftStorageKey) || '' : '';
+      setChatInput(savedDraft);
+    } catch {
+      setChatInput('');
+    }
     pendingAutoSpeechRef.current = '';
     const firstPg = (foundLecture?.board_pages || []).find((pg) => (pg.blocks || []).length > 0);
     const firstBlk = firstPg?.blocks?.[0];
@@ -346,7 +399,31 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     seededLectureIdRef.current = foundLecture?.id || lectureId;
     stopAudioPlayback();
     canvasScrollRef.current?.scrollTo({ top: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lectureId, stopAudioPlayback]);
+
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage) return;
+      if (chatInput.trim()) {
+        window.sessionStorage.setItem(wbDraftStorageKey, chatInput);
+      } else {
+        window.sessionStorage.removeItem(wbDraftStorageKey);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [chatInput, wbDraftStorageKey]);
+
+  useEffect(() => {
+    const clearDrag = () => setIsChatImgDrag(false);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, []);
 
   useEffect(() => {
     canvasScrollRef.current?.scrollTo({ top: 0 });
@@ -363,7 +440,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   useEffect(
     () => () => {
-      wbAbortRef.current?.abort();
+      const prevCtrl = wbAbortRef.current;
+      wbAbortRef.current = null;
+      prevCtrl?.abort();
       stopAudioPlayback();
     },
     [stopAudioPlayback]
@@ -763,7 +842,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       }
 
       if (isTypingTarget) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
         boardEditorState.open ||
         settingsOpen ||
@@ -774,6 +852,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       }
 
       const onBoardOrSplit = boardMode === 'board' || boardMode === 'split';
+      const strokeKey = `${course.id}:${foundLecture?.id || lectureId}:${safePageIdx}`;
+
+      if (onBoardOrSplit && annotateMode !== 'off' && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndoStroke(strokeKey);
+          return;
+        }
+        if ((k === 'z' && e.shiftKey) || k === 'y') {
+          e.preventDefault();
+          handleRedoStroke(strokeKey);
+          return;
+        }
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       if (e.code === 'Space' && onBoardOrSplit) {
         e.preventDefault();
@@ -806,6 +901,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     focusMode,
     mobileDrawerOpen,
     boardMode,
+    course.id,
+    foundLecture?.id,
+    lectureId,
+    safePageIdx,
+    handleUndoStroke,
+    handleRedoStroke,
     handleToggleLecturePlay,
     handleStepDelta,
   ]);
@@ -836,6 +937,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     if (sending) return;
     stopAudioPlayback();
     setDrawerTab('chat');
+    setBoardMutationError('');
+    setWbStopNote('');
+
+    const prevCtrl = wbAbortRef.current;
+    wbAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    wbAbortRef.current = controller;
+
     setSending(true);
     setOptimisticUserMsg(
       labelHint ||
@@ -861,6 +971,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           teaching_mode: classroomRole,
         },
         (evt, data) => {
+          if (wbAbortRef.current !== controller) return;
           if (evt === 'stage') {
             setStreamingStage(String(data.message || ''));
           } else if (evt === 'delta') {
@@ -874,9 +985,13 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             if (data.new_quiz_item) receivedQuiz = true;
             const rep = data.reply as { content?: string } | undefined;
             if (rep?.content) replyToSpeak = String(rep.content);
+          } else if (evt === 'error') {
+            setBoardMutationError(String(data.message || '课堂讲解同步遇到异常'));
           }
-        }
+        },
+        controller.signal
       );
+      if (wbAbortRef.current !== controller) return;
       if (receivedQuiz) {
         setBoardMode('quiz');
         if (autoReadReply && replyToSpeak) {
@@ -890,13 +1005,22 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       } else if (autoReadReply && replyToSpeak) {
         speakPlainText(replyToSpeak);
       }
-    } catch {
-      /* ignore stream transient */
+    } catch (err) {
+      if (wbAbortRef.current === controller) {
+        if (isAbortError(err)) {
+          setWbStopNote('已停止本次讲解补充，当前板书保持不变。');
+        } else {
+          setBoardMutationError(err instanceof Error && err.message ? err.message : '课堂讲解请求失败，请稍后重试');
+        }
+      }
     } finally {
-      setSending(false);
-      setOptimisticUserMsg('');
-      setStreamingStage('');
-      setStreamingReply('');
+      if (wbAbortRef.current === controller) {
+        wbAbortRef.current = null;
+        setSending(false);
+        setOptimisticUserMsg('');
+        setStreamingStage('');
+        setStreamingReply('');
+      }
     }
   };
 
@@ -904,13 +1028,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     const textToSend = (customPrompt ?? chatInput).trim();
     if ((!textToSend && !quickIntent) || sending) return;
     stopAudioPlayback();
-    if (customPrompt === undefined) {
+    const usedChatDraft = customPrompt === undefined;
+    if (usedChatDraft) {
       setChatInput('');
     }
     setDrawerTab('chat');
     if (focusMode) setFocusMode(false);
     setBoardMutationError('');
+    setWbStopNote('');
 
+    const prevCtrl = wbAbortRef.current;
+    wbAbortRef.current = null;
+    prevCtrl?.abort();
     const controller = new AbortController();
     wbAbortRef.current = controller;
     setSending(true);
@@ -931,6 +1060,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           quick_intent: quickIntent,
         },
         (evt, data) => {
+          if (wbAbortRef.current !== controller) return;
           if (evt === 'stage') {
             setStreamingStage(String(data.message || ''));
           } else if (evt === 'step_start') {
@@ -966,6 +1096,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         },
         controller.signal
       );
+      if (wbAbortRef.current !== controller) return;
 
       if (receivedQuiz) {
         setBoardMode('quiz');
@@ -981,18 +1112,24 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         speakPlainText(replyToSpeak);
       }
     } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError' && err instanceof Error && err.message) {
-        setBoardMutationError(err.message);
+      if (wbAbortRef.current === controller) {
+        if (isAbortError(err)) {
+          if (usedChatDraft && textToSend) setChatInput((prev) => prev || textToSend);
+          setWbStopNote('已停止同步生成，原输入内容已保留。');
+        } else {
+          if (usedChatDraft && textToSend) setChatInput((prev) => prev || textToSend);
+          if (err instanceof Error && err.message) setBoardMutationError(err.message);
+        }
       }
     } finally {
       if (wbAbortRef.current === controller) {
         wbAbortRef.current = null;
+        setSending(false);
+        setOptimisticUserMsg('');
+        setStreamingStage('');
+        setStreamingReply('');
+        setLiveWbTraces([]);
       }
-      setSending(false);
-      setOptimisticUserMsg('');
-      setStreamingStage('');
-      setStreamingReply('');
-      setLiveWbTraces([]);
     }
   };
 
@@ -1014,8 +1151,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       wbImages.length === 0 &&
       /(生成|制作|出一套|出\d+题|排入|安排).*(教案|课件|PPT|试卷|巩固卷|测验|复习日历|学习计划|速查表)/i.test(q);
     if ((wbAgentMode || isCrossArtifactIntent) && wbImages.length === 0) {
-      setChatInput('');
-      await handleRunWhiteboardAgent(q, '');
+      await handleRunWhiteboardAgent(undefined, '');
       return;
     }
     const imgsToSend = [...wbImages];
@@ -1024,6 +1160,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     setChatInput('');
     setWbImages([]);
     setDrawerTab('chat');
+    setBoardMutationError('');
+    setWbStopNote('');
+
+    const prevCtrl = wbAbortRef.current;
+    wbAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    wbAbortRef.current = controller;
+
     setSending(true);
     setOptimisticUserMsg(q || '📷 已上传手写草稿请求批改');
     setStreamingStage(imgsToSend.length > 0 ? '正在识别草稿配图并结合板书批改…' : '正在结合当前板书梳理回答…');
@@ -1041,6 +1186,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           images: imgsToSend,
         },
         (evt, data) => {
+          if (wbAbortRef.current !== controller) return;
           if (evt === 'stage') {
             setStreamingStage(String(data.message || ''));
           } else if (evt === 'delta') {
@@ -1054,9 +1200,13 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             if (blk?.id) createdBlockId = blk.id;
             const rep = data.reply as { content?: string } | undefined;
             if (rep?.content) replyToSpeak = String(rep.content);
+          } else if (evt === 'error') {
+            setBoardMutationError(String(data.message || '课堂追问遇到异常'));
           }
-        }
+        },
+        controller.signal
       );
+      if (wbAbortRef.current !== controller) return;
       if (createdBlockId) {
         if (autoReadReply && replyToSpeak) {
           pendingAutoSpeechRef.current = replyToSpeak;
@@ -1065,13 +1215,24 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       } else if (autoReadReply && replyToSpeak) {
         speakPlainText(replyToSpeak);
       }
-    } catch {
-      /* ignore stream transient */
+    } catch (err) {
+      if (wbAbortRef.current === controller) {
+        if (q) setChatInput((prev) => prev || q);
+        if (imgsToSend.length > 0) setWbImages((prev) => (prev.length ? prev : imgsToSend));
+        if (isAbortError(err)) {
+          setWbStopNote('已停止本次回答，原提问与草稿配图已保留。');
+        } else {
+          setBoardMutationError(err instanceof Error && err.message ? err.message : '发送提问失败，原提问已为你保留');
+        }
+      }
     } finally {
-      setSending(false);
-      setOptimisticUserMsg('');
-      setStreamingStage('');
-      setStreamingReply('');
+      if (wbAbortRef.current === controller) {
+        wbAbortRef.current = null;
+        setSending(false);
+        setOptimisticUserMsg('');
+        setStreamingStage('');
+        setStreamingReply('');
+      }
     }
   };
 
@@ -1192,6 +1353,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   const pageStrokeKey = `${course.id}:${foundLecture.id}:${safePageIdx}`;
   const currentStrokes = strokesByPage[pageStrokeKey] || [];
+  const currentRedoStrokes = redoStrokesByPage[pageStrokeKey] || [];
   const BOARD_SVG_VIEW_W = 860;
   const BOARD_SVG_VIEW_H = 1100;
 
@@ -1616,19 +1778,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             if (annotateMode === 'laser' || !activeStroke) return;
             if (activeStroke.pts.length >= 2) {
               const d = activeStroke.pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ');
-              setStrokesByPage((prev) => ({
-                ...prev,
-                [pageStrokeKey]: [
-                  ...(prev[pageStrokeKey] || []),
-                  {
-                    id: activeStroke.id,
-                    color: activeStroke.color,
-                    width: activeStroke.width,
-                    opacity: activeStroke.opacity,
-                    d,
-                  },
-                ],
-              }));
+              const nextStroke: SavedStroke = {
+                id: activeStroke.id,
+                color: activeStroke.color,
+                width: activeStroke.width,
+                opacity: activeStroke.opacity,
+                d,
+              };
+              const nextList = [...(strokesRef.current[pageStrokeKey] || []), nextStroke];
+              strokesRef.current = { ...strokesRef.current, [pageStrokeKey]: nextList };
+              redoStrokesRef.current = { ...redoStrokesRef.current, [pageStrokeKey]: [] };
+              setRedoStrokesByPage(redoStrokesRef.current);
+              setStrokesByPage(strokesRef.current);
             }
             setActiveStroke(null);
           }}
@@ -1868,6 +2029,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
             {isBoardStage && (
               <>
+                <span style={{ width: 1, height: 16, background: 'var(--border-strong)' }} />
                 <button
                   type="button"
                   className="seg-switch-btn"
@@ -1951,9 +2113,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               {settingsHovered && !settingsOpen && (
                 <div
                   className="hk-dark-tooltip"
-                  style={{ left: 'auto', right: 0, top: 'calc(100% + 8px)', width: 225 }}
+                  style={{ left: 'auto', right: 0, top: 'calc(100% + 8px)', width: 256 }}
                 >
-                  设置：字体/语音/语速/快捷键 (Space/←/→/L/F/Esc)
+                  设置：字体/语音/语速/快捷键 (空格/←/→/A/L/F/Esc)
                 </div>
               )}
             </div>
@@ -2021,14 +2183,20 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               className="btn btn-ghost btn-sm"
               style={{ padding: '2px 7px', fontSize: 11.5 }}
               disabled={currentStrokes.length === 0}
-              onClick={() =>
-                setStrokesByPage((prev) => ({
-                  ...prev,
-                  [pageStrokeKey]: (prev[pageStrokeKey] || []).slice(0, -1),
-                }))
-              }
+              title="快捷键 Ctrl+Z"
+              onClick={() => handleUndoStroke(pageStrokeKey)}
             >
               撤销
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '2px 7px', fontSize: 11.5 }}
+              disabled={currentRedoStrokes.length === 0}
+              title="快捷键 Ctrl+Shift+Z"
+              onClick={() => handleRedoStroke(pageStrokeKey)}
+            >
+              重做
             </button>
             {confirmClearStrokes ? (
               <span className="hk-inline-confirm">
@@ -2038,7 +2206,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   style={{ padding: '2px 8px', fontSize: 11.5 }}
                   onClick={() => {
                     setConfirmClearStrokes(false);
-                    setStrokesByPage((prev) => ({ ...prev, [pageStrokeKey]: [] }));
+                    redoStrokesRef.current = { ...redoStrokesRef.current, [pageStrokeKey]: [] };
+                    strokesRef.current = { ...strokesRef.current, [pageStrokeKey]: [] };
+                    setRedoStrokesByPage(redoStrokesRef.current);
+                    setStrokesByPage(strokesRef.current);
                   }}
                 >
                   确认清空
@@ -2063,6 +2234,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 清空
               </button>
             )}
+            <span style={{ width: 1, height: 14, background: 'var(--border-hairline)' }} />
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              style={{ padding: '2px 9px', fontSize: 11.5 }}
+              onClick={() => setAnnotateMode('off')}
+              data-testid="wb-annotate-done-btn"
+            >
+              完成
+            </button>
           </div>
         )}
 
@@ -2320,9 +2501,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       )}
 
       {/* RIGHT CONVERSATION & OUTLINE DRAWER */}
-      {mobileDrawerOpen && !focusMode && (
+      {mobileBackdropMounted && (
         <div
-          className="hk-wb-mobile-backdrop"
+          className={`hk-wb-mobile-backdrop ${mobileBackdropPhase}`}
           onClick={() => setMobileDrawerOpen(false)}
           data-testid="wb-mobile-drawer-backdrop"
         />
@@ -2598,17 +2779,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         <HkMascot state="thinking" size={28} />
                         <span>{cleanUserFacingText(streamingStage || '正在整理思路并同步左侧板书…')}</span>
                       </div>
-                      {wbAbortRef.current && (
-                        <button
-                          type="button"
-                          className="hk-wb-micro-btn"
-                          style={{ color: 'var(--seal)', borderColor: 'var(--seal)', background: 'var(--seal-soft)', flexShrink: 0 }}
-                          onClick={() => wbAbortRef.current?.abort()}
-                          data-testid="wb-agent-stop-btn"
-                        >
-                          ⏹ 停止
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="hk-wb-micro-btn"
+                        style={{ color: 'var(--seal)', borderColor: 'var(--seal)', background: 'var(--seal-soft)', flexShrink: 0 }}
+                        onClick={() => wbAbortRef.current?.abort()}
+                        data-testid="wb-agent-stop-btn"
+                      >
+                        ⏹ 停止
+                      </button>
                     </div>
                     {liveWbTraces.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -2638,6 +2817,22 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         <MathText text={streamingReply} />
                       </div>
                     )}
+                  </div>
+                )}
+                {wbStopNote && !sending && (
+                  <div
+                    className="hk-stage-swap"
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--ink-secondary)',
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-hairline)',
+                      borderRadius: 10,
+                      padding: '7px 10px',
+                    }}
+                    data-testid="wb-stop-note"
+                  >
+                    {wbStopNote}
                   </div>
                 )}
               </div>
@@ -2808,14 +3003,32 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   </div>
                 )}
                 <div
+                  onDragOver={(e) => {
+                    if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+                    e.preventDefault();
+                    if (!isChatImgDrag) setIsChatImgDrag(true);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setIsChatImgDrag(false);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const hasFiles = Array.from(e.dataTransfer?.types || []).includes('Files');
+                    setIsChatImgDrag(false);
+                    if (!hasFiles) return;
+                    e.preventDefault();
+                    if (e.dataTransfer.files?.length) void handleAttachWbImages(e.dataTransfer.files);
+                  }}
                   style={{
-                    border: '1px solid var(--border-strong)',
+                    border: isChatImgDrag ? '1.5px dashed var(--accent)' : '1px solid var(--border-strong)',
                     borderRadius: 16,
                     padding: '6px 8px 6px 10px',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,
-                    background: 'var(--bg-elevated)',
+                    background: isChatImgDrag ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                    transition: 'border-color 140ms var(--ease-out-expo), background-color 140ms var(--ease-out-expo)',
                   }}
                 >
                   <button
@@ -2971,7 +3184,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       {/* EXIT CONFIRMATION MODAL */}
       {exitMounted && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${exitPhase}`} onClick={() => setExitConfirmOpen(false)}>
-          <div className={`modal-panel ${exitPhase}`} style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={`modal-panel ${exitPhase}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="离开本节白板课堂"
+            style={{ maxWidth: 420 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 style={{ margin: '0 0 8px', fontSize: 18 }}>离开本节白板课堂？</h3>
             <p style={{ margin: '0 0 18px', fontSize: 13.5, color: 'var(--ink-muted)' }}>
               你可以直接标记本讲为已掌握并更新学习进度，或仅返回课程空间保留当前进度。
@@ -2995,7 +3215,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       {/* WHITEBOARD SETTINGS MODAL */}
       {settingsMounted && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${settingsPhase}`} onClick={() => setSettingsOpen(false)}>
-          <div className={`modal-panel ${settingsPhase}`} style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={`modal-panel ${settingsPhase}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="课堂显示与朗读设置"
+            style={{ maxWidth: 560 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
               <h2 style={{ margin: 0, fontSize: 19 }}>课堂显示与朗读设置</h2>
               <button type="button" className="hk-collapse-btn" aria-label="关闭设置" onClick={() => setSettingsOpen(false)}>
@@ -3072,7 +3299,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-hairline)', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.8 }}>
                 <div style={{ fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 4 }}>键盘快捷键</div>
                 <div>
-                  <kbd className="hk-tab-cap">Space</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">A</kbd> 荧光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
+                  <kbd className="hk-tab-cap">空格</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">A</kbd> 荧光批注 · <kbd className="hk-tab-cap">Ctrl+Z</kbd> 撤销笔迹 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
                 </div>
               </div>
             </div>

@@ -4,7 +4,7 @@ import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
-import { cleanUserFacingText, useAutoDismiss } from '../utils/motion';
+import { cleanUserFacingText, isAbortError, useAutoDismiss } from '../utils/motion';
 import {
   IconAlertWarn,
   IconAnalyticsRadar,
@@ -154,6 +154,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [stageMsg, setStageMsg] = useState('');
   const [thinkingText, setThinkingText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const [reviewChecked, setReviewChecked] = useState(false);
   const [teacherNote, setTeacherNote] = useState('');
@@ -163,6 +165,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [toastMsg, setToastMsg] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
+  useAutoDismiss(stopNote, () => setStopNote(''), 3600);
 
   useEffect(() => {
     stageRef.current?.scrollTo({ top: 0 });
@@ -174,7 +177,17 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [diagLoopItems, setDiagLoopItems] = useState<AgentLinkedItem[]>([]);
   const diagAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => diagAbortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      const dc = diagAbortRef.current;
+      diagAbortRef.current = null;
+      dc?.abort();
+      const c = streamAbortRef.current;
+      streamAbortRef.current = null;
+      c?.abort();
+    },
+    []
+  );
 
   const loadInitial = async () => {
     try {
@@ -217,7 +230,15 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         setReports(list);
         const found = list.find((r) => r.id === externalReportId) || list[0];
         if (found) {
-          diagAbortRef.current?.abort();
+          const prevCtrl = streamAbortRef.current;
+          streamAbortRef.current = null;
+          prevCtrl?.abort();
+          setIsStreaming(false);
+          setStopNote('');
+          const prevDiag = diagAbortRef.current;
+          diagAbortRef.current = null;
+          prevDiag?.abort();
+          setRunningDiagLoop(false);
           setPendingSwitchReport(null);
           setActiveReport(found);
           setReviewChecked(found.teacher_reviewed);
@@ -293,6 +314,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
 
   const handleAnalyze = async () => {
     if (!csvText.trim() || isStreaming) return;
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
     const normalizedCsv =
       csvText.includes('\t') && !csvText.split(/\r?\n/)[0]?.includes(',')
         ? csvText.replace(/\t/g, ',')
@@ -302,16 +329,22 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     setStageMsg('正在对姓名学号执行自动脱敏…');
     setThinkingText('');
     setErrorMsg('');
+    setStopNote('');
     setToastMsg('');
 
     try {
       await postSseStream<{ report: AnalyticsReport; artifact: ArtifactItem }>(
         '/api/analytics/analyze',
-        { title, dataset_name: datasetName, csv_text: csvText, teacher_note: teacherNote },
+        { title, dataset_name: datasetName, csv_text: normalizedCsv, teacher_note: teacherNote },
         {
-          onStage: (_, msg) => setStageMsg(msg),
-          onThinking: (d) => setThinkingText((p) => p + d),
+          onStage: (_, msg) => {
+            if (streamAbortRef.current === controller) setStageMsg(msg);
+          },
+          onThinking: (d) => {
+            if (streamAbortRef.current === controller) setThinkingText((p) => p + d);
+          },
           onResult: (data) => {
+            if (streamAbortRef.current !== controller) return;
             hasSelectedReportRef.current = true;
             setPendingSwitchReport(null);
             setActiveReport(data.report);
@@ -324,13 +357,26 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
             setToastMsg('成绩统计与诊断已完成，请核对后确认。');
             onArtifactsChanged();
           },
-          onError: (msg) => setErrorMsg(msg),
-        }
+          onError: (msg) => {
+            if (streamAbortRef.current === controller) setErrorMsg(msg);
+          },
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '诊断失败');
+      if (streamAbortRef.current === controller) {
+        if (isAbortError(err)) {
+          setErrorMsg('');
+          setStopNote('已停止本次成绩统计分析，原有诊断报告与表格数据保持不变。');
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : '诊断失败');
+        }
+      }
     } finally {
-      setIsStreaming(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -399,6 +445,9 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         ? weakTopics
         : activeReport.stats.item_metrics.slice(0, 2).map((m) => m.item);
 
+    const prevDiag = diagAbortRef.current;
+    diagAbortRef.current = null;
+    prevDiag?.abort();
     const controller = new AbortController();
     diagAbortRef.current = controller;
     setRunningDiagLoop(true);
@@ -422,6 +471,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           daily_minutes: 35,
         },
         (evt, data) => {
+          if (diagAbortRef.current !== controller) return;
           if (evt === 'stage') {
             setDiagLoopStage(String(data.message || ''));
           } else if (evt === 'plan') {
@@ -446,16 +496,18 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         controller.signal
       );
     } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        setDiagLoopStage('已停止生成');
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : '考后巩固包生成失败');
+      if (diagAbortRef.current === controller) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          setDiagLoopStage('已停止生成');
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : '考后巩固包生成失败');
+        }
       }
     } finally {
       if (diagAbortRef.current === controller) {
         diagAbortRef.current = null;
+        setRunningDiagLoop(false);
       }
-      setRunningDiagLoop(false);
     }
   };
 
@@ -469,8 +521,16 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   );
 
   const applySwitchReport = (rep: AnalyticsReport) => {
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    setIsStreaming(false);
+    setStopNote('');
     hasSelectedReportRef.current = true;
-    diagAbortRef.current?.abort();
+    const prevDiag = diagAbortRef.current;
+    diagAbortRef.current = null;
+    prevDiag?.abort();
+    setRunningDiagLoop(false);
     setPendingSwitchReport(null);
     setActiveReport(rep);
     setReviewChecked(rep.teacher_reviewed);
@@ -537,7 +597,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleAnalyze();
                 }
@@ -631,23 +691,42 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         </div>
 
         <div className="pane-sticky-cta">
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: '100%', padding: '9px 14px' }}
-            onClick={handleAnalyze}
-            disabled={isStreaming || !csvText.trim()}
-            data-testid="btn-analyze-scores"
-          >
-            <IconAnalyticsRadar size={15} /> {isStreaming ? '统计中…' : '开始统计分析'}
-          </button>
+          {isStreaming ? (
+            <button
+              type="button"
+              className="btn btn-danger-soft"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={() => streamAbortRef.current?.abort()}
+              data-testid="btn-stop-analytics"
+            >
+              ⏹ 停止统计
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={handleAnalyze}
+              disabled={!csvText.trim()}
+              data-testid="btn-analyze-scores"
+            >
+              <IconAnalyticsRadar size={15} /> 开始统计分析
+            </button>
+          )}
         </div>
       </div>
 
       {/* Right Stage: Diagnostic Dossier */}
       <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 960 }}>
-          <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
+          <AgentStreamTrace
+            isStreaming={isStreaming}
+            stageMessage={stageMsg}
+            thinkingText={thinkingText}
+            errorMessage={errorMsg}
+            onStop={() => streamAbortRef.current?.abort()}
+            stopNote={stopNote}
+          />
 
           {!activeReport && loadingReports && (
             <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 360 }}>
@@ -658,7 +737,17 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           )}
 
           {activeReport && (
-            <div key={activeReport.id} className="paper-folio hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div
+              key={activeReport.id}
+              className="paper-folio hk-stage-swap"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 18,
+                opacity: isStreaming ? 0.62 : 1,
+                transition: 'opacity 180ms var(--ease-out-expo)',
+              }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
                 <div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>

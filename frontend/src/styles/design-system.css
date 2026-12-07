@@ -2751,6 +2751,13 @@ body,
   inset: 0;
   background: rgba(15, 23, 42, 0.28);
   z-index: 80;
+  opacity: 1;
+  transition: opacity 200ms var(--ease-out-expo);
+}
+.hk-wb-mobile-backdrop.leave {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 170ms var(--ease-in-fast);
 }
 
 .hk-wb-mobile-drawer-close {

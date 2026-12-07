@@ -5,7 +5,7 @@ import { SourceChunkHit, SourceDocMeta } from '../types';
 import { HkIcon } from '../components/HkAssets';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
-import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
+import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 
 interface HkKnowledgeBaseViewProps {
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
@@ -55,7 +55,7 @@ function cleanPlainTexSegment(seg: string): string {
     .replace(/\uFFF1/g, '}');
 }
 
-function cleanSnippet(text: string): string {
+export function cleanSnippet(text: string): string {
   const pre = (text || '')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -171,18 +171,53 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [kbNotice, setKbNotice] = useState('');
+  const [kbNoticeSeq, setKbNoticeSeq] = useState(0);
+  const [chunkFilter, setChunkFilter] = useState('');
+  useAutoDismiss(kbNotice, () => setKbNotice(''), 3800, kbNoticeSeq);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const chunkRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const searchReqRef = useRef(0);
+  const inspectReqRef = useRef(0);
+
+  const closeActiveDoc = () => {
+    inspectReqRef.current += 1;
+    setLoadingChunks(false);
+    setActiveDoc(null);
+  };
+
+  const pushKbNotice = (msg: string) => {
+    setErrorMsg('');
+    setKbNotice(msg);
+    setKbNoticeSeq((n) => n + 1);
+  };
+
+  useEffect(() => {
+    const clearDrag = () => setIsDragOver(false);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeDoc) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveDoc(null);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (chunkFilter.trim()) {
+          setChunkFilter('');
+        } else {
+          closeActiveDoc();
+        }
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [activeDoc]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeDoc, chunkFilter]);
 
   const loadDocs = async () => {
     try {
@@ -198,14 +233,16 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   }, []);
 
   const handleDeleteDoc = async (docId: string) => {
+    const targetTitle = docs.find((d) => d.id === docId)?.title || '讲义文档';
     setDeletingId(docId);
     setErrorMsg('');
     try {
       await apiJson(`/api/sources/${docId}`, { method: 'DELETE' });
-      if (activeDoc?.id === docId) setActiveDoc(null);
+      if (activeDoc?.id === docId) closeActiveDoc();
       setHits((prev) => prev.filter((h) => h.doc_id !== docId));
       setConfirmDeleteId(null);
       await loadDocs();
+      pushKbNotice(`✓ 已从个人知识库移除《${targetTitle}》`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '删除文档失败，请稍后重试');
     } finally {
@@ -258,18 +295,24 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   }, [query]);
 
   const handleInspectDoc = async (doc: SourceDocMeta, targetChunkId: string | null = null) => {
+    const reqId = ++inspectReqRef.current;
     setActiveDoc(doc);
     setCachedDoc(doc);
+    setChunkFilter('');
     setFocusChunkId(targetChunkId);
     setChunks([]);
     setLoadingChunks(true);
     try {
       const res = await apiJson<{ chunks: SourceChunkHit[] }>(`/api/sources/${doc.id}/chunks`);
+      if (reqId !== inspectReqRef.current) return;
       setChunks(res.chunks || []);
     } catch {
+      if (reqId !== inspectReqRef.current) return;
       setChunks([]);
     } finally {
-      setLoadingChunks(false);
+      if (reqId === inspectReqRef.current) {
+        setLoadingChunks(false);
+      }
     }
   };
 
@@ -303,8 +346,9 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     setUploading(true);
     setErrorMsg('');
     try {
-      await uploadSourceFile(f);
+      const up = await uploadSourceFile(f);
       await loadDocs();
+      pushKbNotice(`✓ 已收录《${up.filename}》，自动切分为 ${up.chunk_count} 个章节段落`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '文件上传解析失败，请检查文档格式后重试');
     } finally {
@@ -323,6 +367,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     <div
       className="hk-page-wrap"
       onDragOver={(e) => {
+        const hasFiles = Array.from(e.dataTransfer?.types || []).includes('Files');
+        if (!hasFiles) return;
         e.preventDefault();
         if (!isDragOver) setIsDragOver(true);
       }}
@@ -332,8 +378,10 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         }
       }}
       onDrop={(e) => {
-        e.preventDefault();
+        const hasFiles = Array.from(e.dataTransfer?.types || []).includes('Files');
         setIsDragOver(false);
+        if (!hasFiles) return;
+        e.preventDefault();
         const f = e.dataTransfer.files?.[0];
         if (f && !uploading) void uploadFileObject(f);
       }}
@@ -376,8 +424,14 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       )}
 
       {errorMsg && (
-        <div className="callout-danger" style={{ marginBottom: 18, fontSize: 13 }}>
+        <div className="callout-danger hk-stage-swap" style={{ marginBottom: 18, fontSize: 13 }}>
           {errorMsg}
+        </div>
+      )}
+
+      {kbNotice && (
+        <div className="callout-verified hk-stage-swap" style={{ marginBottom: 18, fontSize: 13 }} data-testid="kb-notice-banner">
+          {kbNotice}
         </div>
       )}
 
@@ -541,7 +595,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
 
       {/* Document Chunks Modal */}
       {docMounted && cachedDoc && typeof document !== 'undefined' && createPortal(
-        <div className={`modal-backdrop ${docPhase}`} onClick={() => setActiveDoc(null)}>
+        <div className={`modal-backdrop ${docPhase}`} onClick={closeActiveDoc}>
           <div
             className={`modal-panel ${docPhase}`}
             role="dialog"
@@ -556,7 +610,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                 type="button"
                 className="hk-collapse-btn"
                 aria-label="关闭"
-                onClick={() => setActiveDoc(null)}
+                onClick={closeActiveDoc}
               >
                 ✕
               </button>
@@ -566,58 +620,115 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                 正在加载章节内容…
               </div>
             ) : (
-              <div key={cachedDoc.id} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {chunks.map((ch) => {
-                  const isFocused = focusChunkId === ch.id;
-                  const cleanedTitle = cleanSnippet(ch.chapter_title);
-                  const cleanedBody = cleanSnippet(ch.content);
+              <>
+                {chunks.length > 2 && (
+                  <div className="hk-input-clear-wrap" style={{ marginBottom: 12 }}>
+                    <input
+                      className="input"
+                      style={{ height: 36, borderRadius: 999, paddingLeft: 14, paddingRight: 32, fontSize: 12.5 }}
+                      placeholder={`在本篇 ${chunks.length} 个章节中筛选关键词…`}
+                      value={chunkFilter}
+                      onChange={(e) => setChunkFilter(e.target.value)}
+                      data-testid="kb-chunk-filter-input"
+                    />
+                    {chunkFilter && (
+                      <button
+                        type="button"
+                        className="hk-input-clear-btn"
+                        aria-label="清空章节筛选"
+                        onClick={() => setChunkFilter('')}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )}
+                {(() => {
+                  const kw = chunkFilter.trim().toLowerCase();
+                  const visibleChunks = kw
+                    ? chunks.filter(
+                        (ch) =>
+                          cleanSnippet(ch.chapter_title).toLowerCase().includes(kw) ||
+                          cleanSnippet(ch.content).toLowerCase().includes(kw)
+                      )
+                    : chunks;
+                  if (visibleChunks.length === 0) {
+                    return (
+                      <div className="card-compact hk-stage-swap" style={{ textAlign: 'center', padding: '22px 14px' }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)' }}>
+                          本篇中未找到包含「{chunkFilter.trim()}」的章节
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          style={{ marginTop: 10 }}
+                          onClick={() => setChunkFilter('')}
+                        >
+                          显示全部章节
+                        </button>
+                      </div>
+                    );
+                  }
                   return (
                     <div
-                      key={ch.id}
-                      ref={(el) => {
-                        chunkRefs.current[ch.id] = el;
-                      }}
-                      data-chunk-id={ch.id}
-                      className="card-compact"
-                      style={
-                        isFocused
-                          ? {
-                              borderColor: 'var(--accent)',
-                              background: 'var(--accent-soft)',
-                              borderLeft: '3px solid var(--accent)',
-                              transition: 'background-color 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo)',
-                            }
-                          : undefined
-                      }
+                      key={`${cachedDoc.id}-${Boolean(kw)}`}
+                      className="hk-stage-swap"
+                      style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
-                          <MathText text={cleanedTitle} inline />
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
-                          {onAskFromChunk && (
-                            <button
-                              type="button"
-                              className="btn btn-surface btn-sm"
-                              style={{ padding: '2px 9px', fontSize: 11.5 }}
-                              onClick={() => {
-                                setActiveDoc(null);
-                                onAskFromChunk(cachedDoc.title, cleanedTitle, cleanedBody);
-                              }}
-                            >
-                              围绕此节提问
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
-                        <MathText text={cleanedBody} />
-                      </div>
+                      {visibleChunks.map((ch) => {
+                        const isFocused = focusChunkId === ch.id;
+                        const cleanedTitle = cleanSnippet(ch.chapter_title);
+                        const cleanedBody = cleanSnippet(ch.content);
+                        return (
+                          <div
+                            key={ch.id}
+                            ref={(el) => {
+                              chunkRefs.current[ch.id] = el;
+                            }}
+                            data-chunk-id={ch.id}
+                            className="card-compact"
+                            style={
+                              isFocused
+                                ? {
+                                    borderColor: 'var(--accent)',
+                                    background: 'var(--accent-soft)',
+                                    borderLeft: '3px solid var(--accent)',
+                                    transition: 'background-color 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo)',
+                                  }
+                                : undefined
+                            }
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                              <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
+                                <MathText text={cleanedTitle} inline />
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
+                                {onAskFromChunk && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-surface btn-sm"
+                                    style={{ padding: '2px 9px', fontSize: 11.5 }}
+                                    onClick={() => {
+                                      closeActiveDoc();
+                                      onAskFromChunk(cachedDoc.title, cleanedTitle, cleanedBody);
+                                    }}
+                                  >
+                                    围绕此节提问
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+                              <MathText text={cleanedBody} />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   );
-                })}
-              </div>
+                })()}
+              </>
             )}
           </div>
         </div>,

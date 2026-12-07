@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
 import { ArtifactItem, LessonContent, LessonRecord, TeachingTransferPayload } from '../types';
-import { useAutoDismiss } from '../utils/motion';
+import { isAbortError, useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
@@ -103,6 +103,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [stageMsg, setStageMsg] = useState('');
   const [thinkingText, setThinkingText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const streamAbortRef = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState(false);
   const [rewritingKey, setRewritingKey] = useState<string | null>(null);
   const [rewriteTarget, setRewriteTarget] = useState<{ key: string; instruction: string } | null>(null);
@@ -112,6 +114,15 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const hasSelectedLessonRef = useRef(false);
   useAutoDismiss(saveToast, () => setSaveToast(''), 4000);
+  useAutoDismiss(stopNote, () => setStopNote(''), 3600);
+
+  useEffect(() => {
+    return () => {
+      const c = streamAbortRef.current;
+      streamAbortRef.current = null;
+      c?.abort();
+    };
+  }, []);
 
   const isDirty = useMemo(() => {
     if (!activeLesson || !draft) return false;
@@ -146,6 +157,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
         setLessons(res.lessons);
         const found = res.lessons.find((l) => l.id === externalLessonId);
         if (found) {
+          const prevCtrl = streamAbortRef.current;
+          streamAbortRef.current = null;
+          prevCtrl?.abort();
+          setIsStreaming(false);
+          setStopNote('');
           hasSelectedLessonRef.current = true;
           setActiveLesson(found);
           setDraft(found.content);
@@ -192,10 +208,17 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
   const handleGenerate = async () => {
     if (!topic.trim() || isStreaming) return;
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
     setIsStreaming(true);
     setStageMsg('正在生成教案…');
     setThinkingText('');
     setErrorMsg('');
+    setStopNote('');
     setSaveToast('');
 
     try {
@@ -212,9 +235,14 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           from_tutor_context: fromTutorCtx,
         },
         {
-          onStage: (_, msg) => setStageMsg(msg),
-          onThinking: (d) => setThinkingText((p) => p + d),
+          onStage: (_, msg) => {
+            if (streamAbortRef.current === controller) setStageMsg(msg);
+          },
+          onThinking: (d) => {
+            if (streamAbortRef.current === controller) setThinkingText((p) => p + d);
+          },
           onResult: (data) => {
+            if (streamAbortRef.current !== controller) return;
             hasSelectedLessonRef.current = true;
             setActiveLesson(data.lesson);
             setDraft(data.lesson.content);
@@ -224,13 +252,26 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             setViewMode('paper');
             onArtifactsChanged();
           },
-          onError: (msg) => setErrorMsg(msg),
-        }
+          onError: (msg) => {
+            if (streamAbortRef.current === controller) setErrorMsg(msg);
+          },
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '生成失败');
+      if (streamAbortRef.current === controller) {
+        if (isAbortError(err)) {
+          setErrorMsg('');
+          setStopNote('已停止本次教案生成，原有内容与左侧设定保持不变。');
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : '生成失败');
+        }
+      }
     } finally {
-      setIsStreaming(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -312,6 +353,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   }, [activeLesson?.id, viewMode]);
 
   const applySwitchLesson = (target: LessonRecord) => {
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    setIsStreaming(false);
+    setStopNote('');
     hasSelectedLessonRef.current = true;
     setActiveLesson(target);
     setDraft(target.content);
@@ -528,24 +574,43 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
         </div>
 
         <div className="pane-sticky-cta">
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: '100%', padding: '9px 14px' }}
-            onClick={handleGenerate}
-            disabled={isStreaming || !topic.trim()}
-            data-testid="btn-generate-lesson"
-          >
-            <IconLessonDoc size={15} />
-            {isStreaming ? '生成中…' : '生成教案'}
-          </button>
+          {isStreaming ? (
+            <button
+              type="button"
+              className="btn btn-danger-soft"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={() => streamAbortRef.current?.abort()}
+              data-testid="btn-stop-lesson"
+            >
+              ⏹ 停止生成
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={handleGenerate}
+              disabled={!topic.trim()}
+              data-testid="btn-generate-lesson"
+            >
+              <IconLessonDoc size={15} />
+              生成教案
+            </button>
+          )}
         </div>
       </div>
 
       {/* Right Stage: Authentic A4 Paper Folio View <-> Section Edit Mode */}
       <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 920 }}>
-          <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
+          <AgentStreamTrace
+            isStreaming={isStreaming}
+            stageMessage={stageMsg}
+            thinkingText={thinkingText}
+            errorMessage={errorMsg}
+            onStop={() => streamAbortRef.current?.abort()}
+            stopNote={stopNote}
+          />
 
           {!draft && loadingLessons && (
             <article className="paper-folio-sheet" style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 380 }}>
@@ -640,7 +705,14 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 </div>
               )}
 
-              <div key={`${activeLesson.id}-${viewMode}`} className="hk-stage-swap">
+              <div
+                key={`${activeLesson.id}-${viewMode}`}
+                className="hk-stage-swap"
+                style={{
+                  opacity: isStreaming ? 0.62 : 1,
+                  transition: 'opacity 180ms var(--ease-out-expo)',
+                }}
+              >
               {viewMode === 'paper' ? (
                 <article className="paper-folio-sheet" data-testid="lesson-paper-sheet">
                   {/* Formal Paper Header */}

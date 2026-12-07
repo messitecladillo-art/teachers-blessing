@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, resolveApiUrl, uploadSourceFile } from '../services/api';
-import { CourseLecture, CourseRecord, LectureMastery, SourceDocMeta } from '../types';
+import { CourseLecture, CourseRecord, LectureMastery, SourceChunkHit, SourceDocMeta } from '../types';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
 import { useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { cleanSnippet } from './HkKnowledgeBaseView';
 
 interface HkCourseSpaceViewProps {
   course: CourseRecord;
@@ -17,6 +19,8 @@ interface HkCourseSpaceViewProps {
   onOpenCalendar: () => void;
   onAskInstantHelp: (prompt: string) => void;
   onOpenLinkedTool: (kind: 'lesson' | 'ppt' | 'exam' | 'mindmap', id: string) => void;
+  onRefreshMaterials?: () => void;
+  onArtifactsChanged?: () => void;
 }
 
 const MASTERY_CYCLE: LectureMastery[] = ['unstarted', 'attempted', 'familiar', 'proficient', 'mastered'];
@@ -38,6 +42,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   onOpenCalendar,
   onAskInstantHelp,
   onOpenLinkedTool,
+  onRefreshMaterials,
+  onArtifactsChanged,
 }) => {
   const [leftTab, setLeftTab] = useState<'units' | 'materials' | 'practice'>('units');
   const [activeUnitIdx, setActiveUnitIdx] = useState<number>(course.units?.[0]?.unit_index || 1);
@@ -49,11 +55,20 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
   const [expandNote, setExpandNote] = useState('');
   const [expanding, setExpanding] = useState(false);
+  const [isExpandDrag, setIsExpandDrag] = useState(false);
   const [generatingCompanion, setGeneratingCompanion] = useState<'lesson' | 'ppt' | 'exam' | null>(null);
   const [notice, setNotice] = useState('');
   const [noticeSeq, setNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   useAutoDismiss(notice, () => setNotice(''), 3800, noticeSeq);
+
+  // Course Material Chapter Preview Modal state
+  const [previewDoc, setPreviewDoc] = useState<SourceDocMeta | null>(null);
+  const [cachedPreviewDoc, setCachedPreviewDoc] = useState<SourceDocMeta | null>(null);
+  const { mounted: previewDocMounted, phase: previewDocPhase } = useAnimatedPresence(Boolean(previewDoc));
+  const [previewChunks, setPreviewChunks] = useState<SourceChunkHit[]>([]);
+  const [loadingPreviewChunks, setLoadingPreviewChunks] = useState(false);
+  const previewReqRef = useRef(0);
 
   const pushNotice = (msg: string) => {
     setErrorMsg('');
@@ -73,12 +88,66 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   }, [quizLecture]);
 
   useEffect(() => {
+    const clearDrag = () => setIsExpandDrag(false);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, []);
+
+  const closeDocPreview = () => {
+    previewReqRef.current += 1;
+    setLoadingPreviewChunks(false);
+    setPreviewDoc(null);
+  };
+
+  useEffect(() => {
+    if (!previewDoc) return;
+    setCachedPreviewDoc(previewDoc);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeDocPreview();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [previewDoc]);
+
+  const handleOpenDocPreview = async (doc: SourceDocMeta) => {
+    const reqId = ++previewReqRef.current;
+    setPreviewDoc(doc);
+    setCachedPreviewDoc(doc);
+    setPreviewChunks([]);
+    setLoadingPreviewChunks(true);
+    try {
+      const res = await apiJson<{ chunks: SourceChunkHit[] }>(`/api/sources/${doc.id}/chunks`);
+      if (reqId !== previewReqRef.current) return;
+      setPreviewChunks(res.chunks || []);
+    } catch {
+      if (reqId !== previewReqRef.current) return;
+      setPreviewChunks([]);
+    } finally {
+      if (reqId === previewReqRef.current) {
+        setLoadingPreviewChunks(false);
+      }
+    }
+  };
+
+  useEffect(() => {
     if (!quizLecture) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setQuizLecture(null);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setQuizLecture(null);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [quizLecture]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -89,6 +158,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     setEditTitle(course.title);
     setEditDesc(course.description || '');
     setQuizLecture(null);
+    closeDocPreview();
     setQuizAnswers({});
     setQuizSubmitted(false);
     setNotice('');
@@ -124,10 +194,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     }
   };
 
-  const handleUploadExpand = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
+  const uploadExpandFile = async (f: File) => {
+    if (!f || expanding) return;
     setExpanding(true);
     setNotice('');
     setErrorMsg('');
@@ -139,6 +207,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       });
       if (res.course) {
         onCourseUpdated(res.course);
+        onRefreshMaterials?.();
         setActiveUnitIdx(res.course.units[res.course.units.length - 1]?.unit_index || 1);
         pushNotice(`已按《${up.filename}》自动扩充新单元讲次`);
       }
@@ -147,6 +216,13 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     } finally {
       setExpanding(false);
     }
+  };
+
+  const handleUploadExpand = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    await uploadExpandFile(f);
   };
 
   const handleNoteExpand = async () => {
@@ -206,6 +282,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       );
       if (res.course) {
         onCourseUpdated(res.course);
+        onArtifactsChanged?.();
         const label = kind === 'lesson' ? '配套教学教案' : kind === 'ppt' ? '同步演示课件' : '配套随堂测验卷';
         pushNotice(`已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`);
         const newExamId = res.course.linked_ids?.exam_id || res.linked_item?.id;
@@ -237,9 +314,11 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   };
 
   const handleSubmitQuickQuiz = async () => {
-    setQuizSubmitted(true);
     if (!quizLecture) return;
     const items = quizLecture.quiz_items || [];
+    const answered = items.filter((it) => Boolean(quizAnswers[it.id])).length;
+    if (answered === 0) return;
+    setQuizSubmitted(true);
     const correctCount = items.filter((it) => quizAnswers[it.id] === it.answer).length;
     const nextMastery: LectureMastery = correctCount === items.length && items.length > 0 ? 'mastered' : 'familiar';
     try {
@@ -266,9 +345,9 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       {/* LEFT PANEL (300px) */}
       <aside style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div>
-          <button type="button" className="hk-pill-control" onClick={onBack}>
-            <span>×</span>
-            <span>退出课程</span>
+          <button type="button" className="hk-pill-control" onClick={onBack} data-testid="course-space-back-btn">
+            <span>←</span>
+            <span>返回我的课程</span>
           </button>
         </div>
 
@@ -363,7 +442,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               value={editDesc}
               onChange={(e) => setEditDesc(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleSaveMeta();
                 }
@@ -546,12 +625,22 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               )}
 
               {materials.map((doc) => (
-                <div key={doc.id} className="card-compact" style={{ padding: '10px 12px' }}>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{doc.title}</div>
-                  <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    已拆分 {doc.chunk_count} 个章节段落
+                <button
+                  key={doc.id}
+                  type="button"
+                  className="hk-continue-card"
+                  style={{ padding: '10px 12px', textAlign: 'left', width: '100%' }}
+                  onClick={() => void handleOpenDocPreview(doc)}
+                  data-testid={`course-material-card-${doc.id}`}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>{doc.title}</div>
+                    <span style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}>查看章节 →</span>
                   </div>
-                </div>
+                  <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    已拆分 {doc.chunk_count} 个章节段落 · 点击浏览或提问
+                  </div>
+                </button>
               ))}
 
               {materials.length === 0 &&
@@ -608,9 +697,27 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {/* Upload Expand Drop Card */}
         <div
+          onDragOver={(e) => {
+            if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+            e.preventDefault();
+            if (!isExpandDrag) setIsExpandDrag(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsExpandDrag(false);
+            }
+          }}
+          onDrop={(e) => {
+            const hasFiles = Array.from(e.dataTransfer?.types || []).includes('Files');
+            setIsExpandDrag(false);
+            if (!hasFiles) return;
+            e.preventDefault();
+            const f = e.dataTransfer.files?.[0];
+            if (f) void uploadExpandFile(f);
+          }}
           style={{
-            background: 'var(--bg-elevated)',
-            border: '1px solid var(--border-hairline)',
+            background: isExpandDrag ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+            border: isExpandDrag ? '1.5px dashed var(--accent)' : '1px solid var(--border-hairline)',
             borderRadius: 18,
             padding: '14px 18px',
             boxShadow: 'var(--shadow-paper)',
@@ -619,7 +726,9 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: 14,
+            transition: 'background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
           }}
+          data-testid="course-expand-drop-card"
         >
           <div
             style={{ display: 'flex', alignItems: 'center', gap: 14, cursor: 'pointer', flex: '1 1 260px' }}
@@ -627,9 +736,11 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           >
             <HkUploadBadge size={52} />
             <div>
-              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>上传材料，扩展这门课程</div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: isExpandDrag ? 'var(--accent)' : 'var(--ink-primary)' }}>
+                {isExpandDrag ? '松开鼠标即可导入讲义并自动扩充课程单元' : '上传材料，扩展这门课程'}
+              </div>
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                点击上传讲义文档，或右侧输入想要补充的章节主题
+                点击或拖入讲义文档，也可在右侧直接输入想补充的专题讲次
               </div>
             </div>
           </div>
@@ -642,7 +753,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               value={expandNote}
               onChange={(e) => setExpandNote(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') handleNoteExpand();
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleNoteExpand();
+                }
               }}
             />
             <button
@@ -857,13 +971,118 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         )}
       </section>
 
+      {/* Course Material Chapter Preview Modal */}
+      {previewDocMounted && cachedPreviewDoc && typeof document !== 'undefined' && createPortal(
+        <div className={`modal-backdrop ${previewDocPhase}`} onClick={closeDocPreview}>
+          <div
+            className={`modal-panel ${previewDocPhase}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${cachedPreviewDoc.title} · 资料分章预览`}
+            style={{ maxWidth: 660 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
+              <div>
+                <span className="badge badge-info">课程参考资料</span>
+                <h2 style={{ margin: '6px 0 0', fontSize: 19 }}>{cachedPreviewDoc.title}</h2>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const docTitle = cachedPreviewDoc.title;
+                    closeDocPreview();
+                    onAskInstantHelp(`请结合课程《${course.title}》的参考资料《${docTitle}》帮我梳理核心脉络与易错反例。`);
+                  }}
+                >
+                  围绕此资料提问
+                </button>
+                <button type="button" className="hk-collapse-btn" aria-label="关闭资料预览" onClick={closeDocPreview}>
+                  ✕
+                </button>
+              </div>
+            </div>
+            {loadingPreviewChunks ? (
+              <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                正在读取资料章节…
+              </div>
+            ) : previewChunks.length === 0 ? (
+              <div style={{ padding: '20px 12px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                暂无分章摘录，可直接点击右上角「围绕此资料提问」深入交流。
+              </div>
+            ) : (
+              <div className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {previewChunks.map((ch) => {
+                  const cleanedTitle = cleanSnippet(ch.chapter_title);
+                  const cleanedBody = cleanSnippet(ch.content);
+                  return (
+                    <div key={ch.id} className="card-compact">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
+                          <MathText text={cleanedTitle} inline />
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            style={{ padding: '2px 9px', fontSize: 11.5 }}
+                            onClick={() => {
+                              closeDocPreview();
+                              onAskInstantHelp(
+                                `我在学习《${course.title}》参考资料《${cachedPreviewDoc.title}》的「${cleanedTitle}」，请帮我深入讲解：\n${cleanedBody.slice(0, 220)}`
+                              );
+                            }}
+                          >
+                            围绕此节提问
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
+                        <MathText text={cleanedBody} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* Inline Quick Quiz Modal */}
       {quizMounted && cachedQuizLecture && typeof document !== 'undefined' && createPortal(
         <div className={`modal-backdrop ${quizPhase}`} onClick={() => setQuizLecture(null)}>
-          <div className={`modal-panel ${quizPhase}`} style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={`modal-panel ${quizPhase}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`随堂微测 · ${cachedQuizLecture.title}`}
+            style={{ maxWidth: 620 }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !quizSubmitted) {
+                const answered = (cachedQuizLecture.quiz_items || []).filter((it) => Boolean(quizAnswers[it.id])).length;
+                if (answered > 0) {
+                  e.preventDefault();
+                  void handleSubmitQuickQuiz();
+                }
+              }
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div>
-                <span className="badge badge-info">随堂微测</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="badge badge-info">随堂微测</span>
+                  {cachedQuizLecture.quiz_items && cachedQuizLecture.quiz_items.length > 0 && (
+                    <span className="badge badge-neutral tabular-nums">
+                      已答 {cachedQuizLecture.quiz_items.filter((it) => Boolean(quizAnswers[it.id])).length} / {cachedQuizLecture.quiz_items.length} 题
+                    </span>
+                  )}
+                </div>
                 <h2 style={{ margin: '6px 0 0', fontSize: 19 }}>{cachedQuizLecture.title}</h2>
               </div>
               <button type="button" className="hk-collapse-btn" aria-label="关闭随堂微测" onClick={() => setQuizLecture(null)}>
@@ -877,6 +1096,18 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {quizSubmitted && (() => {
+                  const totalQ = cachedQuizLecture.quiz_items.length;
+                  const rightQ = cachedQuizLecture.quiz_items.filter((it) => quizAnswers[it.id] === it.answer).length;
+                  return (
+                    <div className={`${rightQ === totalQ ? 'callout-verified' : 'callout-warn'} hk-stage-swap tabular-nums`} style={{ fontSize: 13 }}>
+                      <strong>
+                        {rightQ === totalQ ? '🎉 全部答对！' : '已完成核对：'}共答对 {rightQ} / {totalQ} 题
+                      </strong>
+                      <span style={{ marginLeft: 8, color: 'var(--ink-secondary)' }}>已同步更新本讲学习掌握度</span>
+                    </div>
+                  );
+                })()}
                 {cachedQuizLecture.quiz_items.map((q, qi) => (
                   <div key={q.id} className="card-compact">
                     <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>
@@ -907,7 +1138,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                     </div>
                     {quizSubmitted && (
                       <div
-                        className={quizAnswers[q.id] === q.answer ? 'callout-verified' : 'callout-warn'}
+                        className={`${quizAnswers[q.id] === q.answer ? 'callout-verified' : 'callout-warn'} hk-stage-swap`}
                         style={{ marginTop: 10, fontSize: 12.5 }}
                       >
                         <strong>正确答案：{q.answer}</strong>
@@ -921,13 +1152,32 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                   {!quizSubmitted ? (
-                    <button type="button" className="btn btn-primary" onClick={handleSubmitQuickQuiz}>
-                      提交并更新掌握度
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={cachedQuizLecture.quiz_items.every((it) => !quizAnswers[it.id])}
+                      onClick={handleSubmitQuickQuiz}
+                    >
+                      {cachedQuizLecture.quiz_items.every((it) => !quizAnswers[it.id])
+                        ? '请先选择答案'
+                        : '提交并更新掌握度'}
                     </button>
                   ) : (
-                    <button type="button" className="btn btn-primary" onClick={() => setQuizLecture(null)}>
-                      完成练习
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-surface"
+                        onClick={() => {
+                          setQuizAnswers({});
+                          setQuizSubmitted(false);
+                        }}
+                      >
+                        再做一遍
+                      </button>
+                      <button type="button" className="btn btn-primary" onClick={() => setQuizLecture(null)}>
+                        完成练习
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

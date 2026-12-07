@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
-import { cleanUserFacingText, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
+import { cleanUserFacingText, isAbortError, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import {
   AgentLinkedItem,
   AgentToolTrace,
@@ -145,7 +145,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [examLoopItems, setExamLoopItems] = useState<AgentLinkedItem[]>([]);
   const examLoopAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => examLoopAbortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      const ec = examLoopAbortRef.current;
+      examLoopAbortRef.current = null;
+      ec?.abort();
+    },
+    []
+  );
 
   // Question Bank Mode state
   const [catalog, setCatalog] = useState<BankCatalog | null>(null);
@@ -174,6 +181,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [stageMsg, setStageMsg] = useState('');
   const [thinkingText, setThinkingText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const [replaceTargetIdx, setReplaceTargetIdx] = useState<number | null>(null);
   const [replaceInstruction, setReplaceInstruction] = useState('更换一道考查同一知识点但设问角度不同的新题');
@@ -187,6 +196,15 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const { value: animatedExamScore, pulsing: scorePulsing } = useAnimatedNumber(submissionResult?.score ?? 0, 520);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
+  useAutoDismiss(stopNote, () => setStopNote(''), 3600);
+
+  useEffect(() => {
+    return () => {
+      const c = streamAbortRef.current;
+      streamAbortRef.current = null;
+      c?.abort();
+    };
+  }, []);
 
   const isExamDirty = useMemo(() => {
     if (!activeExam || !savedExamJson) return false;
@@ -217,6 +235,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   };
 
   const hasSelectedExamRef = useRef(false);
+
+  const cancelActiveExamStream = () => {
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    setIsStreaming(false);
+    setStopNote('');
+  };
 
   const selectAndSnapshotExam = (target: ExamRecord, preserveCurrentAnswers = false) => {
     hasSelectedExamRef.current = true;
@@ -253,8 +279,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   }, [activeExam?.id, viewMode]);
 
   const resetExamAttemptState = (clearSavedStorage = false) => {
-    examLoopAbortRef.current?.abort();
+    const prevLoop = examLoopAbortRef.current;
     examLoopAbortRef.current = null;
+    prevLoop?.abort();
     setRunningExamLoop(false);
     setExamLoopStage('');
     setExamLoopTraces([]);
@@ -324,6 +351,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         setExams(exRes.exams);
         const found = exRes.exams.find((e) => e.id === externalExamId);
         if (found) {
+          cancelActiveExamStream();
           selectAndSnapshotExam(found);
           resetExamAttemptState();
           setErrorMsg('');
@@ -377,6 +405,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
   const handlePracticeWeakTopics = async () => {
     if (remediating) return;
+    cancelActiveExamStream();
     setRemediating(true);
     setErrorMsg('');
     try {
@@ -399,6 +428,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
   const handleRunExamDiagnosticLoop = async () => {
     if (!activeExam || !submissionResult || runningExamLoop) return;
+    const prevLoop = examLoopAbortRef.current;
+    examLoopAbortRef.current = null;
+    prevLoop?.abort();
     const controller = new AbortController();
     examLoopAbortRef.current = controller;
     setRunningExamLoop(true);
@@ -420,6 +452,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
           daily_minutes: 30,
         },
         (evt, data) => {
+          if (examLoopAbortRef.current !== controller) return;
           if (evt === 'stage') {
             setExamLoopStage(String(data.message || ''));
           } else if (evt === 'plan') {
@@ -447,16 +480,18 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
         controller.signal
       );
     } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        setExamLoopStage('已停止生成');
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : '考后巩固包生成失败');
+      if (examLoopAbortRef.current === controller) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          setExamLoopStage('已停止生成');
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : '考后巩固包生成失败');
+        }
       }
     } finally {
       if (examLoopAbortRef.current === controller) {
         examLoopAbortRef.current = null;
+        setRunningExamLoop(false);
       }
-      setRunningExamLoop(false);
     }
   };
 
@@ -507,6 +542,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const assembleFromBank = async (overrideDuration?: number) => {
     const dur = overrideDuration ?? bankDuration;
     if (assembling || !selectedTopics.length) return;
+    cancelActiveExamStream();
     setAssembling(true);
     setErrorMsg('');
     setToastMsg('');
@@ -555,10 +591,17 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
   const handleGenerate = async () => {
     if (!knowledgePoints.trim() || isStreaming) return;
+    const prevCtrl = streamAbortRef.current;
+    streamAbortRef.current = null;
+    prevCtrl?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
     setIsStreaming(true);
     setStageMsg('正在生成试题与解析…');
     setThinkingText('');
     setErrorMsg('');
+    setStopNote('');
     setToastMsg('');
     setBatchRecords([]);
 
@@ -575,22 +618,38 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
           question_count: questionCount,
         },
         {
-          onStage: (_, msg) => setStageMsg(msg),
+          onStage: (_, msg) => {
+            if (streamAbortRef.current === controller) setStageMsg(msg);
+          },
           onThinking: () => {},
           onResult: (data) => {
+            if (streamAbortRef.current !== controller) return;
             selectAndSnapshotExam(data.exam_record);
             resetExamAttemptState();
             setExams((prev) => [data.exam_record, ...prev]);
             setToastMsg('试卷生成完毕，已核对答案并生成可下载文件。');
             onArtifactsChanged();
           },
-          onError: (msg) => setErrorMsg(msg),
-        }
+          onError: (msg) => {
+            if (streamAbortRef.current === controller) setErrorMsg(msg);
+          },
+        },
+        controller.signal
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '组卷失败');
+      if (streamAbortRef.current === controller) {
+        if (isAbortError(err)) {
+          setErrorMsg('');
+          setStopNote('已停止本次组卷生成，当前试卷与设置保持不变。');
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : '组卷失败');
+        }
+      }
     } finally {
-      setIsStreaming(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -962,7 +1021,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   value={knowledgePoints}
                   onChange={(e) => setKnowledgePoints(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void handleGenerate();
                     }
@@ -1008,6 +1067,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       const target = pendingSwitchExam;
                       const ok = await handleSaveExam();
                       if (ok && target) {
+                        cancelActiveExamStream();
                         selectAndSnapshotExam(target);
                         setToastMsg('');
                         setErrorMsg('');
@@ -1021,6 +1081,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     type="button"
                     className="btn btn-danger-soft btn-sm"
                     onClick={() => {
+                      cancelActiveExamStream();
                       selectAndSnapshotExam(pendingSwitchExam);
                       setToastMsg('');
                       setErrorMsg('');
@@ -1052,6 +1113,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       setPendingSwitchExam(ex);
                       return;
                     }
+                    cancelActiveExamStream();
                     selectAndSnapshotExam(ex);
                     setToastMsg('');
                     setErrorMsg('');
@@ -1079,17 +1141,27 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
               <IconExamPaper size={15} />
               {assembling ? '组卷中…' : '从题库组卷'}
             </button>
+          ) : isStreaming ? (
+            <button
+              type="button"
+              className="btn btn-danger-soft"
+              style={{ width: '100%', padding: '9px 14px' }}
+              onClick={() => streamAbortRef.current?.abort()}
+              data-testid="btn-stop-exam"
+            >
+              ⏹ 停止生成
+            </button>
           ) : (
             <button
               type="button"
               className="btn btn-primary"
               style={{ width: '100%', padding: '9px 14px' }}
               onClick={handleGenerate}
-              disabled={isStreaming || !knowledgePoints.trim()}
+              disabled={!knowledgePoints.trim()}
               data-testid="btn-generate-exam"
             >
               <IconExamPaper size={15} />
-              {isStreaming ? '生成中…' : '生成试卷'}
+              生成试卷
             </button>
           )}
         </div>
@@ -1098,7 +1170,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       {/* Right Stage: Exam Paper Preview */}
       <div ref={stageRef} className="pane-stage">
         <div className="stage-inner" style={{ maxWidth: 920 }}>
-          <AgentStreamTrace isStreaming={isStreaming} stageMessage={stageMsg} thinkingText={thinkingText} errorMessage={errorMsg} />
+          <AgentStreamTrace
+            isStreaming={isStreaming}
+            stageMessage={stageMsg}
+            thinkingText={thinkingText}
+            errorMessage={errorMsg}
+            onStop={() => streamAbortRef.current?.abort()}
+            stopNote={stopNote}
+          />
 
           {!activeExam && loadingExams && (
             <article className="paper-folio-sheet" style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 380 }}>
@@ -1180,6 +1259,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               setPendingSwitchExam(rec);
                               return;
                             }
+                            cancelActiveExamStream();
                             selectAndSnapshotExam(rec);
                             setToastMsg('');
                             setErrorMsg('');
@@ -1259,7 +1339,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                 </div>
               )}
 
-              <div key={`${activeExam.id}-${viewMode}`} className="hk-stage-swap">
+              <div
+                key={`${activeExam.id}-${viewMode}`}
+                className="hk-stage-swap"
+                style={{
+                  opacity: isStreaming ? 0.62 : 1,
+                  transition: 'opacity 180ms var(--ease-out-expo)',
+                }}
+              >
               {viewMode === 'student' && (
                 <article className="paper-folio-sheet" data-testid="exam-student-sheet">
                   <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 10, letterSpacing: '0.08em' }}>

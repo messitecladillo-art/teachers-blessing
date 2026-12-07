@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CourseRecord, WeeklyTracker } from '../types';
 import { HkIcon } from '../components/HkAssets';
@@ -37,14 +37,21 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState('');
+  const [deleteNotice, setDeleteNotice] = useState('');
+  const [deleteNoticeSeq, setDeleteNoticeSeq] = useState(0);
+  const menuBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   useAutoDismiss(deleteError, () => setDeleteError(''), 4500);
+  useAutoDismiss(deleteNotice, () => setDeleteNotice(''), 3800, deleteNoticeSeq);
 
   useEffect(() => {
     if (!menuId) return;
+    const currentMenuId = menuId;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setMenuId(null);
         setConfirmDeleteId(null);
+        menuBtnRefs.current[currentMenuId]?.focus();
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -53,21 +60,24 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
       setMenuId(null);
       setConfirmDeleteId(null);
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('mousedown', onPointerDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [menuId]);
 
   const handleConfirmDelete = async (courseId: string) => {
+    const removedTitle = courses.find((c) => c.id === courseId)?.title || '所选课程';
     setDeletingId(courseId);
     setDeleteError('');
     try {
       await apiJson(`/api/courses/${courseId}`, { method: 'DELETE' });
       setConfirmDeleteId(null);
       setMenuId(null);
+      setDeleteNotice(`✓ 已从我的课程中移除《${removedTitle}》`);
+      setDeleteNoticeSeq((n) => n + 1);
       onCourseDeleted?.(courseId);
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : '删除课程失败，请稍后重试');
@@ -165,9 +175,15 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
         </div>
       )}
 
+      {deleteNotice && (
+        <div className="callout-verified hk-stage-swap" style={{ marginBottom: 16, fontSize: 13 }} data-testid="course-delete-notice">
+          {deleteNotice}
+        </div>
+      )}
+
       {/* 2-Column Perforated Ticket Cards + Weekly Card */}
       <div className="hk-courses-grid">
-        <div key={filter} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div key={`${filter}-${Boolean(query.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {visibleCourses.length === 0 ? (
             <div className="paper-folio" style={{ textAlign: 'center', padding: '42px 24px' }}>
               <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>
@@ -238,10 +254,15 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
+                          ref={(el) => {
+                            menuBtnRefs.current[c.id] = el;
+                          }}
                           type="button"
                           className="hk-circle-btn"
                           style={{ width: 28, height: 28, fontSize: 13 }}
                           aria-label="更多操作"
+                          aria-haspopup="menu"
+                          aria-expanded={menuId === c.id}
                           onClick={() => {
                             setConfirmDeleteId(null);
                             setMenuId((id) => (id === c.id ? null : c.id));
