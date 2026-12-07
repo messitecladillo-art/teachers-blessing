@@ -520,10 +520,10 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                       </span>
                     </div>
                     <div className="serif-heading" style={{ fontSize: 17, fontWeight: 700, marginTop: 6, color: 'var(--ink-primary)' }}>
-                      <MathText inline text={it.title} />
+                      <MathText inline text={it.title} highlightQuery={debouncedQuery || query} />
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.5 }}>
-                      <MathText inline text={it.description} />
+                      <MathText inline text={it.description} highlightQuery={debouncedQuery || query} />
                     </div>
                   </div>
                 </div>

@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
-import { CheatsheetData, CourseRecord } from '../types';
+import { CheatsheetData, CheatsheetSection, CourseRecord } from '../types';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { HkIcon } from '../components/HkAssets';
-import { smoothScrollBehavior } from '../utils/motion';
+import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
 
 interface HkCheatsheetViewProps {
@@ -18,6 +18,7 @@ interface HkCheatsheetViewProps {
   onCourseUpdated?: (c: CourseRecord) => void;
   onPracticeSheet?: (subject: string, gradeLevel: string, prompt: string) => void;
   onExportToPpt?: (title: string, subject: string, gradeLevel: string, material: string) => void;
+  onExportToLesson?: (title: string, subject: string, gradeLevel: string, material: string) => void;
 }
 
 const DEFAULT_CHEATSHEET = (topic: string): CheatsheetData => ({
@@ -99,6 +100,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   onCourseUpdated,
   onPracticeSheet,
   onExportToPpt,
+  onExportToLesson,
 }) => {
   const [selectedCourse, setSelectedCourse] = useState<CourseRecord | null>(course);
   const [data, setData] = useState<CheatsheetData>(() => {
@@ -130,6 +132,12 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [flashSecIdx, setFlashSecIdx] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [editingSecIdx, setEditingSecIdx] = useState<number | null>(null);
+  const [secDraft, setSecDraft] = useState<CheatsheetSection | null>(null);
+  const [savingSec, setSavingSec] = useState(false);
+  const [saveNotice, setSaveNotice] = useState('');
+  const [saveNoticeSeq, setSaveNoticeSeq] = useState(0);
+  useAutoDismiss(saveNotice, () => setSaveNotice(''), 3400, saveNoticeSeq);
   const reqIdRef = useRef(0);
   const secRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const unitTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -168,9 +176,108 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
     [filteredSections]
   );
 
-  const handleSafePrint = () => {
+  const beginEditSection = (origIdx: number, sec: CheatsheetSection) => {
+    setErrorMsg('');
+    setEditingSecIdx(origIdx);
+    setSecDraft({
+      title: sec.title || '',
+      badge: sec.badge || '',
+      items: (sec.items || []).map((it) => ({ ...it })),
+    });
+  };
+
+  const handleSaveSectionEdit = async (origIdx: number): Promise<boolean> => {
+    if (!secDraft || savingSec) return false;
+    const reqId = reqIdRef.current;
+    const targetCourse = selectedCourse;
+    const cleanItems = (secDraft.items || [])
+      .map((it) => ({
+        term: (it.term || '').trim() || '核心要点',
+        formula_or_rule: (it.formula_or_rule || '').trim() || (it.term || '').trim(),
+        highlight_color: it.highlight_color || 'none',
+        trap_note: (it.trap_note || '').trim(),
+      }))
+      .filter((it) => Boolean(it.term && it.formula_or_rule));
+    if (!cleanItems.length) {
+      setErrorMsg('本节至少需保留一条有效要点');
+      return false;
+    }
+    const cleanSec: CheatsheetSection = {
+      title: (secDraft.title || '').trim() || `重点板块 ${origIdx + 1}`,
+      badge: (secDraft.badge || '').trim(),
+      items: cleanItems,
+    };
+    const nextSections = (data.sections || []).map((s, idx) => (idx === origIdx ? cleanSec : s));
+    const nextData: CheatsheetData = { ...data, sections: nextSections };
+
+    if (targetCourse && focusUnit === null) {
+      setSavingSec(true);
+      setErrorMsg('');
+      try {
+        const res = await apiJson<{ cheatsheet?: CheatsheetData; course?: CourseRecord }>(
+          `/api/courses/${targetCourse.id}/cheatsheet`,
+          {
+            method: 'PUT',
+            body: JSON.stringify({ cheatsheet: nextData }),
+          }
+        );
+        if (reqId !== reqIdRef.current) return false;
+        const savedCs = hasSections(res.cheatsheet) ? res.cheatsheet : nextData;
+        setData(savedCs);
+        const updatedCourse = res.course || { ...targetCourse, cheatsheet: savedCs };
+        setSelectedCourse(updatedCourse);
+        onCourseUpdated?.(updatedCourse);
+        setEditingSecIdx(null);
+        setSecDraft(null);
+        setSaveNotice(`✓ 已保存「${cleanSec.title}」修改并同步至课程速查表`);
+        setSaveNoticeSeq((n) => n + 1);
+        return true;
+      } catch (err) {
+        if (reqId === reqIdRef.current) {
+          setErrorMsg(err instanceof Error ? err.message : '保存速查表修改失败，请稍后重试');
+        }
+        return false;
+      } finally {
+        if (reqId === reqIdRef.current) {
+          setSavingSec(false);
+        }
+      }
+    }
+
+    setData(nextData);
+    setEditingSecIdx(null);
+    setSecDraft(null);
+    setSaveNotice(`✓ 已更新「${cleanSec.title}」要点内容`);
+    setSaveNoticeSeq((n) => n + 1);
+    return true;
+  };
+
+  useEffect(() => {
+    if (editingSecIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSaveSectionEdit(editingSecIdx);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingSecIdx, secDraft, savingSec]);
+
+  const handleSafePrint = async () => {
+    let changedDom = false;
+    if (editingSecIdx !== null && secDraft) {
+      const ok = await handleSaveSectionEdit(editingSecIdx);
+      if (!ok) return;
+      changedDom = true;
+    }
     if (filterQuery.trim() && filteredSections.length === 0) {
       setFilterQuery('');
+      changedDom = true;
+    }
+    if (changedDom) {
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
           window.print();
@@ -187,6 +294,8 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
     setSelectedCourse(course);
     setFocusUnit(null);
     setFilterQuery('');
+    setEditingSecIdx(null);
+    setSecDraft(null);
     setErrorMsg('');
     if (hasSections(initialData)) {
       setData(initialData);
@@ -276,6 +385,8 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
 
   const handleSelectUnitPill = (unitIdx: number | null) => {
     setFocusUnit(unitIdx);
+    setEditingSecIdx(null);
+    setSecDraft(null);
     setErrorMsg('');
     if (!selectedCourse) return;
     if (unitIdx === null && hasSections(selectedCourse.cheatsheet)) {
@@ -292,6 +403,8 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
     reqIdRef.current += 1;
     setGenerating(false);
     setFocusUnit(null);
+    setEditingSecIdx(null);
+    setSecDraft(null);
     setErrorMsg('');
     if (!cid) {
       setSelectedCourse(null);
@@ -324,7 +437,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               className="select"
               aria-label="切换速查表课程"
               data-testid="cheatsheet-course-select"
-              disabled={generating}
+              disabled={generating || savingSec}
               style={{ width: 210, height: 34, borderRadius: 999, padding: '0 12px', fontSize: 12.5 }}
               value={selectedCourse?.id || ''}
               onChange={handleCourseChange}
@@ -441,6 +554,24 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               🎯 自测本页考点
             </button>
           )}
+          {onExportToLesson && (
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              onClick={() => {
+                const cleanTitle = (data.title || topicInput || '重点速查').replace(/\s*·\s*.*$/, '').trim();
+                onExportToLesson(
+                  cleanTitle,
+                  selectedCourse?.subject || '高中数学',
+                  selectedCourse?.grade_level || '高二年级',
+                  formatCheatsheetMarkdown(data)
+                );
+              }}
+              data-testid="btn-cs-to-lesson"
+            >
+              📄 转为教案
+            </button>
+          )}
           {onExportToPpt && (
             <button
               type="button"
@@ -510,7 +641,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               {speakingSheet ? '⏹ 停止朗读' : '🔊 语音串讲'}
             </button>
           )}
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleSafePrint} data-testid="cheatsheet-print-btn">
+          <button type="button" className="btn btn-primary btn-sm" disabled={savingSec} onClick={() => void handleSafePrint()} data-testid="cheatsheet-print-btn">
             打印 / 导出 PDF
           </button>
         </div>
@@ -536,6 +667,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             ref={(el) => { unitTabRefs.current.all = el; }}
             type="button"
             role="tab"
+            disabled={generating || savingSec}
             aria-selected={focusUnit === null}
             aria-busy={generating && focusUnit === null}
             tabIndex={focusUnit === null ? 0 : -1}
@@ -551,6 +683,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               ref={(el) => { unitTabRefs.current[String(u.unit_index)] = el; }}
               type="button"
               role="tab"
+              disabled={generating || savingSec}
               aria-selected={focusUnit === u.unit_index}
               aria-busy={generating && focusUnit === u.unit_index}
               tabIndex={focusUnit === u.unit_index ? 0 : -1}
@@ -600,6 +733,11 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
           {errorMsg}
         </div>
       )}
+      {saveNotice && (
+        <div className="callout-verified no-print hk-stage-swap" style={{ marginBottom: 14, fontSize: 13 }} data-testid="cheatsheet-save-notice">
+          {saveNotice}
+        </div>
+      )}
 
       <div
         key={`${selectedCourse?.id || 'custom'}-${focusUnit ?? 'all'}-${sheetRevision}`}
@@ -629,14 +767,47 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
         </div>
 
         {filteredSections.length === 0 ? (
-          <div className="hk-stage-swap no-print" style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)', marginBottom: 8 }}>
-              本页未找到包含「{filterQuery.trim()}」的公式或要点
+          <>
+            <div className="hk-stage-swap no-print" style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)', marginBottom: 8 }}>
+                本页未找到包含「{filterQuery.trim()}」的公式或要点
+              </div>
+              <button type="button" className="btn btn-surface btn-sm" onClick={() => setFilterQuery('')}>
+                清空页内查找
+              </button>
             </div>
-            <button type="button" className="btn btn-surface btn-sm" onClick={() => setFilterQuery('')}>
-              清空页内查找
-            </button>
-          </div>
+            <div className="only-print">
+              <div className="hk-cheatsheet-cols" data-cols={cols}>
+                {(data.sections || []).map((sec, sIdx) => (
+                  <div key={sIdx} className="hk-cheatsheet-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--border-hairline)', paddingBottom: 8, marginBottom: 10 }}>
+                      <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>
+                        <MathText text={sec.title} inline />
+                      </strong>
+                      {sec.badge && <span className="badge badge-info">{sec.badge}</span>}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {(sec.items || []).map((it, iIdx) => (
+                        <div key={iIdx} style={{ fontSize: 13 }}>
+                          <div style={{ display: 'inline-block', fontWeight: 700, marginBottom: 4, padding: '1px 6px', borderRadius: 5, background: 'var(--bg-muted)' }}>
+                            <MathText text={it.term} inline />
+                          </div>
+                          <div style={{ color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                            <MathText text={it.formula_or_rule} />
+                          </div>
+                          {it.trap_note && (
+                            <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>
+                              注意：<MathText text={it.trap_note} inline />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
         ) : (
         <div key={Boolean(filterQuery.trim()) ? 'filtered' : 'all'} className="hk-cheatsheet-cols hk-stage-swap" data-cols={cols}>
           {filteredSections.map(({ sec, origIdx }) => (
@@ -653,6 +824,17 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
                 </strong>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   {sec.badge && <span className="badge badge-info">{sec.badge}</span>}
+                  {!filterQuery.trim() && editingSecIdx !== origIdx && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm no-print"
+                      style={{ padding: '2px 7px', fontSize: 11.5 }}
+                      onClick={() => beginEditSection(origIdx, data.sections[origIdx] || sec)}
+                      data-testid={`btn-edit-cs-sec-${origIdx}`}
+                    >
+                      ✎ 编辑
+                    </button>
+                  )}
                   <span className="no-print">
                     <CopyActionBtn
                       compact
@@ -664,8 +846,177 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {(sec.items || []).map((it, iIdx) => (
+              {editingSecIdx === origIdx && secDraft ? (
+                <div
+                  className="no-print hk-stage-swap"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingSecIdx(null);
+                      setSecDraft(null);
+                    }
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input
+                      className="input"
+                      style={{ flex: '1 1 140px', height: 30, fontSize: 12.5, fontWeight: 700 }}
+                      placeholder="板块标题"
+                      value={secDraft.title}
+                      onChange={(e) => setSecDraft({ ...secDraft, title: e.target.value })}
+                      data-testid={`cs-sec-title-input-${origIdx}`}
+                    />
+                    <input
+                      className="input"
+                      style={{ width: 96, height: 30, fontSize: 12 }}
+                      placeholder="分类标签"
+                      value={secDraft.badge}
+                      onChange={(e) => setSecDraft({ ...secDraft, badge: e.target.value })}
+                      data-testid={`cs-sec-badge-input-${origIdx}`}
+                    />
+                  </div>
+                  {(secDraft.items || []).map((draftItem, itemIdx) => (
+                    <div
+                      key={itemIdx}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'var(--bg-subtle)',
+                        border: '1px solid var(--border-hairline)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          className="input"
+                          style={{ flex: 1, height: 28, fontSize: 12, fontWeight: 700 }}
+                          placeholder="概念 / 定理名"
+                          value={draftItem.term}
+                          onChange={(e) => {
+                            const nextItems = secDraft.items.map((x, k) =>
+                              k === itemIdx ? { ...x, term: e.target.value } : x
+                            );
+                            setSecDraft({ ...secDraft, items: nextItems });
+                          }}
+                          data-testid={`cs-item-term-${origIdx}-${itemIdx}`}
+                        />
+                        <select
+                          className="select"
+                          style={{ width: 88, height: 28, fontSize: 11.5, padding: '0 4px' }}
+                          aria-label="高亮样式"
+                          value={draftItem.highlight_color}
+                          onChange={(e) => {
+                            const nextColor = e.target.value as 'blue' | 'yellow' | 'none';
+                            const nextItems = secDraft.items.map((x, k) =>
+                              k === itemIdx ? { ...x, highlight_color: nextColor } : x
+                            );
+                            setSecDraft({ ...secDraft, items: nextItems });
+                          }}
+                        >
+                          <option value="blue">蓝色重点</option>
+                          <option value="yellow">黄色警示</option>
+                          <option value="none">常规底色</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '1px 6px', fontSize: 12, color: 'var(--seal)' }}
+                          disabled={secDraft.items.length <= 1}
+                          title="移除此条要点"
+                          onClick={() => {
+                            if (secDraft.items.length <= 1) return;
+                            setSecDraft({
+                              ...secDraft,
+                              items: secDraft.items.filter((_, k) => k !== itemIdx),
+                            });
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <textarea
+                        className="textarea"
+                        rows={2}
+                        style={{ fontSize: 12, padding: '5px 8px', minHeight: 48 }}
+                        placeholder="核心公式或判定规则（支持 $...$ 数学公式）"
+                        value={draftItem.formula_or_rule}
+                        onChange={(e) => {
+                          const nextItems = secDraft.items.map((x, k) =>
+                            k === itemIdx ? { ...x, formula_or_rule: e.target.value } : x
+                          );
+                          setSecDraft({ ...secDraft, items: nextItems });
+                        }}
+                        data-testid={`cs-item-rule-${origIdx}-${itemIdx}`}
+                      />
+                      <input
+                        className="input"
+                        style={{ height: 27, fontSize: 11.5 }}
+                        placeholder="易错提示 / 反例边界（选填）"
+                        value={draftItem.trap_note}
+                        onChange={(e) => {
+                          const nextItems = secDraft.items.map((x, k) =>
+                            k === itemIdx ? { ...x, trap_note: e.target.value } : x
+                          );
+                          setSecDraft({ ...secDraft, items: nextItems });
+                        }}
+                      />
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      style={{ fontSize: 11.5, padding: '2px 9px' }}
+                      onClick={() =>
+                        setSecDraft({
+                          ...secDraft,
+                          items: [
+                            ...secDraft.items,
+                            { term: '', formula_or_rule: '', highlight_color: 'blue', trap_note: '' },
+                          ],
+                        })
+                      }
+                      data-testid={`btn-cs-add-item-${origIdx}`}
+                    >
+                      + 新增要点
+                    </button>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ fontSize: 11.5, padding: '2px 10px' }}
+                        disabled={savingSec}
+                        onClick={() => void handleSaveSectionEdit(origIdx)}
+                        data-testid={`btn-save-cs-sec-${origIdx}`}
+                      >
+                        {savingSec ? '保存中…' : '保存 (Ctrl+S)'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ fontSize: 11.5, padding: '2px 8px' }}
+                        disabled={savingSec}
+                        onClick={() => {
+                          setEditingSecIdx(null);
+                          setSecDraft(null);
+                        }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              <div
+                className={editingSecIdx === origIdx && secDraft ? 'only-print' : undefined}
+                style={{ display: editingSecIdx === origIdx && secDraft ? undefined : 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                {((editingSecIdx === origIdx && secDraft ? secDraft.items : sec.items) || []).map((it, iIdx) => (
                   <div key={iIdx} style={{ fontSize: 13 }}>
                     <div
                       className={it.highlight_color === 'yellow' ? 'hk-cs-term-yellow' : undefined}

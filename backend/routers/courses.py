@@ -612,7 +612,14 @@ class CraftCourseReq(BaseModel):
 
 
 class GenerateCompanionReq(BaseModel):
-    kind: str  # lesson | ppt | exam
+    kind: str  # lesson | ppt | exam | mindmap
+
+
+class CheatsheetUpdateReq(BaseModel):
+    title: str = ""
+    subtitle: str = ""
+    sections: list[dict[str, Any]] = []
+    cheatsheet: dict[str, Any] | None = None
 
 
 class LectureTTSReq(BaseModel):
@@ -2560,6 +2567,8 @@ async def whiteboard_lecture_agent_assist_stream(
                     linked_ids["ppt_artifact_id"] = art_id
                 elif kind == "exam" and art_id:
                     linked_ids["exam_artifact_id"] = art_id
+                elif kind == "mindmap" and art_id:
+                    linked_ids["mindmap_artifact_id"] = art_id
 
             summary_lines = "；".join(t["summary"] for t in traces if t.get("summary"))
             reply_content = (
@@ -2893,7 +2902,7 @@ async def whiteboard_lecture_tts(course_id: str, lecture_id: str, req: LectureTT
 @router.post("/{course_id}/generate-companion")
 async def generate_course_companion(course_id: str, req: GenerateCompanionReq) -> dict[str, Any]:
     kind = (req.kind or "").strip().lower()
-    if kind not in ("lesson", "ppt", "exam"):
+    if kind not in ("lesson", "ppt", "exam", "mindmap"):
         raise HTTPException(status_code=400, detail="不支持的配套资源类型")
 
     with get_conn() as conn:
@@ -2904,6 +2913,7 @@ async def generate_course_companion(course_id: str, req: GenerateCompanionReq) -
 
     from engines.agent_tools import (
         tool_assemble_exam,
+        tool_create_mindmap,
         tool_create_or_edit_lesson,
         tool_create_or_edit_slides,
     )
@@ -2931,6 +2941,12 @@ async def generate_course_companion(course_id: str, req: GenerateCompanionReq) -
             ctx,
         )
         key_id, key_art = "deck_id", "ppt_artifact_id"
+    elif kind == "mindmap":
+        tool_res = await tool_create_mindmap(
+            {"topic": course["title"], "subject": course["subject"]},
+            ctx,
+        )
+        key_id, key_art = "mindmap_id", "mindmap_artifact_id"
     else:
         tool_res = await tool_assemble_exam(
             {"knowledge_points": course["title"], "subject": course["subject"], "grade_level": course["grade_level"], "count": 5},
@@ -3120,6 +3136,77 @@ async def regenerate_course_cheatsheet(course_id: str, req: CheatsheetReq) -> di
             (json.dumps(cs_obj, ensure_ascii=False), time.time(), course_id),
         )
     return {"ok": True, "cheatsheet": cs_obj}
+
+
+@router.put("/{course_id}/cheatsheet")
+async def save_course_cheatsheet(course_id: str, req: CheatsheetUpdateReq) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="课程不存在")
+    course = _row_to_course(row)
+
+    payload = req.cheatsheet if isinstance(req.cheatsheet, dict) else {
+        "title": req.title,
+        "subtitle": req.subtitle,
+        "sections": req.sections,
+    }
+    raw_sections = payload.get("sections")
+    if not isinstance(raw_sections, list) or len(raw_sections) == 0:
+        raise HTTPException(status_code=400, detail="速查表至少需要包含一个章节板块")
+
+    existing_cs = course.get("cheatsheet") or {}
+    clean_sections: list[dict[str, Any]] = []
+    for s_idx, sec in enumerate(raw_sections[:12]):
+        if not isinstance(sec, dict):
+            continue
+        sec_title = str(sec.get("title") or "").strip()[:48] or f"重点板块 {s_idx + 1}"
+        sec_badge = str(sec.get("badge") or "").strip()[:20]
+        clean_items: list[dict[str, str]] = []
+        for it in (sec.get("items") or [])[:20]:
+            if not isinstance(it, dict):
+                continue
+            term = str(it.get("term") or "").strip()[:60]
+            rule = str(it.get("formula_or_rule") or "").strip()[:600]
+            if not term and not rule:
+                continue
+            hl = str(it.get("highlight_color") or "none").strip().lower()
+            if hl not in ("blue", "yellow", "none"):
+                hl = "none"
+            trap = str(it.get("trap_note") or "").strip()[:240]
+            clean_items.append(
+                {
+                    "term": term or "核心要点",
+                    "formula_or_rule": rule or term,
+                    "highlight_color": hl,
+                    "trap_note": trap,
+                }
+            )
+        if clean_items:
+            clean_sections.append(
+                {
+                    "title": sec_title,
+                    "badge": sec_badge,
+                    "items": clean_items,
+                }
+            )
+
+    if not clean_sections:
+        raise HTTPException(status_code=400, detail="速查表至少需保留一个有效要点")
+
+    cs_obj = {
+        "title": str(payload.get("title") or existing_cs.get("title") or f"{course['title']} · 高密度速查表").strip()[:80],
+        "subtitle": str(payload.get("subtitle") or existing_cs.get("subtitle") or "重点公式、判定流程与常见误区对比").strip()[:120],
+        "sections": clean_sections,
+    }
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE courses SET cheatsheet_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(cs_obj, ensure_ascii=False), time.time(), course_id),
+        )
+        updated = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+    log_telemetry("course", "cheatsheet_update", verified_ok=True, meta={"course_id": course_id})
+    return {"ok": True, "cheatsheet": cs_obj, "course": _row_to_course(updated)}
 
 
 @router.post("/cheatsheet-custom")

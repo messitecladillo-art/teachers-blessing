@@ -1639,6 +1639,143 @@ def test_v89_xlsx_sheet_parser() -> None:
         assert gbk_resp.json()["row_count"] == 1
 
 
+def test_v90_companion_mindmap_cheatsheet_and_source_rename() -> None:
+    import time as _time
+    from core.database import get_conn
+    from engines.knowledge_index import index_markdown_document
+
+    with TestClient(app) as client:
+        # 1. Source document rename updates both source_documents.title & source_chunks.doc_title
+        tmp_doc_id = "src_tmp_v90_rename"
+        index_markdown_document(
+            doc_id=tmp_doc_id,
+            filename="导数专题讲义.md",
+            title="原始讲义标题",
+            markdown_text=(
+                "# 第一章 导数与切线\n"
+                "函数在某点处的切线斜率等于函数在该点的导数值，求解前须先标明定义域并核对切点是否在曲线上。\n\n"
+                "# 第二章 极值判据\n"
+                "可导函数在驻点处两侧导数必须异号才能取得极值，诸如三次函数在原点导数为零但不变号则无极值。"
+            ),
+        )
+        try:
+            bad_ren = client.patch(f"/api/sources/{tmp_doc_id}", json={"title": "   "})
+            assert bad_ren.status_code == 400
+
+            ren_resp = client.patch(f"/api/sources/{tmp_doc_id}", json={"title": "高二导数精编讲义"})
+            assert ren_resp.status_code == 200
+            assert ren_resp.json()["document"]["title"] == "高二导数精编讲义"
+
+            chunks = client.get(f"/api/sources/{tmp_doc_id}/chunks").json()["chunks"]
+            assert len(chunks) >= 2
+            assert all(c["doc_title"] == "高二导数精编讲义" for c in chunks)
+
+            # Bind tmp_doc_id to a temporary course and verify DELETE /api/sources unlinks source_doc_ids
+            tmp_src_crs = "crs_tmp_v90_src_unlink"
+            now_src = _time.time()
+            with get_conn() as conn:
+                conn.execute(
+                    "INSERT INTO courses (id, title, subject, grade_level, units_json, linked_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        tmp_src_crs,
+                        "讲义解绑测试课程",
+                        "高中数学",
+                        "高二年级",
+                        "[]",
+                        json.dumps({"source_doc_ids": [tmp_doc_id]}),
+                        now_src,
+                        now_src,
+                    ),
+                )
+            try:
+                assert client.delete(f"/api/sources/{tmp_doc_id}").status_code == 200
+                crs_src_after = client.get(f"/api/courses/{tmp_src_crs}").json()["course"]
+                assert crs_src_after["linked_ids"].get("source_doc_ids") == []
+            finally:
+                client.delete(f"/api/courses/{tmp_src_crs}")
+        finally:
+            client.delete(f"/api/sources/{tmp_doc_id}")
+
+        # 2. Course cheatsheet PUT persists edited sections & companion mindmap generates + unlinks cleanly
+        tmp_crs_id = "crs_tmp_v90_companion_cs"
+        now = _time.time()
+        with get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO courses (id, title, subject, grade_level, description, units_json, cheatsheet_json, linked_ids_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tmp_crs_id,
+                    "导数与极值专题",
+                    "高中数学",
+                    "高二年级",
+                    "围绕导数符号与极值反例展开。",
+                    json.dumps([{"unit_index": 1, "title": "切线与单调性", "summary": "定义域先行与导数判号", "lectures": []}], ensure_ascii=False),
+                    "{}",
+                    "{}",
+                    now,
+                    now,
+                ),
+            )
+        created_mm_id = ""
+        try:
+            # Empty sections rejected with 400
+            bad_cs = client.put(f"/api/courses/{tmp_crs_id}/cheatsheet", json={"sections": []})
+            assert bad_cs.status_code == 400
+
+            saved_cs = client.put(
+                f"/api/courses/{tmp_crs_id}/cheatsheet",
+                json={
+                    "cheatsheet": {
+                        "title": "导数极值 · 一页速查",
+                        "subtitle": "核心公式与反例警示",
+                        "sections": [
+                            {
+                                "title": "单调性判据",
+                                "badge": "核心定理",
+                                "items": [
+                                    {
+                                        "term": "严格递增条件",
+                                        "formula_or_rule": "区间内 $f'(x) \\ge 0$ 且仅在离散点取零",
+                                        "highlight_color": "blue",
+                                        "trap_note": "多段单调区间切勿用并集符号连接",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                },
+            )
+            assert saved_cs.status_code == 200
+            cs_body = saved_cs.json()
+            assert cs_body["ok"] is True
+            assert cs_body["cheatsheet"]["sections"][0]["items"][0]["term"] == "严格递增条件"
+            assert cs_body["course"]["cheatsheet"]["title"] == "导数极值 · 一页速查"
+
+            # Generate mindmap companion for course
+            mm_comp = client.post(f"/api/courses/{tmp_crs_id}/generate-companion", json={"kind": "mindmap"})
+            assert mm_comp.status_code == 200
+            comp_data = mm_comp.json()
+            assert comp_data["ok"] is True
+            assert comp_data["kind"] == "mindmap"
+            created_mm_id = comp_data["course"]["linked_ids"].get("mindmap_id", "")
+            assert created_mm_id
+            assert comp_data["course"]["linked_ids"].get("mindmap_artifact_id")
+
+            # Deleting the mindmap unlinks both mindmap_id and mindmap_artifact_id from course
+            del_mm = client.delete(f"/api/mindmap/{created_mm_id}")
+            assert del_mm.status_code == 200
+            created_mm_id = ""
+            crs_after = client.get(f"/api/courses/{tmp_crs_id}").json()["course"]
+            assert crs_after["linked_ids"] == {}
+        finally:
+            if created_mm_id:
+                client.delete(f"/api/mindmap/{created_mm_id}")
+            client.delete(f"/api/courses/{tmp_crs_id}")
+
+
+
 
 
 

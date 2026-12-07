@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, uploadSourceFile } from '../services/api';
 import { SourceChunkHit, SourceDocMeta } from '../types';
@@ -6,12 +6,15 @@ import { HkIcon } from '../components/HkAssets';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 
 interface HkKnowledgeBaseViewProps {
   externalDocId?: string | null;
   onConsumeExternalDoc?: () => void;
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
   onAskFromChunk?: (docTitle: string, chapterTitle: string, snippet: string) => void;
+  onTransferDocToTeach?: (target: 'lesson' | 'ppt', doc: SourceDocMeta, snippet: string) => void;
+  onSourcesChanged?: () => void;
 }
 
 const MATH_TOKEN_RE =
@@ -158,6 +161,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   onConsumeExternalDoc,
   onBuildCourseFromDoc,
   onAskFromChunk,
+  onTransferDocToTeach,
+  onSourcesChanged,
 }) => {
   const [docs, setDocs] = useState<SourceDocMeta[]>([]);
   const [docsLoaded, setDocsLoaded] = useState(false);
@@ -182,6 +187,12 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   const [kbNotice, setKbNotice] = useState('');
   const [kbNoticeSeq, setKbNoticeSeq] = useState(0);
   const [chunkFilter, setChunkFilter] = useState('');
+  const [docSort, setDocSort] = useState<'newest' | 'chunks' | 'chars'>('newest');
+  const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+  const [speakingChunkId, setSpeakingChunkId] = useState<string | null>(null);
+  const [transferringKey, setTransferringKey] = useState<string | null>(null);
   useAutoDismiss(kbNotice, () => setKbNotice(''), 3800, kbNoticeSeq);
   useAutoDismiss(
     confirmDeleteId,
@@ -229,8 +240,24 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     });
   }, [activeDoc, docMounted]);
 
+  const stopChunkSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingChunkId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
   const closeActiveDoc = () => {
     inspectReqRef.current += 1;
+    stopChunkSpeech();
     setActiveDoc(null);
   };
 
@@ -250,6 +277,18 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     };
   }, []);
 
+  const sortedDocs = useMemo(() => {
+    const arr = [...docs];
+    if (docSort === 'chunks') {
+      arr.sort((a, b) => (b.chunk_count || 0) - (a.chunk_count || 0) || (b.created_at || 0) - (a.created_at || 0));
+    } else if (docSort === 'chars') {
+      arr.sort((a, b) => (b.char_count || 0) - (a.char_count || 0) || (b.created_at || 0) - (a.created_at || 0));
+    } else {
+      arr.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    }
+    return arr;
+  }, [docs, docSort]);
+
   useEffect(() => {
     if (!activeDoc) return;
     const onKey = (e: KeyboardEvent) => {
@@ -264,13 +303,13 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         }
         return;
       }
-      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && docs.length > 1 && !loadingChunks) {
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sortedDocs.length > 1 && !loadingChunks) {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase() || '';
         if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
-        const curIdx = docs.findIndex((d) => d.id === activeDoc.id);
+        const curIdx = sortedDocs.findIndex((d) => d.id === activeDoc.id);
         if (curIdx === -1) return;
-        const nextDoc = e.key === 'ArrowLeft' ? docs[curIdx - 1] : docs[curIdx + 1];
+        const nextDoc = e.key === 'ArrowLeft' ? sortedDocs[curIdx - 1] : sortedDocs[curIdx + 1];
         if (nextDoc) {
           e.preventDefault();
           void handleInspectDoc(nextDoc);
@@ -280,7 +319,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDoc, chunkFilter, docs, loadingChunks]);
+  }, [activeDoc, chunkFilter, sortedDocs, loadingChunks]);
 
   const loadDocs = async (): Promise<SourceDocMeta[]> => {
     try {
@@ -309,6 +348,85 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalDocId, docsLoaded, docs]);
 
+  const handleSaveDocRename = async (doc: SourceDocMeta) => {
+    const nextTitle = renameDraft.trim();
+    if (!nextTitle || savingRename) return;
+    if (nextTitle === doc.title) {
+      setRenamingDocId(null);
+      return;
+    }
+    setSavingRename(true);
+    setErrorMsg('');
+    try {
+      const res = await apiJson<{ document?: SourceDocMeta }>(`/api/sources/${doc.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: nextTitle }),
+      });
+      const updatedTitle = res.document?.title || nextTitle;
+      setDocs((prev) => prev.map((d) => (d.id === doc.id ? { ...d, title: updatedTitle } : d)));
+      setHits((prev) => prev.map((h) => (h.doc_id === doc.id ? { ...h, doc_title: updatedTitle } : h)));
+      setActiveDoc((prev) => (prev && prev.id === doc.id ? { ...prev, title: updatedTitle } : prev));
+      setCachedDoc((prev) => (prev && prev.id === doc.id ? { ...prev, title: updatedTitle } : prev));
+      setLastUploadedDoc((prev) => (prev && prev.id === doc.id ? { ...prev, title: updatedTitle } : prev));
+      setRenamingDocId(null);
+      pushKbNotice(`✓ 已将资料重命名为《${updatedTitle}》`);
+      onSourcesChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '重命名资料失败，请稍后重试');
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
+  const handleTransferDoc = async (
+    target: 'lesson' | 'ppt',
+    doc: SourceDocMeta,
+    preloadedChunks?: SourceChunkHit[],
+    fromModal = false
+  ) => {
+    if (!onTransferDocToTeach || transferringKey) return;
+    const key = `${target}:${doc.id}`;
+    setTransferringKey(key);
+    setErrorMsg('');
+    try {
+      let sourceChunks = preloadedChunks && preloadedChunks.length > 0 ? preloadedChunks : [];
+      if (!sourceChunks.length) {
+        const res = await apiJson<{ chunks: SourceChunkHit[] }>(`/api/sources/${doc.id}/chunks`);
+        sourceChunks = res.chunks || [];
+      }
+      const snippet = sourceChunks
+        .slice(0, 4)
+        .map((c) => `【${cleanSnippet(c.chapter_title)}】\n${cleanSnippet(c.content)}`)
+        .join('\n\n')
+        .slice(0, 2400);
+      if (fromModal) {
+        suppressModalRestoreRef.current = true;
+        closeActiveDoc();
+      }
+      onTransferDocToTeach(target, doc, snippet || `参考资料：《${doc.title}》`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '提取讲义章节内容失败，请稍后重试');
+    } finally {
+      setTransferringKey(null);
+    }
+  };
+
+  const handleToggleSpeakChunk = (chunkId: string, titleText: string, bodyText: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingChunkId === chunkId) {
+      stopChunkSpeech();
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(latexToSpokenZh(`${titleText}。${bodyText}`));
+    utter.lang = 'zh-CN';
+    utter.rate = 1.05;
+    utter.onend = () => setSpeakingChunkId((cur) => (cur === chunkId ? null : cur));
+    utter.onerror = () => setSpeakingChunkId((cur) => (cur === chunkId ? null : cur));
+    setSpeakingChunkId(chunkId);
+    window.speechSynthesis.speak(utter);
+  };
+
   const handleDeleteDoc = async (docId: string) => {
     const targetTitle = docs.find((d) => d.id === docId)?.title || '讲义文档';
     setDeletingId(docId);
@@ -321,6 +439,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       setConfirmDeleteId(null);
       await loadDocs();
       pushKbNotice(`✓ 已从个人知识库移除《${targetTitle}》`);
+      onSourcesChanged?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '删除文档失败，请稍后重试');
     } finally {
@@ -374,6 +493,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
 
   const handleInspectDoc = async (doc: SourceDocMeta, targetChunkId: string | null = null) => {
     const reqId = ++inspectReqRef.current;
+    stopChunkSpeech();
     setActiveDoc(doc);
     setCachedDoc(doc);
     setChunkFilter('');
@@ -443,6 +563,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       const freshDocs = await loadDocs();
       const matched = freshDocs.find((d) => d.id === latestSourceId) || freshDocs[0] || null;
       setLastUploadedDoc(matched);
+      onSourcesChanged?.();
       if (successCount > 1) {
         pushKbNotice(`✓ 已连续收录 ${successCount} 份讲义资料，共切分为 ${totalChunks} 个章节段落`);
       } else if (latestName) {
@@ -561,6 +682,28 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
             >
               立即用它打造课程 →
             </button>
+            {onTransferDocToTeach && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  disabled={transferringKey !== null}
+                  onClick={() => void handleTransferDoc('lesson', lastUploadedDoc)}
+                  data-testid="kb-post-upload-to-lesson"
+                >
+                  {transferringKey === `lesson:${lastUploadedDoc.id}` ? '准备中…' : '📄 转教案'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  disabled={transferringKey !== null}
+                  onClick={() => void handleTransferDoc('ppt', lastUploadedDoc)}
+                  data-testid="kb-post-upload-to-ppt"
+                >
+                  {transferringKey === `ppt:${lastUploadedDoc.id}` ? '准备中…' : '🎞️ 转课件'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn btn-surface btn-sm"
@@ -685,9 +828,39 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         </div>
       )}
 
-      {/* Documents List */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 16 }}>
-        {docs.map((d) => {
+      {/* Documents Sort Bar + List */}
+      {docs.length >= 2 && (
+        <div
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}
+          data-testid="kb-sort-bar"
+        >
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>已收录讲义资料</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {(
+              [
+                { id: 'newest', label: '最新上传' },
+                { id: 'chunks', label: '章节最多' },
+                { id: 'chars', label: '字数最多' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={docSort === opt.id}
+                className={`hk-chip-btn ${docSort === opt.id ? 'active' : ''}`}
+                style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                onClick={() => setDocSort(opt.id)}
+                data-testid={`kb-sort-${opt.id}`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))', gap: 16 }}>
+        {sortedDocs.map((d) => {
           const docHitCount = hits.length > 0 ? hits.filter((h) => h.doc_id === d.id).length : 0;
           return (
           <div
@@ -697,11 +870,13 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
             tabIndex={0}
             aria-label={`查看《${d.title}》章节`}
             onClick={(e) => {
-              if ((e.target as HTMLElement | null)?.closest('button, a, .hk-inline-confirm')) return;
+              if (renamingDocId === d.id) return;
+              if ((e.target as HTMLElement | null)?.closest('button, a, input, .hk-inline-confirm, [data-kb-rename-root="true"]')) return;
               void handleInspectDoc(d);
             }}
             onKeyDown={(e) => {
-              if ((e.target as HTMLElement | null)?.closest('button, a, .hk-inline-confirm')) return;
+              if (renamingDocId === d.id) return;
+              if ((e.target as HTMLElement | null)?.closest('button, a, input, .hk-inline-confirm, [data-kb-rename-root="true"]')) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 void handleInspectDoc(d);
@@ -732,7 +907,74 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                 </div>
                 <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{d.char_count} 字</span>
               </div>
-              <h3 style={{ margin: '10px 0 4px', fontSize: 16.5, color: 'var(--ink-primary)' }}>{d.title}</h3>
+              {renamingDocId === d.id ? (
+                <div
+                  data-kb-rename-root="true"
+                  className="hk-stage-swap"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <input
+                    className="input"
+                    autoFocus
+                    value={renameDraft}
+                    style={{ height: 30, fontSize: 13.5, fontWeight: 700, flex: '1 1 150px' }}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleSaveDocRename(d);
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setRenamingDocId(null);
+                      }
+                    }}
+                    data-testid={`kb-rename-input-${d.id}`}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={!renameDraft.trim() || savingRename}
+                    onClick={() => void handleSaveDocRename(d)}
+                    data-testid={`kb-rename-save-${d.id}`}
+                  >
+                    {savingRename ? '保存中…' : '保存'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={savingRename}
+                    onClick={() => setRenamingDocId(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, margin: '10px 0 4px' }}>
+                  <h3 style={{ margin: 0, fontSize: 16.5, color: 'var(--ink-primary)', minWidth: 0 }}>
+                    <MathText inline text={d.title} highlightQuery={query} />
+                  </h3>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 6px', fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}
+                    title="重命名资料"
+                    aria-label={`重命名《${d.title}》`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDeleteId(null);
+                      setRenameDraft(d.title);
+                      setRenamingDocId(d.id);
+                    }}
+                    data-testid={`kb-rename-doc-${d.id}`}
+                  >
+                    ✎
+                  </button>
+                </div>
+              )}
               {d.quality_note && (
                 <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 6 }}>
                   {cleanUserFacingText(d.quality_note)}
@@ -740,37 +982,70 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => onBuildCourseFromDoc(d)}>
-                打造课程
-              </button>
-              <button type="button" className="btn btn-surface btn-sm" onClick={() => handleInspectDoc(d)}>
-                查看章节
-              </button>
-              {confirmDeleteId === d.id ? (
-                <span className="hk-inline-confirm">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => onBuildCourseFromDoc(d)}>
+                  打造课程
+                </button>
+                <button type="button" className="btn btn-surface btn-sm" onClick={() => handleInspectDoc(d)}>
+                  查看章节
+                </button>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                {onTransferDocToTeach ? (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      style={{ padding: '3px 9px', fontSize: 12 }}
+                      disabled={transferringKey !== null}
+                      onClick={() => void handleTransferDoc('lesson', d)}
+                      data-testid={`kb-to-lesson-${d.id}`}
+                    >
+                      {transferringKey === `lesson:${d.id}` ? '准备中…' : '📄 转教案'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      style={{ padding: '3px 9px', fontSize: 12 }}
+                      disabled={transferringKey !== null}
+                      onClick={() => void handleTransferDoc('ppt', d)}
+                      data-testid={`kb-to-ppt-${d.id}`}
+                    >
+                      {transferringKey === `ppt:${d.id}` ? '准备中…' : '🎞️ 转课件'}
+                    </button>
+                  </div>
+                ) : (
+                  <span />
+                )}
+                {confirmDeleteId === d.id ? (
+                  <span className="hk-inline-confirm">
+                    <button
+                      type="button"
+                      className="btn btn-danger-soft btn-sm"
+                      disabled={deletingId === d.id}
+                      onClick={() => handleDeleteDoc(d.id)}
+                    >
+                      {deletingId === d.id ? '删除中…' : '确认删除'}
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeleteId(null)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
                   <button
                     type="button"
-                    className="btn btn-danger-soft btn-sm"
-                    disabled={deletingId === d.id}
-                    onClick={() => handleDeleteDoc(d.id)}
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--seal)' }}
+                    onClick={() => {
+                      setRenamingDocId(null);
+                      setConfirmDeleteId(d.id);
+                    }}
                   >
-                    {deletingId === d.id ? '删除中…' : '确认删除'}
+                    删除
                   </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeleteId(null)}>
-                    取消
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ color: 'var(--seal)' }}
-                  onClick={() => setConfirmDeleteId(d.id)}
-                >
-                  删除
-                </button>
-              )}
+                )}
+              </div>
             </div>
           </div>
           );
@@ -790,10 +1065,10 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                {docs.length > 1 && (() => {
-                  const curIdx = docs.findIndex((d) => d.id === cachedDoc.id);
-                  const prevDoc = curIdx > 0 ? docs[curIdx - 1] : null;
-                  const nextDoc = curIdx >= 0 && curIdx < docs.length - 1 ? docs[curIdx + 1] : null;
+                {sortedDocs.length > 1 && (() => {
+                  const curIdx = sortedDocs.findIndex((d) => d.id === cachedDoc.id);
+                  const prevDoc = curIdx > 0 ? sortedDocs[curIdx - 1] : null;
+                  const nextDoc = curIdx >= 0 && curIdx < sortedDocs.length - 1 ? sortedDocs[curIdx + 1] : null;
                   return (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                       <button
@@ -827,7 +1102,29 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                   {cachedDoc.title} · 分章内容
                 </h2>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                {onTransferDocToTeach && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      disabled={transferringKey !== null || loadingChunks}
+                      onClick={() => void handleTransferDoc('lesson', cachedDoc, chunks, true)}
+                      data-testid="kb-modal-to-lesson"
+                    >
+                      📄 转教案
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      disabled={transferringKey !== null || loadingChunks}
+                      onClick={() => void handleTransferDoc('ppt', cachedDoc, chunks, true)}
+                      data-testid="kb-modal-to-ppt"
+                    >
+                      🎞️ 转课件
+                    </button>
+                  </>
+                )}
                 {onAskFromChunk && (
                   <button
                     type="button"
@@ -964,7 +1261,18 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                               <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
                                 <MathText text={cleanedTitle} inline highlightQuery={chunkFilter} />
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-surface btn-sm"
+                                    style={{ padding: '2px 8px', fontSize: 11.5 }}
+                                    onClick={() => handleToggleSpeakChunk(ch.id, cleanedTitle, cleanedBody)}
+                                    data-testid={`kb-speak-chunk-${ch.id}`}
+                                  >
+                                    {speakingChunkId === ch.id ? '⏹ 停止' : '🔊 朗读'}
+                                  </button>
+                                )}
                                 <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
                                 {onAskFromChunk && (
                                   <button

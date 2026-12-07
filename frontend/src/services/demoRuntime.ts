@@ -13,16 +13,42 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v89';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v90';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
+  const pairedArtKeys: Record<string, string> = {
+    lesson_id: 'lesson_artifact_id',
+    deck_id: 'ppt_artifact_id',
+    exam_id: 'exam_artifact_id',
+    mindmap_id: 'mindmap_artifact_id',
+  };
   for (const c of state.courses) {
     const linked = c.linked_ids as Record<string, unknown> | undefined;
     if (linked && linked[fieldKey] === targetId) {
       delete linked[fieldKey];
+      const artKey = pairedArtKeys[fieldKey];
+      if (artKey) delete linked[artKey];
     }
   }
+}
+
+function resolveDemoCourseMaterials(state: DemoMutableState, course: Record<string, unknown>): Record<string, unknown>[] {
+  const allDocs = cloneJson(state.sources);
+  const linked = (course.linked_ids as Record<string, unknown> | undefined) || {};
+  const srcIds = new Set(Array.isArray(linked.source_doc_ids) ? (linked.source_doc_ids as string[]) : []);
+  let materials = allDocs.filter((d) => srcIds.has(String(d.id || '')));
+  if (!materials.length) {
+    const kw = String(course.title || '').slice(0, 4);
+    const subKw = String(course.subject || '').slice(0, 2);
+    materials = allDocs
+      .filter((d) => {
+        const t = String(d.title || '');
+        return (kw && t.includes(kw)) || (subKw && t.includes(subKw));
+      })
+      .slice(0, 2);
+  }
+  return materials;
 }
 
 interface DemoMutableState {
@@ -3057,7 +3083,11 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const idx = state.courses.findIndex((c) => c.id === cid);
     if (idx === -1) throw new Error('课程不存在');
     if (method === 'GET') {
-      return { ok: true, course: recomputeCourseProgress(state.courses[idx]), materials: state.sources.slice(0, 6) } as T;
+      return {
+        ok: true,
+        course: recomputeCourseProgress(state.courses[idx]),
+        materials: resolveDemoCourseMaterials(state, state.courses[idx]),
+      } as T;
     }
     if (method === 'PATCH') {
       state.courses[idx] = {
@@ -3307,6 +3337,16 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
         },
       ],
     });
+    if (body.source_id) {
+      const srcId = String(body.source_id).trim();
+      if (srcId) {
+        const linked = { ...((course.linked_ids as Record<string, unknown>) || {}) };
+        const sids = Array.isArray(linked.source_doc_ids) ? [...(linked.source_doc_ids as string[])] : [];
+        if (!sids.includes(srcId)) sids.push(srcId);
+        linked.source_doc_ids = sids;
+        course.linked_ids = linked;
+      }
+    }
     const norm = recomputeCourseProgress(course);
     Object.assign(course, norm);
     persistState();
@@ -3318,7 +3358,10 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const cid = decodeURIComponent(companionMatch[1]);
     const course = state.courses.find((c) => c.id === cid);
     if (!course) throw new Error('课程不存在');
-    const kind = String(body.kind || 'lesson');
+    const kind = String(body.kind || 'lesson').toLowerCase();
+    if (!['lesson', 'ppt', 'exam', 'mindmap'].includes(kind)) {
+      throw new Error('不支持的配套资源类型');
+    }
     const linked = { ...((course.linked_ids as Record<string, string>) || {}) };
     let linkedItem: Record<string, unknown> = {};
     if (kind === 'lesson') {
@@ -3334,6 +3377,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       }
       const tid = String(target?.id || 'les_demo_01');
       linked.lesson_id = tid;
+      if (target?.artifact_id) linked.lesson_artifact_id = String(target.artifact_id);
       linkedItem = { kind: 'lesson', id: tid, title: `${course.title} · 教学设计`, subtitle: '已关联演示教案' };
     } else if (kind === 'ppt') {
       let target = state.ppt_decks[0];
@@ -3345,7 +3389,65 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       }
       const tid = String(target?.id || 'deck_demo_01');
       linked.deck_id = tid;
+      if (target?.pptx_artifact_id) linked.ppt_artifact_id = String(target.pptx_artifact_id);
       linkedItem = { kind: 'ppt', id: tid, title: `${course.title} · 演示课件`, subtitle: '已关联示范课件' };
+    } else if (kind === 'mindmap') {
+      const mapTitle = `${String(course.title || '课程专题').slice(0, 24)} · 知识结构导图`;
+      const allTopics = (snap.pedagogy_topics.topics || []) as Record<string, unknown>[];
+      const matchedTopic =
+        allTopics.find((t) => String(t.title || '').includes(String(course.title || '').slice(0, 6))) ||
+        allTopics[0] || {
+          title: mapTitle,
+          domain_name: String(course.subject || '综合学科'),
+          intuition_models: [{ name: '核心直观', desc: String(course.description || '串联课程核心原理与方法') }],
+          teaching_flow: ((course.units as { title?: string }[]) || []).map((u) => String(u.title || '')).filter(Boolean),
+          pitfalls_and_counterexamples: ['注意关键前提条件与临界边界检验'],
+        };
+      const graph = buildMindmapGraphFromTopicInBrowser(matchedTopic, mapTitle);
+      const mapId = makeId('mmap');
+      const artId = makeId('art');
+      const drawioXml = compileDrawioXmlInBrowser(graph, mapId);
+      const nowSec = Date.now() / 1000;
+      const nodeCount = Array.isArray(graph.nodes) ? graph.nodes.length : 0;
+      const art = {
+        id: artId,
+        title: `思维导图：${mapTitle}`,
+        category: 'drawio',
+        module: 'tutor',
+        filename: `${mapTitle}.drawio`,
+        file_path: '',
+        mime_type: 'application/xml',
+        size_bytes: drawioXml.length,
+        verified_status: 'verified',
+        revision_count: 0,
+        download_url: `/api/artifacts/${artId}/download`,
+        created_at: nowSec,
+        updated_at: nowSec,
+        meta: { mindmap_id: mapId, node_count: nodeCount },
+      };
+      const createdMap = {
+        id: mapId,
+        title: mapTitle,
+        subject: String(course.subject || '综合学科'),
+        domain_id: '',
+        branch: '',
+        graph,
+        drawio_xml: drawioXml,
+        artifact_id: artId,
+        artifact: art,
+      };
+      state.artifacts.unshift(art);
+      state.mindmaps.unshift(createdMap);
+      linked.mindmap_id = mapId;
+      linked.mindmap_artifact_id = artId;
+      linkedItem = {
+        kind: 'mindmap',
+        id: mapId,
+        title: mapTitle,
+        subtitle: `${course.subject || '综合学科'} · ${nodeCount} 个节点`,
+        artifact_id: artId,
+        download_url: `/api/artifacts/${artId}/download`,
+      };
     } else {
       let target = state.exams[0];
       if (!target && snap.exams[0]) {
@@ -3360,6 +3462,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       }
       const tid = String(target?.id || 'exam_demo_01');
       linked.exam_id = tid;
+      if (target?.student_artifact_id) linked.exam_artifact_id = String(target.student_artifact_id);
       linkedItem = { kind: 'exam', id: tid, title: `${course.title} · 随堂测验卷`, subtitle: '已关联在线测验' };
     }
     course.linked_ids = linked;
@@ -3368,6 +3471,56 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   }
 
   const csMatch = path.match(/^\/api\/courses\/([^/]+)\/cheatsheet$/);
+  if (csMatch && method === 'PUT') {
+    const cid = decodeURIComponent(csMatch[1]);
+    const course = state.courses.find((c) => c.id === cid);
+    if (!course) throw new Error('课程不存在');
+    const payload =
+      body.cheatsheet && typeof body.cheatsheet === 'object'
+        ? (body.cheatsheet as Record<string, unknown>)
+        : body;
+    const rawSections = Array.isArray(payload.sections) ? (payload.sections as Record<string, unknown>[]) : [];
+    if (!rawSections.length) throw new Error('速查表至少需要包含一个章节板块');
+    const existingCs = (course.cheatsheet as Record<string, unknown> | undefined) || {};
+    const cleanSections: Record<string, unknown>[] = [];
+    rawSections.slice(0, 12).forEach((sec, sIdx) => {
+      if (!sec || typeof sec !== 'object') return;
+      const secTitle = String(sec.title || '').trim().slice(0, 48) || `重点板块 ${sIdx + 1}`;
+      const secBadge = String(sec.badge || '').trim().slice(0, 20);
+      const rawItems = Array.isArray(sec.items) ? (sec.items as Record<string, unknown>[]) : [];
+      const cleanItems: Record<string, string>[] = [];
+      rawItems.slice(0, 20).forEach((it) => {
+        if (!it || typeof it !== 'object') return;
+        const term = String(it.term || '').trim().slice(0, 60);
+        const rule = String(it.formula_or_rule || '').trim().slice(0, 600);
+        if (!term && !rule) return;
+        const hlRaw = String(it.highlight_color || 'none').trim().toLowerCase();
+        const hl = ['blue', 'yellow', 'none'].includes(hlRaw) ? hlRaw : 'none';
+        const trap = String(it.trap_note || '').trim().slice(0, 240);
+        cleanItems.push({
+          term: term || '核心要点',
+          formula_or_rule: rule || term,
+          highlight_color: hl,
+          trap_note: trap,
+        });
+      });
+      if (cleanItems.length > 0) {
+        cleanSections.push({ title: secTitle, badge: secBadge, items: cleanItems });
+      }
+    });
+    if (!cleanSections.length) throw new Error('速查表至少需保留一个有效要点');
+    const csObj = {
+      title: String(payload.title || existingCs.title || `${course.title} · 高密度速查表`).trim().slice(0, 80),
+      subtitle: String(payload.subtitle || existingCs.subtitle || '重点公式、判定流程与常见误区对比').trim().slice(0, 120),
+      sections: cleanSections,
+    };
+    course.cheatsheet = csObj;
+    course.updated_at = Date.now() / 1000;
+    const norm = recomputeCourseProgress(course);
+    Object.assign(course, norm);
+    persistState();
+    return { ok: true, cheatsheet: cloneJson(csObj), course: norm } as T;
+  }
   if (csMatch && method === 'POST') {
     const cid = decodeURIComponent(csMatch[1]);
     const course = state.courses.find((c) => c.id === cid);
@@ -3405,16 +3558,24 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   if (path === '/api/agent/memory/remediation-quiz' && method === 'POST') {
     const tpl = state.exams[0] || snap.exams[0];
     if (tpl) {
-      const topics = ((body.topics as string[]) || []).filter(Boolean);
+      const rawTopics = Array.isArray(body.topics) ? body.topics : Array.isArray(body.weak_topics) ? body.weak_topics : [];
+      const topics = (rawTopics as string[]).map((x) => String(x || '').trim()).filter(Boolean);
+      const reqSubject = String(body.subject || '').trim();
+      const reqGrade = String(body.grade_level || '').trim();
       const remedExam = cloneJson(tpl);
-      if (!state.exams.length || topics.length > 0) {
+      if (!state.exams.length || topics.length > 0 || reqSubject || reqGrade) {
         const newId = makeId('exam');
         const newTitle = topics.length ? `薄弱点靶向强化小测：${topics.slice(0, 2).join('、')}` : String(remedExam.title || '靶向巩固小测');
         remedExam.id = newId;
         remedExam.title = newTitle;
+        if (reqSubject) remedExam.subject = reqSubject;
+        if (reqGrade) remedExam.grade_level = reqGrade;
         if (remedExam.exam && typeof remedExam.exam === 'object') {
-          (remedExam.exam as Record<string, unknown>).id = newId;
-          (remedExam.exam as Record<string, unknown>).title = newTitle;
+          const inner = remedExam.exam as Record<string, unknown>;
+          inner.id = newId;
+          inner.title = newTitle;
+          if (reqSubject) inner.subject = reqSubject;
+          if (reqGrade) inner.grade_level = reqGrade;
         }
         state.exams.unshift(remedExam);
         persistState();
@@ -3689,6 +3850,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       id: makeId('ctsk'),
       date_str: String(body.date_str || '2026-11-23'),
       title: String(body.title || '学习待办'),
+      ...(body.course_id ? { course_id: String(body.course_id) } : {}),
       course_title: String(body.course_title || ''),
       subject: String(body.subject || ''),
       minutes: Number(body.minutes || 30),
@@ -3926,10 +4088,32 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     return { ok: true, chunks: cloneJson(state.source_chunks[did] || []) } as T;
   }
   const srcDelMatch = path.match(/^\/api\/sources\/([^/]+)$/);
+  if (srcDelMatch && method === 'PATCH' && !['list', 'search', 'upload'].includes(srcDelMatch[1])) {
+    const did = decodeURIComponent(srcDelMatch[1]);
+    const nextTitle = String(body.title || '').trim().slice(0, 80);
+    if (!nextTitle) throw new Error('资料标题不能为空');
+    const doc = state.sources.find((d) => d.id === did);
+    if (!doc) throw new Error('讲义资料不存在');
+    doc.title = nextTitle;
+    if (Array.isArray(state.source_chunks[did])) {
+      state.source_chunks[did] = state.source_chunks[did].map((ch) => ({
+        ...ch,
+        doc_title: nextTitle,
+      }));
+    }
+    persistState();
+    return { ok: true, document: cloneJson(doc) } as T;
+  }
   if (srcDelMatch && method === 'DELETE' && !['list', 'search', 'upload'].includes(srcDelMatch[1])) {
     const did = decodeURIComponent(srcDelMatch[1]);
     state.sources = state.sources.filter((d) => d.id !== did);
     delete state.source_chunks[did];
+    for (const c of state.courses) {
+      const linked = c.linked_ids as Record<string, unknown> | undefined;
+      if (linked && Array.isArray(linked.source_doc_ids)) {
+        linked.source_doc_ids = (linked.source_doc_ids as string[]).filter((sid) => sid !== did);
+      }
+    }
     persistState();
     return { ok: true, doc_id: did } as T;
   }

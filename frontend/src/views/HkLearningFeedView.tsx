@@ -6,6 +6,8 @@ import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 
 interface HkLearningFeedViewProps {
   onStartRemediationExam: (examId: string) => void;
+  onOpenCourseSpace?: (courseId: string) => void;
+  onPracticeTopic?: (topic: string, subject?: string) => void;
   onArtifactsChanged?: () => void;
 }
 
@@ -18,6 +20,8 @@ function formatIsoDate(y: number, m0: number, d: number): string {
 
 export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   onStartRemediationExam,
+  onOpenCourseSpace,
+  onPracticeTopic,
   onArtifactsChanged,
 }) => {
   const today = new Date();
@@ -37,6 +41,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [addingTask, setAddingTask] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [remediatingKey, setRemediatingKey] = useState<string | null>(null);
+  const [dismissingWeakId, setDismissingWeakId] = useState<string | null>(null);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTaskTitle, setEditTaskTitle] = useState('');
@@ -331,6 +336,23 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     }
   };
 
+  const handleDismissWeakTopic = async (w: LearnerWeakTopic) => {
+    if (dismissingWeakId) return;
+    setDismissingWeakId(w.id);
+    setErrorMsg('');
+    try {
+      await apiJson(`/api/agent/memory/weak-topics/${w.id}`, { method: 'DELETE' });
+      setWeakTopics((prev) => prev.filter((item) => item.id !== w.id));
+      setFeedNotice(`✓ 已将「${w.topic_tag}」标记为已掌握`);
+      setFeedNoticeSeq((n) => n + 1);
+      window.dispatchEvent(new CustomEvent('eduforge:memory-updated', { detail: { dismissedWeakId: w.id } }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '更新薄弱点状态失败，请稍后重试');
+    } finally {
+      setDismissingWeakId(null);
+    }
+  };
+
   const activePlan = useMemo(
     () => plans.find((p) => p.id === selectedPlanId) || plans[0] || null,
     [plans, selectedPlanId]
@@ -593,61 +615,77 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                         </div>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => void toggleTaskDone(tk)}
-                            onDoubleClick={(e) => {
-                              if (!tk.completed) {
-                                e.preventDefault();
-                                beginEditTask(tk);
-                              }
-                            }}
-                            aria-pressed={tk.completed}
+                          <div
                             style={{
                               flex: 1,
-                              border: 'none',
-                              background: 'transparent',
-                              padding: 0,
-                              textAlign: 'left',
-                              cursor: 'pointer',
                               display: 'flex',
                               alignItems: 'flex-start',
-                              gap: 8,
-                              color: tk.completed ? 'var(--ink-faint)' : 'var(--ink-primary)',
+                              gap: 6,
                               minWidth: 0,
+                              color: tk.completed ? 'var(--ink-faint)' : 'var(--ink-primary)',
                             }}
                           >
-                            <span
-                              aria-hidden="true"
+                            <button
+                              type="button"
+                              onClick={() => void toggleTaskDone(tk)}
+                              aria-pressed={tk.completed}
+                              aria-label={tk.completed ? `取消完成标记：${tk.title}` : `标记完成：${tk.title}`}
+                              title={tk.completed ? '取消完成标记' : '标记完成'}
+                              data-testid={`cal-check-task-${tk.id}`}
                               style={{
-                                width: 17,
-                                height: 17,
-                                marginTop: 2,
-                                borderRadius: '999px',
-                                border: tk.completed ? '1.5px solid var(--success)' : '1.5px solid var(--border-strong)',
-                                background: tk.completed ? 'var(--success)' : 'transparent',
-                                color: '#ffffff',
+                                width: 28,
+                                height: 28,
+                                margin: '-4px 0 -4px -5px',
+                                padding: 0,
+                                border: 'none',
+                                background: 'transparent',
+                                cursor: 'pointer',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                fontSize: 10.5,
-                                fontWeight: 800,
                                 flexShrink: 0,
-                                transform: tk.completed ? 'scale(1)' : 'scale(0.94)',
-                                transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
+                                borderRadius: 999,
                               }}
                             >
-                              {tk.completed ? '✓' : ''}
-                            </span>
-                            <span style={{ minWidth: 0 }}>
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  width: 17,
+                                  height: 17,
+                                  borderRadius: '999px',
+                                  border: tk.completed ? '1.5px solid var(--success)' : '1.5px solid var(--border-strong)',
+                                  background: tk.completed ? 'var(--success)' : 'transparent',
+                                  color: '#ffffff',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: 10.5,
+                                  fontWeight: 800,
+                                  transform: tk.completed ? 'scale(1)' : 'scale(0.94)',
+                                  transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
+                                }}
+                              >
+                                {tk.completed ? '✓' : ''}
+                              </span>
+                            </button>
+                            <div
+                              style={{ minWidth: 0, flex: 1, cursor: tk.completed ? 'default' : 'text' }}
+                              title={tk.completed ? undefined : '双击可修改任务名称与时长'}
+                              onDoubleClick={(e) => {
+                                if (!tk.completed) {
+                                  e.preventDefault();
+                                  beginEditTask(tk);
+                                }
+                              }}
+                            >
                               <div style={{ fontSize: 13, fontWeight: 600, textDecoration: tk.completed ? 'line-through' : 'none' }}>
                                 {tk.title}
                               </div>
                               <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                                 {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
                               </div>
-                            </span>
-                          </button>
+                            </div>
+                          </div>
                           {confirmDeleteTaskId === tk.id ? (
                             <span className="hk-inline-confirm">
                               <button
@@ -671,7 +709,25 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                               </button>
                             </span>
                           ) : (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+                              {!tk.completed && (onPracticeTopic || (tk.course_id && onOpenCourseSpace)) && (
+                                <button
+                                  type="button"
+                                  className="btn btn-surface btn-sm"
+                                  style={{ padding: '2px 7px', fontSize: 11, height: 22 }}
+                                  title={tk.course_id ? '进入对应课程空间继续学习' : '进入分步答疑梳理本项专题'}
+                                  onClick={() => {
+                                    if (tk.course_id && onOpenCourseSpace) {
+                                      onOpenCourseSpace(tk.course_id);
+                                    } else {
+                                      onPracticeTopic?.(tk.title, tk.subject || tk.course_title);
+                                    }
+                                  }}
+                                  data-testid={`cal-run-task-${tk.id}`}
+                                >
+                                  ▶ 去学习
+                                </button>
+                              )}
                               {!tk.completed && (
                                 <button
                                   type="button"
@@ -1163,30 +1219,52 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                         <strong>计划目标：</strong>{activePlan.goal}
                       </div>
                     )}
-                    {(activePlan.days || []).map((d) => (
-                      <div
-                        key={d.day}
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '68px minmax(110px, 150px) minmax(0, 1fr)',
-                          gap: 8,
-                          padding: '5px 8px',
-                          borderRadius: 8,
-                          background: 'var(--bg-paper)',
-                          border: '1px solid var(--border-hairline)',
-                          alignItems: 'baseline',
-                        }}
-                      >
-                        <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>{d.day}</span>
-                        <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{d.focus}</span>
-                        <span style={{ color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                          {d.task}
-                          {d.checkpoint ? (
-                            <span style={{ color: 'var(--ink-muted)' }}>（验收：{d.checkpoint}）</span>
-                          ) : null}
-                        </span>
-                      </div>
-                    ))}
+                    {(activePlan.days || []).map((d, dIdx) => {
+                      const planTasks = calendarTasks.filter((t) => t.plan_id === activePlan.id);
+                      const matchedTask = planTasks.find((t) => t.title === d.focus) || planTasks[dIdx];
+                      const targetIso = matchedTask?.date_str || '';
+                      return (
+                        <div
+                          key={d.day}
+                          role={targetIso ? 'button' : undefined}
+                          tabIndex={targetIso ? 0 : undefined}
+                          title={targetIso ? `点击定位到 ${targetIso} 日历任务` : undefined}
+                          onClick={() => {
+                            if (targetIso) {
+                              setTaskTab('confirmed');
+                              jumpToIsoDate(targetIso, true);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (!targetIso || e.nativeEvent.isComposing) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setTaskTab('confirmed');
+                              jumpToIsoDate(targetIso, true);
+                            }
+                          }}
+                          data-testid={`cal-plan-day-row-${dIdx}`}
+                          className="hk-plan-day-row"
+                          style={{
+                            background: targetIso === selectedIso ? 'var(--accent-soft)' : 'var(--bg-paper)',
+                            border: targetIso === selectedIso ? '1px solid var(--accent)' : '1px solid var(--border-hairline)',
+                            cursor: targetIso ? 'pointer' : 'default',
+                          }}
+                        >
+                          <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>{d.day}</span>
+                          <span className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
+                            {d.minutes || 45} 分钟
+                          </span>
+                          <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{d.focus}</span>
+                          <span className="hk-plan-day-task" style={{ color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                            {d.task}
+                            {d.checkpoint ? (
+                              <span style={{ color: 'var(--ink-muted)' }}>（验收：{d.checkpoint}）</span>
+                            ) : null}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -1257,7 +1335,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                   </div>
                 ) : (
                   weakTopics.map((w) => (
-                    <div key={w.id} className="card-compact" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <div key={w.id} className="card-compact" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 14 }}>{w.topic_tag}</div>
                         <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
@@ -1265,14 +1343,36 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                           {w.mistake_patterns[0] ? ` · ${w.mistake_patterns[0]}` : ''}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={remediatingKey !== null}
-                        onClick={() => handleQuickRemediation([w.topic_tag])}
-                      >
-                        {remediatingKey === w.topic_tag ? '组卷中…' : '安排专项练习'}
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        {onPracticeTopic && (
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            onClick={() => onPracticeTopic(w.topic_tag, w.subject)}
+                            data-testid={`cal-tutor-weak-${w.id}`}
+                          >
+                            💡 分步精讲
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={remediatingKey !== null}
+                          onClick={() => handleQuickRemediation([w.topic_tag])}
+                        >
+                          {remediatingKey === w.topic_tag ? '组卷中…' : '安排专项练习'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--success)' }}
+                          disabled={dismissingWeakId === w.id}
+                          onClick={() => void handleDismissWeakTopic(w)}
+                          data-testid={`cal-dismiss-weak-${w.id}`}
+                        >
+                          {dismissingWeakId === w.id ? '更新中…' : '✓ 已掌握'}
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -1336,7 +1436,29 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                           }
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                          {dayTasks.length > 0 ? (() => {
+                            const doneCount = dayTasks.filter((t) => t.completed).length;
+                            const allDone = doneCount === dayTasks.length;
+                            return (
+                              <span
+                                className="tabular-nums"
+                                data-testid={`cal-cell-progress-${cellIso}`}
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: '1px 5px',
+                                  borderRadius: 999,
+                                  background: allDone ? 'var(--success-soft)' : 'var(--bg-muted)',
+                                  color: allDone ? 'var(--success)' : 'var(--ink-muted)',
+                                }}
+                              >
+                                {allDone ? `✓ ${doneCount}/${dayTasks.length}` : `${doneCount}/${dayTasks.length}`}
+                              </span>
+                            );
+                          })() : (
+                            <span />
+                          )}
                           <span
                             className="mono-num"
                             style={{

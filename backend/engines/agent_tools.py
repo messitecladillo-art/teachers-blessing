@@ -12,7 +12,7 @@ from engines.docx_compiler import compile_exam_docx, compile_lesson_docx
 from engines.knowledge_index import search_source_chunks
 from engines.math_verifier import extract_plottable_expression, sample_function_plot, verify_freeform_expression
 from engines.memory_engine import build_memory_context_text, create_remediation_quiz, get_teacher_preferences
-from engines.mindmap_engine import auto_layout_mindmap, compile_drawio_xml
+from engines.mindmap_engine import auto_layout_mindmap, build_mindmap_from_topic, compile_drawio_xml
 from engines.pedagogy_kb import format_pedagogy_rag_context, retrieve_pedagogy_insights
 from engines.ppt_bridge import compile_ppt_project, resolve_theme
 from engines.question_bank_engine import assemble_from_bank, find_bank_match
@@ -104,13 +104,32 @@ async def tool_create_mindmap(args: dict[str, Any], ctx: dict[str, Any]) -> dict
         "\n请设计 10~15 个节点的思维导图（包含左/右分支与 1 条跨分支连线），"
         '严格输出合法 JSON：{"title": "...", "layout": "mindmap_lr", "nodes": [{"id": "n_root", "label": "...", "parent_id": null, "level": 0, "side": "center", "category": "root", "note": "..."}], "cross_links": [{"id": "cl_1", "source": "n_b1", "target": "n_b2", "label": "关联"}]}'
     )
-    graph, _ = await call_llm_json(
-        system_prompt="你是教学知识结构梳理助手，按前置基础、核心原理、易混边界与迁移应用四层组织节点，输出结构清晰、节点精炼的思维导图 JSON（禁止出现任何技术术语）。",
-        user_prompt=prompt,
-        max_tokens=3200,
-        temperature=0.2,
-        role_hint="pedagogy",
-    )
+    try:
+        graph, _ = await call_llm_json(
+            system_prompt="你是教学知识结构梳理助手，按前置基础、核心原理、易混边界与迁移应用四层组织节点，输出结构清晰、节点精炼的思维导图 JSON（禁止出现任何技术术语）。",
+            user_prompt=prompt,
+            max_tokens=3200,
+            temperature=0.2,
+            role_hint="pedagogy",
+        )
+    except Exception:
+        matched_topics = retrieve_pedagogy_insights(topic, limit=1)
+        if matched_topics:
+            graph = build_mindmap_from_topic(matched_topics[0], custom_title=topic[:36])
+        else:
+            graph = build_mindmap_from_topic(
+                {
+                    "title": topic[:36],
+                    "domain_name": subject,
+                    "branch": "核心专题",
+                    "core_formula_latex": "",
+                    "intuition_models": [{"name": f"{topic[:14]}直观图像", "desc": "建立数形结合与直观理解"}],
+                    "teaching_flow": [f"1. 概念定义与条件边界", f"2. 核心性质与典型推导", f"3. 综合变式与题型归纳"],
+                    "pitfalls_and_counterexamples": ["忽略前提定义域或隐含约束", "混淆充要条件与单向推导"],
+                    "interdisciplinary_links": [{"domain": subject, "title": "综合情境迁移", "mechanism": "从标准模型迁移到实际问题"}],
+                },
+                custom_title=topic[:36],
+            )
     map_id = new_id("mmap")
     title = str(graph.get("title") or topic)[:36]
     laid = auto_layout_mindmap({**graph, "title": title})

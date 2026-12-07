@@ -163,14 +163,45 @@ def search_source_chunks(query: str, doc_id: str | None = None, limit: int = 5) 
     return [item for _, item in scored[:limit]]
 
 
+def rename_indexed_document(doc_id: str, new_title: str) -> dict[str, Any] | None:
+    """Rename an indexed document and keep source_chunks.doc_title synchronized."""
+    clean = (new_title or "").strip()[:80]
+    if not clean:
+        raise ValueError("资料标题不能为空")
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM source_documents WHERE id = ?", (doc_id,)).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE source_documents SET title = ? WHERE id = ?", (clean, doc_id))
+        conn.execute("UPDATE source_chunks SET doc_title = ? WHERE doc_id = ?", (clean, doc_id))
+        updated = conn.execute("SELECT * FROM source_documents WHERE id = ?", (doc_id,)).fetchone()
+    return dict(updated) if updated else None
+
+
 def delete_indexed_document(doc_id: str) -> bool:
-    """Delete an indexed document, its chunks, and its uploaded binary file if inside uploads directory."""
+    """Delete an indexed document, its chunks, course source_doc_ids references, and its uploaded file."""
+    import json
+
     with get_conn() as conn:
         row = conn.execute("SELECT file_path FROM source_documents WHERE id = ?", (doc_id,)).fetchone()
         if not row:
             return False
         conn.execute("DELETE FROM source_chunks WHERE doc_id = ?", (doc_id,))
         conn.execute("DELETE FROM source_documents WHERE id = ?", (doc_id,))
+        course_rows = conn.execute("SELECT id, linked_ids_json FROM courses").fetchall()
+        now = time.time()
+        for cr in course_rows:
+            try:
+                linked = json.loads(cr["linked_ids_json"] or "{}")
+            except Exception:
+                continue
+            sids = linked.get("source_doc_ids") if isinstance(linked, dict) else None
+            if isinstance(sids, list) and doc_id in sids:
+                linked["source_doc_ids"] = [sid for sid in sids if sid != doc_id]
+                conn.execute(
+                    "UPDATE courses SET linked_ids_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(linked, ensure_ascii=False), now, cr["id"]),
+                )
         file_path = str(row["file_path"] or "").strip()
 
     if file_path:

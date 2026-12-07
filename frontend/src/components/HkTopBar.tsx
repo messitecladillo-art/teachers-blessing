@@ -28,6 +28,22 @@ interface HkTopBarProps {
   onLlmUpdated?: (next: LLMStatusSummary) => void;
 }
 
+const TOPBAR_ROUTE_TITLES: Partial<Record<HkRoute, string>> = {
+  courses: '我的课程',
+  course_space: '课程空间',
+  cheatsheet: '学科速查表',
+  calendar: '学习动态',
+  marketplace: '课程集市',
+  history: '历史记录',
+  kb: '个人知识库',
+  tool_tutor: '题目答疑',
+  tool_lesson: '教案设计',
+  tool_ppt: '课件制作',
+  tool_exam: '试卷组卷',
+  tool_analytics: '成绩分析',
+  tool_mindmap: '结构导图',
+};
+
 export const HkTopBar: React.FC<HkTopBarProps> = ({
   route,
   homeTab,
@@ -224,7 +240,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
       </div>
 
       <div className="hk-topbar-center">
-        {route === 'home' && (
+        {route === 'home' ? (
           <div
             className="hk-segmented"
             role="tablist"
@@ -262,7 +278,15 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
               {t.modeInstant}
             </button>
           </div>
-        )}
+        ) : TOPBAR_ROUTE_TITLES[route] ? (
+          <span
+            key={route}
+            className={`hk-topbar-route-title hk-stage-swap ${sidebarCollapsed ? 'is-collapsed' : ''}`}
+            data-testid="topbar-route-title"
+          >
+            {TOPBAR_ROUTE_TITLES[route]}
+          </span>
+        ) : null}
       </div>
 
       <div className="hk-topbar-right">
@@ -392,8 +416,25 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             <div ref={avatarMenuRef} role="menu" className={`hk-popover-menu right ${avatarMenuPhase}`} style={{ minWidth: 220 }}>
               <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-hairline)', marginBottom: 4 }}>
                 <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>知学研习者</div>
-                <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {animatedCredits} 积分
+                <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span>{llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {animatedCredits} 积分</span>
+                  {checkinFloatDelta !== null && (
+                    <span
+                      key={checkinFloatNonce}
+                      className="mono-num hk-stage-swap"
+                      data-testid="avatar-menu-checkin-float"
+                      style={{
+                        background: 'var(--success-soft)',
+                        color: 'var(--success)',
+                        fontWeight: 800,
+                        fontSize: 10.5,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                      }}
+                    >
+                      +{checkinFloatDelta}
+                    </span>
+                  )}
                 </div>
               </div>
               <button

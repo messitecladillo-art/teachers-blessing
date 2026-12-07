@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { apiJson } from '../services/api';
+import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { AgentThread, AnalyticsReport, CourseRecord, ErrorBookEntry, ExamRecord, HkRoute, LessonRecord, PptDeck } from '../types';
 import { MathText } from '../components/MathText';
 import { useAutoDismiss } from '../utils/motion';
@@ -10,6 +10,7 @@ interface HkHistoryViewProps {
   onNewChat: () => void;
   onOpenThread: (tid: string) => void;
   onThreadDeleted?: (tid: string) => void;
+  onThreadsChanged?: () => void;
   onCourseDeleted?: (courseId: string) => void;
   onArtifactsChanged?: () => void;
   onOpenCourseSpace?: (courseId: string) => void;
@@ -30,7 +31,7 @@ function formatRelativeTimeZh(ts?: number): string {
 }
 
 function isNestedActionTarget(target: EventTarget | null): boolean {
-  return Boolean((target as HTMLElement | null)?.closest('button, a, .hk-inline-confirm'));
+  return Boolean((target as HTMLElement | null)?.closest('button, a, input, .hk-inline-confirm, [data-thread-rename-root="true"]'));
 }
 
 export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
@@ -39,6 +40,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   onNewChat,
   onOpenThread,
   onThreadDeleted,
+  onThreadsChanged,
   onCourseDeleted,
   onArtifactsChanged,
   onOpenCourseSpace,
@@ -64,6 +66,9 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const [deletingErrorId, setDeletingErrorId] = useState<string | null>(null);
   const [confirmDeleteStudioKey, setConfirmDeleteStudioKey] = useState<string | null>(null);
   const [deletingStudioKey, setDeletingStudioKey] = useState<string | null>(null);
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
+  const [threadRenameDraft, setThreadRenameDraft] = useState('');
+  const [savingThreadRename, setSavingThreadRename] = useState(false);
   const [historyNotice, setHistoryNotice] = useState('');
   const [historyNoticeSeq, setHistoryNoticeSeq] = useState(0);
   const subTabRefs = useRef<Record<'chat' | 'courses' | 'teach' | 'exams', HTMLButtonElement | null>>({
@@ -174,6 +179,31 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
       setLoadError(err instanceof Error ? err.message : '删除错题记录失败，请稍后重试');
     } finally {
       setDeletingErrorId(null);
+    }
+  };
+
+  const handleSaveThreadRename = async (t: AgentThread) => {
+    const nextTitle = threadRenameDraft.trim();
+    if (!nextTitle || savingThreadRename) return;
+    if (nextTitle === t.title) {
+      setRenamingThreadId(null);
+      return;
+    }
+    setSavingThreadRename(true);
+    setLoadError('');
+    try {
+      await apiJson(`/api/agent/threads/${t.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: nextTitle }),
+      });
+      setRenamingThreadId(null);
+      setHistoryNotice(`✓ 已将对话重命名为《${nextTitle}》`);
+      setHistoryNoticeSeq((n) => n + 1);
+      onThreadsChanged?.();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '重命名对话失败，请稍后重试');
+    } finally {
+      setSavingThreadRename(false);
     }
   };
 
@@ -465,6 +495,19 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
             <div
               key={t.id}
               className="paper-folio"
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                if (renamingThreadId === t.id || isNestedActionTarget(e.target)) return;
+                onOpenThread(t.id);
+              }}
+              onKeyDown={(e) => {
+                if (renamingThreadId === t.id || isNestedActionTarget(e.target)) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenThread(t.id);
+                }
+              }}
               style={{
                 padding: '16px 20px',
                 display: 'flex',
@@ -472,35 +515,95 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                 alignItems: 'center',
                 gap: 12,
                 flexWrap: 'wrap',
+                cursor: 'pointer',
               }}
+              data-testid={`history-thread-card-${t.id}`}
             >
-              <button
-                type="button"
-                onClick={() => onOpenThread(t.id)}
-                style={{
-                  border: 'none',
-                  background: 'transparent',
-                  padding: 0,
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                  flex: '1 1 220px',
-                  minWidth: 0,
-                }}
-              >
-                <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{t.title}</div>
+              <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                {renamingThreadId === t.id ? (
+                  <div
+                    data-thread-rename-root="true"
+                    className="hk-stage-swap"
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      className="input"
+                      autoFocus
+                      value={threadRenameDraft}
+                      style={{ height: 30, fontSize: 13.5, fontWeight: 700, flex: '1 1 180px' }}
+                      onChange={(e) => setThreadRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleSaveThreadRename(t);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setRenamingThreadId(null);
+                        }
+                      }}
+                      data-testid={`history-rename-input-${t.id}`}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!threadRenameDraft.trim() || savingThreadRename}
+                      onClick={() => void handleSaveThreadRename(t)}
+                      data-testid={`history-rename-save-${t.id}`}
+                    >
+                      {savingThreadRename ? '保存中…' : '保存'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={savingThreadRename}
+                      onClick={() => setRenamingThreadId(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                    <MathText inline text={t.title} highlightQuery={q} />
+                  </div>
+                )}
                 <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
                   状态：{t.status === 'completed' ? '已完成' : '可继续追问'}
                   {(t.messages?.length || 0) > 0 ? ` · ${t.messages!.length} 条消息` : ''}
                   {formatRelativeTimeZh(t.updated_at || t.created_at) ? ` · ${formatRelativeTimeZh(t.updated_at || t.created_at)}` : ''}
                 </div>
-              </button>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button type="button" className="btn btn-surface btn-sm" onClick={() => onOpenThread(t.id)}>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenThread(t.id);
+                  }}
+                >
                   打开会话 →
                 </button>
+                {renamingThreadId !== t.id && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDeleteThreadId(null);
+                      setThreadRenameDraft(t.title);
+                      setRenamingThreadId(t.id);
+                    }}
+                    data-testid={`history-rename-thread-${t.id}`}
+                  >
+                    ✎ 重命名
+                  </button>
+                )}
                 {confirmDeleteThreadId === t.id ? (
-                  <span className="hk-inline-confirm">
+                  <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       className="btn btn-danger-soft btn-sm"
@@ -523,7 +626,11 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                     type="button"
                     className="btn btn-ghost btn-sm"
                     style={{ color: 'var(--seal)' }}
-                    onClick={() => setConfirmDeleteThreadId(t.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRenamingThreadId(null);
+                      setConfirmDeleteThreadId(t.id);
+                    }}
                     data-testid={`history-delete-thread-${t.id}`}
                   >
                     删除
@@ -566,8 +673,12 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                     }
                   }}
                 >
-                  <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>{c.subject}</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>{c.title}</div>
+                  <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>
+                    <MathText inline text={c.subject} highlightQuery={q} />
+                  </div>
+                  <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
+                    <MathText inline text={c.title} highlightQuery={q} />
+                  </div>
                   <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>进度 {c.progress_pct}%</div>
                   <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <button
@@ -725,19 +836,40 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                       data-testid={`history-deck-card-${d.id}`}
                     >
                       <span className="badge badge-info">演示课件 · {d.slides.length} 页</span>
-                      <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{d.title}</div>
-                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{d.subject} · {d.grade_level}</div>
+                      <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>
+                        <MathText inline text={d.title} highlightQuery={q} />
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                        <MathText inline text={`${d.subject} · ${d.grade_level}`} highlightQuery={q} />
+                      </div>
                       <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenSpecialist('tool_ppt', d.id);
-                          }}
-                        >
-                          打开课件编辑器
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenSpecialist('tool_ppt', d.id);
+                            }}
+                          >
+                            打开课件编辑器
+                          </button>
+                          {d.pptx_artifact_id && (
+                            <a
+                              href={resolveApiUrl(`/api/artifacts/${d.pptx_artifact_id}/download`)}
+                              download
+                              className="btn btn-surface btn-sm"
+                              style={{ textDecoration: 'none' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSafeDownload(e, `/api/artifacts/${d.pptx_artifact_id}/download`, `${d.title}.pptx`);
+                              }}
+                              data-testid={`history-download-${delKey}`}
+                            >
+                              ⬇ 下载
+                            </a>
+                          )}
+                        </div>
                         {confirmDeleteStudioKey === delKey ? (
                           <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
                             <button
@@ -798,19 +930,40 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                       data-testid={`history-lesson-card-${l.id}`}
                     >
                       <span className="badge badge-verified">教学教案 · {l.lesson_type}</span>
-                      <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{l.title}</div>
-                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{l.subject} · {l.grade_level}</div>
+                      <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>
+                        <MathText inline text={l.title} highlightQuery={q} />
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                        <MathText inline text={`${l.subject} · ${l.grade_level}`} highlightQuery={q} />
+                      </div>
                       <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-surface btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenSpecialist('tool_lesson', l.id);
-                          }}
-                        >
-                          打开教案编辑器
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenSpecialist('tool_lesson', l.id);
+                            }}
+                          >
+                            打开教案编辑器
+                          </button>
+                          {l.artifact_id && (
+                            <a
+                              href={resolveApiUrl(`/api/artifacts/${l.artifact_id}/download`)}
+                              download
+                              className="btn btn-surface btn-sm"
+                              style={{ textDecoration: 'none' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSafeDownload(e, `/api/artifacts/${l.artifact_id}/download`, `${l.title}.docx`);
+                              }}
+                              data-testid={`history-download-${delKey}`}
+                            >
+                              ⬇ 下载
+                            </a>
+                          )}
+                        </div>
                         {confirmDeleteStudioKey === delKey ? (
                           <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
                             <button
@@ -948,10 +1101,14 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                     }}
                   >
                     <span className="badge badge-info">试卷 · {ex.exam.questions.length} 题</span>
-                    <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{ex.title}</div>
-                    <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{ex.subject} · 满分 {ex.exam.total_score} 分</div>
+                    <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>
+                      <MathText inline text={ex.title} highlightQuery={q} />
+                    </div>
+                    <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                      <MathText inline text={ex.subject} highlightQuery={q} /> · 满分 {ex.exam.total_score} 分
+                    </div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
@@ -974,6 +1131,21 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                         >
                           查看解析卷
                         </button>
+                        {ex.student_artifact_id && (
+                          <a
+                            href={resolveApiUrl(`/api/artifacts/${ex.student_artifact_id}/download`)}
+                            download
+                            className="btn btn-surface btn-sm"
+                            style={{ textDecoration: 'none' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSafeDownload(e, `/api/artifacts/${ex.student_artifact_id}/download`, `${ex.title}_学生卷.docx`);
+                            }}
+                            data-testid={`history-download-${delKey}`}
+                          >
+                            ⬇ 下载
+                          </a>
+                        )}
                       </div>
                       {confirmDeleteStudioKey === delKey ? (
                         <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
@@ -1034,21 +1206,40 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                     }}
                   >
                     <span className="badge badge-verified">学情脱敏报告</span>
-                    <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{rp.title}</div>
+                    <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>
+                      <MathText inline text={rp.title} highlightQuery={q} />
+                    </div>
                     <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
                       样本 {rp.stats.student_count} 人 · 均分 {rp.stats.summary.mean}
                     </div>
                     <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-surface btn-sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenSpecialist('tool_analytics', rp.id);
-                        }}
-                      >
-                        查看学情看板
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSpecialist('tool_analytics', rp.id);
+                          }}
+                        >
+                          查看学情看板
+                        </button>
+                        {rp.artifact_id && (
+                          <a
+                            href={resolveApiUrl(`/api/artifacts/${rp.artifact_id}/download`)}
+                            download
+                            className="btn btn-surface btn-sm"
+                            style={{ textDecoration: 'none' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSafeDownload(e, `/api/artifacts/${rp.artifact_id}/download`, `${rp.title}.docx`);
+                            }}
+                            data-testid={`history-download-${delKey}`}
+                          >
+                            ⬇ 下载
+                          </a>
+                        )}
+                      </div>
                       {confirmDeleteStudioKey === delKey ? (
                         <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
                           <button
@@ -1109,9 +1300,11 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                       <span className={`badge ${er.mastery_level >= 3 ? 'badge-verified' : er.mastery_level === 2 ? 'badge-info' : 'badge-warn'}`}>
                         错题本 · {er.mastery_level >= 3 ? '已掌握' : er.mastery_level === 2 ? '较熟悉' : '待巩固'}
                       </span>
-                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: 'var(--ink-primary)' }}>{er.topic_tag}</div>
+                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: 'var(--ink-primary)' }}>
+                        <MathText inline text={er.topic_tag} highlightQuery={q} />
+                      </div>
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
-                        {er.subject} · {er.grade_level}
+                        <MathText inline text={`${er.subject} · ${er.grade_level}`} highlightQuery={q} />
                       </div>
                       <div
                         style={{
@@ -1124,7 +1317,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                           overflow: 'hidden',
                         }}
                       >
-                        <MathText text={er.question_text} inline />
+                        <MathText text={er.question_text} inline highlightQuery={q} />
                       </div>
                     </div>
                     <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>

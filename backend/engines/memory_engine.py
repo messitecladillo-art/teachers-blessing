@@ -245,6 +245,8 @@ async def create_remediation_quiz(
     *,
     topic_tags: list[str] | None = None,
     count: int = 4,
+    subject: str = "",
+    grade_level: str = "",
 ) -> dict[str, Any]:
     """Proactively assemble or generate a targeted micro-quiz for current weak topics and save to DB."""
     dash = get_memory_dashboard()
@@ -255,14 +257,22 @@ async def create_remediation_quiz(
         chosen = ["函数单调性与极值", "集合运算与逻辑边界"]
 
     target_count = max(3, min(8, int(count)))
-    subject = dash["weak_topics"][0]["subject"] if dash["weak_topics"] else dash["preferences"].get("preferred_subject", "高中数学")
-    grade = dash["weak_topics"][0]["grade_level"] if dash["weak_topics"] else dash["preferences"].get("preferred_grade", "高二年级")
+    explicit_subject = (subject or "").strip()
+    explicit_grade = (grade_level or "").strip()
+    eff_subject = (
+        explicit_subject
+        or (dash["weak_topics"][0]["subject"] if dash["weak_topics"] else dash["preferences"].get("preferred_subject", "高中数学"))
+    )
+    eff_grade = (
+        explicit_grade
+        or (dash["weak_topics"][0]["grade_level"] if dash["weak_topics"] else dash["preferences"].get("preferred_grade", "高二年级"))
+    )
 
     exam_obj: dict[str, Any] | None = None
     # Try fast deterministic question bank selection if high school math topics match
     joined_kw = " ".join(chosen)
-    bank_match = find_bank_match(joined_kw)
-    if bank_match and ("数学" in subject or "high" in grade.lower() or "高" in grade):
+    bank_match = find_bank_match(joined_kw) if "数学" in eff_subject else None
+    if bank_match and ("数学" in eff_subject and ("high" in eff_grade.lower() or "高" in eff_grade or not explicit_grade)):
         try:
             q_cnt = max(4, min(8, target_count))
             res = assemble_from_bank(
@@ -293,7 +303,7 @@ async def create_remediation_quiz(
         mistake_line = "；".join(mistakes[:3]) or "审题漏看定义域或运算符号偏差"
 
         prompt = (
-            f"学科：{subject} ｜ 学段：{grade}\n"
+            f"学科：{eff_subject} ｜ 学段：{eff_grade}\n"
             f"薄弱知识点：{'、'.join(chosen)}\n"
             f"历史高频错因：{mistake_line}\n"
             f"请命制 {target_count} 道针对性巩固小测（优先包含 2~3 道单选题和 1~2 道计算/解答题），"
@@ -316,6 +326,10 @@ async def create_remediation_quiz(
     exam_obj["id"] = eid
     title = str(exam_obj.get("title") or f"薄弱点巩固小测：{'、'.join(chosen[:2])}")
     exam_obj["title"] = title
+    final_subject = explicit_subject or str(exam_obj.get("subject") or eff_subject)
+    final_grade = explicit_grade or str(exam_obj.get("grade_level") or eff_grade)
+    exam_obj["subject"] = final_subject
+    exam_obj["grade_level"] = final_grade
 
     stu_path = compile_exam_docx(exam_obj, eid, edition="student")
     tea_path = compile_exam_docx(exam_obj, eid, edition="teacher")
@@ -352,8 +366,8 @@ async def create_remediation_quiz(
             (
                 eid,
                 title,
-                str(exam_obj.get("subject") or subject),
-                str(exam_obj.get("grade_level") or grade),
+                final_subject,
+                final_grade,
                 json.dumps(exam_obj, ensure_ascii=False),
                 stu_art["id"],
                 tea_art["id"],

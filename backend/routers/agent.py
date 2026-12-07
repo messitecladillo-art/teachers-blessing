@@ -56,7 +56,10 @@ class PreferencesUpdateReq(BaseModel):
 
 class RemediationQuizReq(BaseModel):
     topics: list[str] = []
+    weak_topics: list[str] = []
     count: int = 4
+    subject: str = ""
+    grade_level: str = ""
 
 
 class InsertVisualReq(BaseModel):
@@ -177,7 +180,13 @@ async def update_preferences_endpoint(req: PreferencesUpdateReq) -> dict[str, An
 
 @router.post("/memory/remediation-quiz")
 async def create_remediation_quiz_endpoint(req: RemediationQuizReq) -> dict[str, Any]:
-    res = await create_remediation_quiz(topic_tags=req.topics, count=req.count)
+    chosen_topics = req.topics or req.weak_topics
+    res = await create_remediation_quiz(
+        topic_tags=chosen_topics,
+        count=req.count,
+        subject=req.subject,
+        grade_level=req.grade_level,
+    )
     return {"ok": True, **res}
 
 

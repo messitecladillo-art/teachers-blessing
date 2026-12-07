@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CourseRecord, WeeklyTracker } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import { MathText } from '../components/MathText';
 import { useAnimatedNumber, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 
 interface HkMyCoursesViewProps {
@@ -36,6 +37,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   onCourseUpdated,
 }) => {
   const [filter, setFilter] = useState<'all' | 'in_progress' | 'completed'>('all');
+  const [sortBy, setSortBy] = useState<'recent' | 'progress' | 'newest'>('recent');
   const [query, setQuery] = useState('');
   const [menuId, setMenuId] = useState<string | null>(null);
   const [cachedMenuId, setCachedMenuId] = useState<string | null>(null);
@@ -181,13 +183,22 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   const hasActiveFilter = filter !== 'all' || Boolean(query.trim());
 
   const visibleCourses = useMemo(() => {
-    return queryMatchedCourses.filter((c) => {
+    const filtered = queryMatchedCourses.filter((c) => {
       const isDone = c.status === 'completed' || c.progress_pct >= 100;
       if (filter === 'in_progress' && isDone) return false;
       if (filter === 'completed' && !isDone) return false;
       return true;
     });
-  }, [queryMatchedCourses, filter]);
+    const sorted = [...filtered];
+    if (sortBy === 'progress') {
+      sorted.sort((a, b) => (b.progress_pct || 0) - (a.progress_pct || 0) || (b.updated_at || 0) - (a.updated_at || 0));
+    } else if (sortBy === 'newest') {
+      sorted.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    } else {
+      sorted.sort((a, b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
+    }
+    return sorted;
+  }, [queryMatchedCourses, filter, sortBy]);
 
   return (
     <div className="hk-page-wrap">
@@ -254,30 +265,44 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
           </button>
         </div>
 
-        <div className="hk-input-clear-wrap" style={{ minWidth: 250, flex: '0 1 320px' }}>
-          <input
-            className="input"
-            style={{ borderRadius: 999, paddingLeft: 16, paddingRight: 32, height: 38, background: 'var(--bg-paper)' }}
-            placeholder="搜索课程..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
-                e.stopPropagation();
-                setQuery('');
-              }
-            }}
-          />
-          {query && (
-            <button
-              type="button"
-              className="hk-input-clear-btn"
-              aria-label="清空搜索词"
-              onClick={() => setQuery('')}
-            >
-              ×
-            </button>
-          )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '0 1 460px', justifyContent: 'flex-end' }}>
+          <select
+            className="select"
+            aria-label="课程排序方式"
+            data-testid="my-courses-sort"
+            style={{ width: 136, height: 38, borderRadius: 999, padding: '0 12px', fontSize: 12.5, background: 'var(--bg-paper)' }}
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'recent' | 'progress' | 'newest')}
+          >
+            <option value="recent">最近学习</option>
+            <option value="progress">进度从高到低</option>
+            <option value="newest">最新加入</option>
+          </select>
+          <div className="hk-input-clear-wrap" style={{ minWidth: 220, flex: '1 1 240px' }}>
+            <input
+              className="input"
+              style={{ borderRadius: 999, paddingLeft: 16, paddingRight: 32, height: 38, background: 'var(--bg-paper)' }}
+              placeholder="搜索课程..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="hk-input-clear-btn"
+                aria-label="清空搜索词"
+                onClick={() => setQuery('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -407,7 +432,9 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                             </button>
                           </div>
                         ) : (
-                          <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.3 }}>{c.title}</div>
+                          <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.3 }}>
+                            <MathText inline text={c.title} highlightQuery={query} />
+                          </div>
                         )}
                       </div>
                       <div

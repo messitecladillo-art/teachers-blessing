@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 答疑引导全闭环升级：拖拽传图、H 键提示、变式红绿对照与 7 日计划智能同步</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程空间微测红绿对照与错题直达、知识结构导图一键补齐</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              分步答疑支持直接拖入题目配图或草稿、一键清空重填、圆点进度与 H 键逐级解锁提示，并可一键转为演示课件；同类变式题作答后即时红绿标识正误并支持 A–D 键盘选答，多轮追问支持语音朗读与自适应换行，7 日复习计划自动带入薄弱专题并补齐每日预计时长。
+              课程空间侧栏实时显示「单元 / 资料 / 练习」数量，支持一键补齐本课知识结构导图；随堂微测提交后即时红绿高亮正误选项，错题可一键直达错题本复盘，空题讲次亦可直接生成整课配套测验卷或进入白板课堂。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 白板课堂三档同屏比例、多题随堂题号导航与板书口播初稿生成</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 个人知识库讲义直转教案与课件、页内重命名排序及速查表卡片精修</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              板书与画图同屏新增「板书宽 / 均衡 / 画板宽」三档比例与单块板书一键复制，大纲抽屉点击静音定位与单步试听互不干扰；多题随堂检验支持题号快速跳转、A–D 连续选答及批改后「仅看错题」聚焦复盘；板书编辑器支持根据要点一键生成口语讲解初稿。
+              知识库文档支持原位重命名、按上传时间或章节字数排序、分章语音朗读，并可一键带入核心摘录生成教学教案或演示课件；学科速查表支持单节卡片就地编辑保存（Ctrl+S）与一键转为教学教案，打印时自动收起编辑框。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 电子表格直传学情诊断、讲评教案一键生成与教案试讲自查清单</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 学习日历打卡与去学习分离、课件组卷双向互通及历史记录直下</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              成绩分析支持直接上传或拖入 .xlsx 电子表格自动读取并隐去姓名学号，诊断完成后可一键生成专题讲评教案；教案工坊新增板书与随堂练习两节局部重写、单题跳往答疑验算、一键扩充随堂测验卷，以及可勾选持久化的试讲自查核验清单与省墨打印样式。
+              学习日历将勾选完成与「去学习」拆分为独立动作，薄弱专题新增分步精讲与已掌握标记，月历格子实时展示当日完成进度；课件工坊与组卷工坊实现同步教案与随堂出卷双向互通，历史记录支持对话重命名、搜索词高亮与文件一键下载，并支持 Alt+← 安全返回。
             </div>
           </div>
 

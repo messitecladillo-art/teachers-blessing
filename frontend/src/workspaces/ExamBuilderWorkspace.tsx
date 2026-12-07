@@ -49,6 +49,14 @@ interface ExamBuilderWorkspaceProps {
     domain?: string,
     branch?: string
   ) => void;
+  onExportExamToLesson?: (
+    title: string,
+    subject: string,
+    grade: string,
+    material: string,
+    domain?: string,
+    branch?: string
+  ) => void;
   onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
   onOpenErrorBook?: () => void;
   onAskTutorQuestion?: (subject: string, grade: string, prompt: string) => void;
@@ -149,6 +157,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   onConsumeExternalExam,
   onArtifactsChanged,
   onExportExamToPpt,
+  onExportExamToLesson,
   onOpenLinkedItem,
   onOpenErrorBook,
   onAskTutorQuestion,
@@ -1775,31 +1784,60 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     打印试卷
                   </button>
                   {!(viewMode === 'take' && !submissionResult) && (
-                    <button
-                      type="button"
-                      className="btn btn-surface btn-sm"
-                      disabled={saving}
-                      onClick={async () => {
-                        let currentRec = activeExam;
-                        if (isExamDirty) {
-                          if (saving) return;
-                          const saved = await handleSaveExam();
-                          if (!saved) return;
-                          currentRec = saved;
-                        }
-                        onExportExamToPpt(
-                          `${currentRec.exam.title}·讲评课件`,
-                          currentRec.subject,
-                          currentRec.grade_level,
-                          formatExamForPpt(currentRec),
-                          domainId,
-                          branch
-                        );
-                      }}
-                      data-testid="btn-exam-to-ppt"
-                    >
-                      <IconSlideDeck size={13} color="var(--accent)" /> 转讲评课件
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={saving}
+                        onClick={async () => {
+                          let currentRec = activeExam;
+                          if (isExamDirty) {
+                            if (saving) return;
+                            const saved = await handleSaveExam();
+                            if (!saved) return;
+                            currentRec = saved;
+                          }
+                          onExportExamToPpt(
+                            `${currentRec.exam.title}·讲评课件`,
+                            currentRec.subject,
+                            currentRec.grade_level,
+                            formatExamForPpt(currentRec),
+                            domainId,
+                            branch
+                          );
+                        }}
+                        data-testid="btn-exam-to-ppt"
+                      >
+                        <IconSlideDeck size={13} color="var(--accent)" /> 转讲评课件
+                      </button>
+                      {onExportExamToLesson && (
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          disabled={saving}
+                          onClick={async () => {
+                            let currentRec = activeExam;
+                            if (isExamDirty) {
+                              if (saving) return;
+                              const saved = await handleSaveExam();
+                              if (!saved) return;
+                              currentRec = saved;
+                            }
+                            onExportExamToLesson(
+                              `${currentRec.exam.title}·讲评教案`,
+                              currentRec.subject,
+                              currentRec.grade_level,
+                              formatExamForPpt(currentRec),
+                              domainId,
+                              branch
+                            );
+                          }}
+                          data-testid="btn-exam-to-lesson"
+                        >
+                          📄 转讲评教案
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

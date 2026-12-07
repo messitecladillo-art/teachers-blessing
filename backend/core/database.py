@@ -463,9 +463,15 @@ def get_telemetry_summary() -> dict[str, Any]:
 
 
 def unlink_course_companion(conn: sqlite3.Connection, field_key: str, target_id: str) -> int:
-    """Remove deleted companion record reference (lesson_id / deck_id / exam_id) from courses.linked_ids_json."""
+    """Remove deleted companion record reference (lesson_id / deck_id / exam_id / mindmap_id) from courses.linked_ids_json."""
     if not field_key or not target_id:
         return 0
+    paired_art_keys = {
+        "lesson_id": "lesson_artifact_id",
+        "deck_id": "ppt_artifact_id",
+        "exam_id": "exam_artifact_id",
+        "mindmap_id": "mindmap_artifact_id",
+    }
     updated = 0
     rows = conn.execute("SELECT id, linked_ids_json FROM courses").fetchall()
     now = _now_ts()
@@ -476,6 +482,9 @@ def unlink_course_companion(conn: sqlite3.Connection, field_key: str, target_id:
             continue
         if isinstance(linked, dict) and linked.get(field_key) == target_id:
             linked.pop(field_key, None)
+            art_key = paired_art_keys.get(field_key)
+            if art_key:
+                linked.pop(art_key, None)
             conn.execute(
                 "UPDATE courses SET linked_ids_json = ?, updated_at = ? WHERE id = ?",
                 (json.dumps(linked, ensure_ascii=False), now, r["id"]),

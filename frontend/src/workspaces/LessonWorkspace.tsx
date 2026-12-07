@@ -35,7 +35,11 @@ interface LessonWorkspaceProps {
     branch?: string
   ) => void;
   onVerifyExerciseInTutor?: (subject: string, grade: string, question: string) => void;
-  onCreateQuizFromExercises?: (topics: string[]) => void | Promise<void>;
+  onCreateQuizFromExercises?: (
+    topics: string[],
+    subject?: string,
+    gradeLevel?: string
+  ) => void | Promise<void>;
 }
 
 function formatLessonForPpt(draft: LessonContent, domainId: string, branch: string): string {
@@ -1367,12 +1371,18 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                               setErrorMsg('');
                               try {
                                 if (onCreateQuizFromExercises) {
-                                  await onCreateQuizFromExercises(topics);
+                                  await onCreateQuizFromExercises(topics, draft.subject, draft.grade_level);
                                   return;
                                 }
                                 await apiJson('/api/agent/memory/remediation-quiz', {
                                   method: 'POST',
-                                  body: JSON.stringify({ topics, weak_topics: topics, count: 4 }),
+                                  body: JSON.stringify({
+                                    topics,
+                                    weak_topics: topics,
+                                    count: 4,
+                                    subject: draft.subject,
+                                    grade_level: draft.grade_level,
+                                  }),
                                 });
                                 setSaveToast('已根据本课随堂练习扩充为 4 题随堂测验卷，可在组卷工作台查看。');
                                 onArtifactsChanged();

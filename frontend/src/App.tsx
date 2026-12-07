@@ -90,6 +90,14 @@ interface ParsedHashState {
 
 const VALID_TOOL_ROUTES = new Set<string>(['tutor', 'lesson', 'ppt', 'exam', 'analytics', 'mindmap']);
 
+function resolveSafeBackRoute(cur: HkRoute, prev: HkRoute, hasCourse: boolean): HkRoute {
+  if (cur === 'whiteboard') return hasCourse ? 'course_space' : 'courses';
+  let dest: HkRoute = prev === cur ? 'home' : prev;
+  if (cur === 'course_space' && dest === 'whiteboard') dest = 'courses';
+  if ((dest === 'course_space' || dest === 'whiteboard') && !hasCourse) dest = 'courses';
+  return dest;
+}
+
 function parseHashLocation(hashStr: string): ParsedHashState {
   const clean = (hashStr || '').replace(/^#\/?/, '').trim();
   if (!clean || clean === 'home') return { route: 'home', homeTab: 'craft' };
@@ -182,6 +190,10 @@ export const App: React.FC = () => {
   const cheatsheetCourseSeqRef = useRef(0);
   const routeRef = useRef<HkRoute>(route);
   routeRef.current = route;
+  const prevRouteRef = useRef<HkRoute>(prevRoute);
+  prevRouteRef.current = prevRoute;
+  const activeCourseRef = useRef<CourseRecord | null>(activeCourse);
+  activeCourseRef.current = activeCourse;
   const artifactsHydratedRef = useRef(false);
   const [seenArtifactCount, setSeenArtifactCount] = useState(0);
 
@@ -296,6 +308,30 @@ export const App: React.FC = () => {
           } else {
             setDesktopSidebarCollapsed((v) => !v);
           }
+        }
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() || '';
+        const isTyping =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(target?.isContentEditable);
+        if (
+          !isTyping &&
+          !document.querySelector('.modal-backdrop, .drawer-backdrop, .hk-mobile-overlay, .hk-wb-drawer.mobile-open') &&
+          routeRef.current !== 'home'
+        ) {
+          e.preventDefault();
+          const cur = routeRef.current;
+          const dest = resolveSafeBackRoute(cur, prevRouteRef.current, Boolean(activeCourseRef.current));
+          if (cur === 'whiteboard') {
+            void refreshCourses();
+          }
+          setPrevRoute(dest === 'course_space' ? 'courses' : 'home');
+          setRoute(dest);
         }
         return;
       }
@@ -679,6 +715,13 @@ export const App: React.FC = () => {
 
   const isDotCanvasRoute = route === 'home' || route === 'courses' || route === 'calendar' || route === 'marketplace' || route === 'course_space' || route === 'history' || route === 'kb' || route === 'cheatsheet';
   const showSidebarShell = route !== 'whiteboard';
+  const safeBackTarget = resolveSafeBackRoute(route, prevRoute, Boolean(activeCourse));
+
+  useEffect(() => {
+    if (!restoringDeepRoute && !activeCourse && (route === 'course_space' || route === 'whiteboard')) {
+      setRoute('courses');
+    }
+  }, [restoringDeepRoute, activeCourse, route]);
 
   return (
     <div className="hk-shell">
@@ -741,35 +784,39 @@ export const App: React.FC = () => {
             onOpenPedagogy={() => setPedagogyOpen(true)}
             onOpenInsights={() => setInsightsOpen(true)}
             backLabel={
-              prevRoute === 'course_space' || prevRoute === 'courses'
+              safeBackTarget === 'course_space' || safeBackTarget === 'courses'
                 ? '返回课程'
-                : prevRoute === 'whiteboard'
+                : safeBackTarget === 'whiteboard'
                 ? '返回白板课堂'
-                : prevRoute === 'calendar'
+                : safeBackTarget === 'calendar'
                 ? '返回学习动态'
-                : prevRoute === 'kb'
+                : safeBackTarget === 'kb'
                 ? '返回知识库'
-                : prevRoute === 'history'
+                : safeBackTarget === 'history'
                 ? '返回历史记录'
-                : prevRoute === 'marketplace'
+                : safeBackTarget === 'marketplace'
                 ? '返回课程集市'
-                : prevRoute === 'cheatsheet'
+                : safeBackTarget === 'cheatsheet'
                 ? '返回速查表'
-                : prevRoute === 'tool_exam'
+                : safeBackTarget === 'tool_exam'
                 ? '返回试卷组卷'
-                : prevRoute === 'tool_lesson'
+                : safeBackTarget === 'tool_lesson'
                 ? '返回教案设计'
-                : prevRoute === 'tool_ppt'
+                : safeBackTarget === 'tool_ppt'
                 ? '返回课件制作'
-                : prevRoute === 'tool_analytics'
+                : safeBackTarget === 'tool_analytics'
                 ? '返回成绩分析'
-                : prevRoute === 'tool_mindmap'
+                : safeBackTarget === 'tool_mindmap'
                 ? '返回结构导图'
-                : prevRoute === 'tool_tutor'
+                : safeBackTarget === 'tool_tutor'
                 ? '返回题目答疑'
                 : '返回首页'
             }
-            onBackFromTool={() => navigateTo(prevRoute === route ? 'home' : prevRoute)}
+            onBackFromTool={() => {
+              const dest = resolveSafeBackRoute(route, prevRoute, Boolean(activeCourse));
+              setPrevRoute(dest === 'course_space' ? 'courses' : 'home');
+              setRoute(dest);
+            }}
             onOpenCommandPalette={() => {
               setCmdkShortcutsNonce(0);
               setCmdkOpen(true);
@@ -924,6 +971,12 @@ export const App: React.FC = () => {
                   setRoute('tool_mindmap');
                 }
               }}
+              onOpenErrorBook={() => {
+                setTutorTab('errorbook');
+                setExternalErrorId(null);
+                setPrevRoute('course_space');
+                setRoute('tool_tutor');
+              }}
             />
           )}
 
@@ -1060,12 +1113,36 @@ export const App: React.FC = () => {
                   target_tab: 'ppt',
                 });
               }}
+              onExportToLesson={(title, subj, grade, material) => {
+                setPrevRoute('cheatsheet');
+                handleTransferToTeach({
+                  title,
+                  subject: subj,
+                  grade_level: grade,
+                  context_summary: material,
+                  target_tab: 'lesson',
+                });
+              }}
             />
           )}
 
           {route === 'calendar' && (
             <HkLearningFeedView
               onArtifactsChanged={refreshSystemAndArtifacts}
+              onOpenCourseSpace={(cid) => {
+                setPrevRoute('calendar');
+                void openCourseSpace(cid);
+              }}
+              onPracticeTopic={(topic, subj) => {
+                setExternalTutorPrompt({
+                  subject: subj || '高中数学',
+                  grade: '高二年级',
+                  question: `请帮我分步梳理专题「${topic}」的核心概念、判定条件与典型易错反例，并附一道自测变式题。`,
+                });
+                setTutorTab('solve');
+                setPrevRoute('calendar');
+                setRoute('tool_tutor');
+              }}
               onStartRemediationExam={(examId) => {
                 setExternalExamId(examId);
                 setExternalExamView('take');
@@ -1108,6 +1185,7 @@ export const App: React.FC = () => {
                 if (activeThreadId === tid) setActiveThreadId(null);
                 refreshThreads();
               }}
+              onThreadsChanged={refreshThreads}
               onCourseDeleted={(cid) => {
                 if (activeCourse?.id === cid) setActiveCourse(null);
                 refreshCourses();
@@ -1153,6 +1231,27 @@ export const App: React.FC = () => {
                   `请结合知识库讲义《${docTitle}》中的「${chapterTitle}」帮我深入梳理核心要点与易错点：\n${snippet.slice(0, 260)}`
                 );
                 navigateTo('home');
+              }}
+              onTransferDocToTeach={(target, doc, snippet) => {
+                setPrevRoute('kb');
+                handleTransferToTeach({
+                  title: doc.title,
+                  subject: '高中数学',
+                  grade_level: '高二年级',
+                  context_summary: snippet,
+                  target_tab: target,
+                });
+              }}
+              onSourcesChanged={() => {
+                const curCourse = activeCourseRef.current;
+                if (!curCourse) return;
+                apiJson<{ course: CourseRecord; materials: SourceDocMeta[] }>(`/api/courses/${curCourse.id}`)
+                  .then((res) => {
+                    if (activeCourseRef.current?.id !== curCourse.id) return;
+                    if (res.course) setActiveCourse(res.course);
+                    if (res.materials) setActiveCourseMaterials(res.materials);
+                  })
+                  .catch(() => {});
               }}
             />
           )}
@@ -1225,12 +1324,18 @@ export const App: React.FC = () => {
                   setPrevRoute('tool_lesson');
                   setRoute('tool_tutor');
                 }}
-                onCreateQuizFromExercises={async (topics = []) => {
+                onCreateQuizFromExercises={async (topics = [], subj, grade) => {
                   const res = await apiJson<{ exam_record?: { id: string }; exam_id?: string }>(
                     '/api/agent/memory/remediation-quiz',
                     {
                       method: 'POST',
-                      body: JSON.stringify({ weak_topics: topics, topics, count: 4 }),
+                      body: JSON.stringify({
+                        weak_topics: topics,
+                        topics,
+                        count: 4,
+                        ...(subj ? { subject: subj } : {}),
+                        ...(grade ? { grade_level: grade } : {}),
+                      }),
                     }
                   );
                   const examId = res.exam_record?.id || res.exam_id;
@@ -1256,6 +1361,40 @@ export const App: React.FC = () => {
                   setExternalDeckSlideNumber(null);
                 }}
                 onArtifactsChanged={refreshStudioAndCourses}
+                onExportDeckToLesson={(title, subject, grade, material, domain, branch) =>
+                  handleTransferToTeach({
+                    title,
+                    subject,
+                    grade_level: grade,
+                    domain,
+                    branch,
+                    context_summary: material,
+                    target_tab: 'lesson',
+                  })
+                }
+                onCreateQuizFromDeck={async (topics = [], subj, grade) => {
+                  const res = await apiJson<{ exam_record?: { id: string }; exam_id?: string }>(
+                    '/api/agent/memory/remediation-quiz',
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        weak_topics: topics,
+                        topics,
+                        count: 4,
+                        ...(subj ? { subject: subj } : {}),
+                        ...(grade ? { grade_level: grade } : {}),
+                      }),
+                    }
+                  );
+                  const examId = res.exam_record?.id || res.exam_id;
+                  if (examId) {
+                    setExternalExamId(examId);
+                    setExternalExamView('teacher');
+                    setPrevRoute('tool_ppt');
+                    setRoute('tool_exam');
+                    refreshStudioAndCourses();
+                  }
+                }}
               />
             )}
 
@@ -1280,6 +1419,18 @@ export const App: React.FC = () => {
                 }}
                 onExportExamToPpt={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
+                }
+                onExportExamToLesson={(title, subject, grade, material, domain, branch) =>
+                  handleTransferToTeach({
+                    title,
+                    subject,
+                    grade_level: grade,
+                    domain,
+                    branch,
+                    lesson_type: '专题复习与讲评课',
+                    context_summary: material,
+                    target_tab: 'lesson',
+                  })
                 }
               />
             )}

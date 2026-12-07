@@ -855,6 +855,7 @@ export interface CalendarTaskItem {
   id: string;
   date_str: string;
   title: string;
+  course_id?: string;
   course_title: string;
   subject: string;
   minutes: number;

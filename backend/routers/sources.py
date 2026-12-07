@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
 from core.config import UPLOADS_DIR
 from core.database import new_id
@@ -14,6 +15,7 @@ from engines.knowledge_index import (
     get_document_chunks,
     index_uploaded_document,
     list_indexed_documents,
+    rename_indexed_document,
     search_source_chunks,
 )
 from engines.source_ingestor import convert_uploaded_source_to_markdown
@@ -86,6 +88,21 @@ async def search_sources(q: str = Query(""), doc_id: str = Query(""), limit: int
 @router.get("/{doc_id}/chunks")
 async def get_source_chunks_endpoint(doc_id: str) -> dict[str, Any]:
     return {"ok": True, "chunks": get_document_chunks(doc_id)}
+
+
+class RenameSourceReq(BaseModel):
+    title: str
+
+
+@router.patch("/{doc_id}")
+async def rename_source_endpoint(doc_id: str, req: RenameSourceReq) -> dict[str, Any]:
+    try:
+        updated = rename_indexed_document(doc_id, req.title)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="讲义资料不存在")
+    return {"ok": True, "document": updated}
 
 
 @router.delete("/{doc_id}")

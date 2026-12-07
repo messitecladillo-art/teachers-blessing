@@ -19,8 +19,15 @@ interface HkCourseSpaceViewProps {
   onOpenCalendar: () => void;
   onAskInstantHelp: (prompt: string) => void;
   onOpenLinkedTool: (kind: 'lesson' | 'ppt' | 'exam' | 'mindmap', id: string) => void;
+  onOpenErrorBook?: () => void;
   onRefreshMaterials?: () => void;
   onArtifactsChanged?: () => void;
+}
+
+function quizChoiceMatches(chosen?: string, expected?: string): boolean {
+  const sel = (chosen || '').trim().charAt(0).toUpperCase();
+  const exp = (expected || '').trim().charAt(0).toUpperCase();
+  return Boolean(sel && exp && sel === exp);
 }
 
 const MASTERY_CYCLE: LectureMastery[] = ['unstarted', 'attempted', 'familiar', 'proficient', 'mastered'];
@@ -42,6 +49,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   onOpenCalendar,
   onAskInstantHelp,
   onOpenLinkedTool,
+  onOpenErrorBook,
   onRefreshMaterials,
   onArtifactsChanged,
 }) => {
@@ -56,9 +64,9 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [expandNote, setExpandNote] = useState('');
   const [expanding, setExpanding] = useState(false);
   const [isExpandDrag, setIsExpandDrag] = useState(false);
-  const [generatingCompanion, setGeneratingCompanion] = useState<'lesson' | 'ppt' | 'exam' | null>(null);
+  const [generatingCompanion, setGeneratingCompanion] = useState<'lesson' | 'ppt' | 'exam' | 'mindmap' | null>(null);
   const [notice, setNotice] = useState('');
-  const [noticeLink, setNoticeLink] = useState<{ kind: 'lesson' | 'ppt' | 'exam'; id: string } | null>(null);
+  const [noticeLink, setNoticeLink] = useState<{ kind: 'lesson' | 'ppt' | 'exam' | 'mindmap'; id: string } | null>(null);
   const [noticeSeq, setNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [undoMastery, setUndoMastery] = useState<{ lecId: string; title: string; prev: LectureMastery } | null>(null);
@@ -89,7 +97,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const previewWasOpenRef = useRef(false);
   const suppressPreviewRestoreRef = useRef(false);
 
-  const pushNotice = (msg: string, link: { kind: 'lesson' | 'ppt' | 'exam'; id: string } | null = null) => {
+  const pushNotice = (msg: string, link: { kind: 'lesson' | 'ppt' | 'exam' | 'mindmap'; id: string } | null = null) => {
     setErrorMsg('');
     setNotice(msg);
     setNoticeLink(link);
@@ -293,6 +301,16 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     allLectures.find((x) => x.lecture.id === course.next_lecture?.id) || allLectures[0] || null;
 
   const activeUnit = course.units.find((u) => u.unit_index === activeUnitIdx) || course.units[0];
+  const materialItemCount =
+    1 +
+    (course.linked_ids?.deck_id ? 1 : 0) +
+    (course.linked_ids?.lesson_id ? 1 : 0) +
+    (course.linked_ids?.mindmap_id ? 1 : 0) +
+    materials.length;
+  const practiceItemCount =
+    (course.linked_ids?.exam_id ? 1 : 0) +
+    allLectures.filter((x) => (x.lecture.quiz_items && x.lecture.quiz_items.length > 0) || x.lecture.kind === 'quiz')
+      .length;
 
   const handleCycleMastery = async (lec: CourseLecture) => {
     const prevM = lec.mastery;
@@ -412,7 +430,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     }
   };
 
-  const handleGenerateCompanion = async (kind: 'lesson' | 'ppt' | 'exam', openOnReady = false) => {
+  const handleGenerateCompanion = async (kind: 'lesson' | 'ppt' | 'exam' | 'mindmap', openOnReady = false) => {
     if (generatingCompanion) return;
     setGeneratingCompanion(kind);
     setNotice('');
@@ -428,20 +446,29 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       if (res.course) {
         onCourseUpdated(res.course);
         onArtifactsChanged?.();
-        const label = kind === 'lesson' ? '配套教学教案' : kind === 'ppt' ? '同步演示课件' : '配套随堂测验卷';
+        const label =
+          kind === 'lesson'
+            ? '配套教学教案'
+            : kind === 'ppt'
+            ? '同步演示课件'
+            : kind === 'mindmap'
+            ? '知识结构思维导图'
+            : '配套随堂测验卷';
         const createdId =
           res.linked_item?.id ||
           (kind === 'lesson'
             ? res.course.linked_ids?.lesson_id
             : kind === 'ppt'
             ? res.course.linked_ids?.deck_id
+            : kind === 'mindmap'
+            ? res.course.linked_ids?.mindmap_id
             : res.course.linked_ids?.exam_id);
         pushNotice(
           `已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`,
           createdId ? { kind, id: createdId } : null
         );
-        if (openOnReady && kind === 'exam' && createdId) {
-          onOpenLinkedTool('exam', createdId);
+        if (openOnReady && createdId) {
+          onOpenLinkedTool(kind, createdId);
         }
       }
     } catch (err) {
@@ -527,8 +554,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     setConfirmIncompleteQuiz(false);
     setSubmittingQuiz(true);
     setQuizSubmitted(true);
-    const correctCount = items.filter((it) => quizAnswers[it.id] === it.answer).length;
-    const wrongItems = items.filter((it) => quizAnswers[it.id] !== it.answer);
+    const correctCount = items.filter((it) => quizChoiceMatches(quizAnswers[it.id], it.answer)).length;
+    const wrongItems = items.filter((it) => !quizChoiceMatches(quizAnswers[it.id], it.answer));
     const order: Record<LectureMastery, number> = {
       unstarted: 0,
       attempted: 1,
@@ -769,11 +796,11 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               data-left-tab="units"
               aria-selected={leftTab === 'units'}
               tabIndex={leftTab === 'units' ? 0 : -1}
-              className={`hk-segmented-btn ${leftTab === 'units' ? 'active' : ''}`}
-              style={{ padding: '6px 8px', fontSize: 12.5 }}
+              className={`hk-segmented-btn tabular-nums ${leftTab === 'units' ? 'active' : ''}`}
+              style={{ padding: '6px 6px', fontSize: 12 }}
               onClick={() => setLeftTab('units')}
             >
-              单元
+              单元 ({course.units.length})
             </button>
             <button
               type="button"
@@ -781,11 +808,11 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               data-left-tab="materials"
               aria-selected={leftTab === 'materials'}
               tabIndex={leftTab === 'materials' ? 0 : -1}
-              className={`hk-segmented-btn ${leftTab === 'materials' ? 'active' : ''}`}
-              style={{ padding: '6px 8px', fontSize: 12.5 }}
+              className={`hk-segmented-btn tabular-nums ${leftTab === 'materials' ? 'active' : ''}`}
+              style={{ padding: '6px 6px', fontSize: 12 }}
               onClick={() => setLeftTab('materials')}
             >
-              资料
+              资料 ({materialItemCount})
             </button>
             <button
               type="button"
@@ -793,11 +820,11 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               data-left-tab="practice"
               aria-selected={leftTab === 'practice'}
               tabIndex={leftTab === 'practice' ? 0 : -1}
-              className={`hk-segmented-btn ${leftTab === 'practice' ? 'active' : ''}`}
-              style={{ padding: '6px 8px', fontSize: 12.5 }}
+              className={`hk-segmented-btn tabular-nums ${leftTab === 'practice' ? 'active' : ''}`}
+              style={{ padding: '6px 6px', fontSize: 12 }}
               onClick={() => setLeftTab('practice')}
             >
-              练习
+              练习 ({practiceItemCount})
             </button>
           </div>
         </div>
@@ -893,7 +920,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 </button>
               )}
 
-              {course.linked_ids?.mindmap_id && (
+              {course.linked_ids?.mindmap_id ? (
                 <button
                   type="button"
                   className="hk-continue-card"
@@ -901,6 +928,17 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 >
                   <div style={{ fontWeight: 600, fontSize: 13 }}>知识结构思维导图</div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>查看节点关系与跨学科关联</div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ width: '100%' }}
+                  disabled={generatingCompanion !== null}
+                  onClick={() => void handleGenerateCompanion('mindmap')}
+                  data-testid="course-gen-mindmap-btn"
+                >
+                  {generatingCompanion === 'mindmap' ? '正在绘制导图…' : '+ 一键生成知识结构导图'}
                 </button>
               )}
 
@@ -1625,14 +1663,42 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             </div>
 
             {!cachedQuizLecture.quiz_items || cachedQuizLecture.quiz_items.length === 0 ? (
-              <div style={{ padding: '16px 0', color: 'var(--ink-muted)', fontSize: 13.5 }}>
-                本讲暂无预置随堂小题，你可以去左栏「练习」打开整卷测试，或点击右上获取专题变式题。
+              <div style={{ padding: '14px 0 4px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ color: 'var(--ink-muted)', fontSize: 13.5, lineHeight: 1.6 }}>
+                  本讲暂无预置随堂小题，可直接一键生成整课配套随堂测验卷，或进入本讲白板课堂现场互动检验。
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={generatingCompanion !== null}
+                    onClick={() => {
+                      closeQuickQuiz();
+                      void handleGenerateCompanion('exam', true);
+                    }}
+                    data-testid="course-quiz-empty-gen-exam"
+                  >
+                    ✨ 一键生成配套随堂卷
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    onClick={() => {
+                      const lid = cachedQuizLecture.id;
+                      closeQuickQuiz();
+                      onOpenWhiteboard(lid);
+                    }}
+                    data-testid="course-quiz-empty-open-wb"
+                  >
+                    ▶ 进入本讲白板课堂
+                  </button>
+                </div>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 {quizSubmitted && (() => {
                   const totalQ = cachedQuizLecture.quiz_items.length;
-                  const rightQ = cachedQuizLecture.quiz_items.filter((it) => quizAnswers[it.id] === it.answer).length;
+                  const rightQ = cachedQuizLecture.quiz_items.filter((it) => quizChoiceMatches(quizAnswers[it.id], it.answer)).length;
                   return (
                     <div className={`${rightQ === totalQ ? 'callout-verified' : 'callout-warn'} hk-stage-swap tabular-nums`} style={{ fontSize: 13 }}>
                       <strong>
@@ -1644,7 +1710,9 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 })()}
                 {cachedQuizLecture.quiz_items.map((q, qi) => {
                   const isUnansweredWarn = !quizSubmitted && confirmIncompleteQuiz && !quizAnswers[q.id];
-                  const isCorrect = quizAnswers[q.id] === q.answer;
+                  const expectedLetter = (q.answer || '').trim().charAt(0).toUpperCase();
+                  const selectedLetter = (quizAnswers[q.id] || '').trim().charAt(0).toUpperCase();
+                  const isCorrect = quizChoiceMatches(quizAnswers[q.id], q.answer);
                   const errSaveState = quizErrorSavedMap[q.id];
                   return (
                     <div
@@ -1677,23 +1745,59 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {q.options.map((opt) => {
-                          const letter = opt.trim().charAt(0);
-                          const selected = quizAnswers[q.id] === letter;
+                          const letter = opt.trim().charAt(0).toUpperCase();
+                          const selected = selectedLetter === letter;
+                          const isExpectedOpt = quizSubmitted && Boolean(expectedLetter) && letter === expectedLetter;
+                          const isWrongSelectedOpt = quizSubmitted && selected && !isExpectedOpt;
                           return (
                             <button
                               key={opt}
                               type="button"
-                              className={`btn ${selected ? 'btn-primary' : 'btn-surface'}`}
-                              style={{ justifyContent: 'flex-start', borderRadius: 10, padding: '8px 12px', textAlign: 'left' }}
+                              className={`btn ${!quizSubmitted && selected ? 'btn-primary' : 'btn-surface'}`}
+                              style={{
+                                justifyContent: 'flex-start',
+                                borderRadius: 10,
+                                padding: '8px 12px',
+                                textAlign: 'left',
+                                gap: 8,
+                                ...(isExpectedOpt
+                                  ? {
+                                      borderColor: 'var(--success)',
+                                      background: 'var(--success-soft)',
+                                      color: 'var(--ink-primary)',
+                                      opacity: 1,
+                                    }
+                                  : isWrongSelectedOpt
+                                  ? {
+                                      borderColor: 'var(--danger)',
+                                      background: 'var(--danger-soft)',
+                                      color: 'var(--ink-primary)',
+                                      opacity: 1,
+                                    }
+                                  : quizSubmitted
+                                  ? { opacity: 0.76 }
+                                  : {}),
+                              }}
                               disabled={quizSubmitted}
+                              data-testid={`course-quiz-opt-${q.id}-${letter}`}
                               onClick={() => {
                                 setConfirmIncompleteQuiz(false);
                                 setQuizAnswers((prev) => ({
                                   ...prev,
-                                  [q.id]: prev[q.id] === letter ? '' : letter,
+                                  [q.id]: (prev[q.id] || '').toUpperCase() === letter ? '' : letter,
                                 }));
                               }}
                             >
+                              {isExpectedOpt && (
+                                <span style={{ color: 'var(--success)', fontWeight: 800, flexShrink: 0 }} aria-hidden="true">
+                                  ✓
+                                </span>
+                              )}
+                              {isWrongSelectedOpt && (
+                                <span style={{ color: 'var(--danger)', fontWeight: 800, flexShrink: 0 }} aria-hidden="true">
+                                  ✕
+                                </span>
+                              )}
                               <MathText text={opt} />
                             </button>
                           );
@@ -1724,12 +1828,35 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                                   💬 追问这道题
                                 </button>
                                 {errSaveState === 'saved' ? (
-                                  <span
-                                    className="badge badge-verified"
-                                    data-testid={`course-quiz-auto-err-saved-${q.id}`}
-                                  >
-                                    ✓ 已自动记入错题本
-                                  </span>
+                                  onOpenErrorBook ? (
+                                    <span data-testid={`course-quiz-auto-err-saved-${q.id}`} style={{ display: 'inline-flex' }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-surface btn-sm"
+                                        style={{
+                                          padding: '2px 9px',
+                                          fontSize: 11.5,
+                                          color: 'var(--success)',
+                                          borderColor: 'var(--success)',
+                                          fontWeight: 600,
+                                        }}
+                                        onClick={() => {
+                                          closeQuickQuiz();
+                                          onOpenErrorBook();
+                                        }}
+                                        data-testid={`course-quiz-open-errorbook-${q.id}`}
+                                      >
+                                        ✓ 已入错题本 · 查看 →
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="badge badge-verified"
+                                      data-testid={`course-quiz-auto-err-saved-${q.id}`}
+                                    >
+                                      ✓ 已自动记入错题本
+                                    </span>
+                                  )
                                 ) : errSaveState === 'saving' ? (
                                   <span className="badge badge-neutral">正在记入错题本…</span>
                                 ) : (

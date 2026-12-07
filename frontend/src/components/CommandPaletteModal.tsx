@@ -87,6 +87,8 @@ const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: 
     items: [
       { keys: ['Ctrl', 'K'], desc: '打开全局搜索与快速跳转' },
       { keys: ['Ctrl', '\\'], desc: '随时收起或展开左侧导航栏腾出画布' },
+      { keys: ['Alt', '←'], desc: '安全返回上一工作台或首页' },
+      { keys: ['T'], desc: '在学习日历中一键定位回到今天' },
       { keys: ['?'], desc: '查看全局键盘快捷键说明' },
       { keys: ['←', '→'], desc: '在分段切换栏中左右切换选项' },
       { keys: ['Esc'], desc: '清空当前搜索词或关闭浮层面板' },
@@ -95,7 +97,7 @@ const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: 
   {
     title: '编辑、防丢与保存',
     items: [
-      { keys: ['Ctrl', 'S'], desc: '保存教案、课件页、试卷、学情备注或导图' },
+      { keys: ['Ctrl', 'S'], desc: '保存教案、课件页、试卷、速查表、学情备注或导图' },
       { keys: ['Ctrl', 'Z'], desc: '撤销思维导图画布或白板批注上一步操作' },
       { keys: ['Ctrl', 'Shift', 'Z'], desc: '重做思维导图画布或白板批注操作' },
       { keys: ['Ctrl', 'Enter'], desc: '提交在线答卷、随堂检验或保存当前段落' },
@@ -103,10 +105,12 @@ const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: 
     ],
   },
   {
-    title: '白板课堂与课件试讲',
+    title: '白板课堂、答疑与课件试讲',
     items: [
       { keys: ['空格'], desc: '白板课堂播放/暂停讲解，试讲视图翻下一页' },
       { keys: ['←', '→'], desc: '白板课堂上下步骤切换，课件画布前后翻页' },
+      { keys: ['H'], desc: '题目答疑中逐级解锁下一条启发提示' },
+      { keys: ['A – D'], desc: '随堂测验、在线作答与变式自测键盘快速选答' },
       { keys: ['P'], desc: '课件全屏试讲视图中暂停或继续计时' },
       { keys: ['双击三维图'], desc: '将三维曲面或混沌吸引子视角一键复位' },
     ],

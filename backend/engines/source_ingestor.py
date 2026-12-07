@@ -531,6 +531,9 @@ def split_markdown_to_chapters(md_text: str, default_title: str = "文档正文"
         if buf:
             lbl = ch_title if part_idx == 1 else f"{ch_title}（片段 {part_idx}）"
             chunks.append({"chapter_title": lbl, "content": buf})
+    if not chunks and text:
+        fallback_title = raw_sections[0][0] if raw_sections else default_title
+        chunks.append({"chapter_title": fallback_title, "content": text[:max_len]})
     return chunks
 
 

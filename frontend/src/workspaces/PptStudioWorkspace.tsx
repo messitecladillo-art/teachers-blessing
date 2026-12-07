@@ -40,6 +40,30 @@ interface PptStudioWorkspaceProps {
   externalSlideNumber?: number | null;
   onConsumeExternalDeck?: () => void;
   onArtifactsChanged: () => void;
+  onExportDeckToLesson?: (
+    title: string,
+    subject: string,
+    grade: string,
+    material: string,
+    domain?: string,
+    branch?: string
+  ) => void;
+  onCreateQuizFromDeck?: (
+    topics: string[],
+    subject?: string,
+    gradeLevel?: string
+  ) => Promise<void> | void;
+}
+
+function formatDeckForLesson(deck: PptDeck): string {
+  const lines = [`课件课题：《${deck.title}》（${deck.subject} · ${deck.grade_level}）`];
+  for (const sl of deck.slides || []) {
+    lines.push(`第 ${sl.slide_number} 页【${sl.title}】：${sl.subtitle || sl.takeaway || ''}`);
+    if (sl.speaker_notes) {
+      lines.push(`  讲解要点：${sl.speaker_notes.slice(0, 140)}`);
+    }
+  }
+  return lines.join('\n').slice(0, 2600);
 }
 
 const PPT_PRESETS = [
@@ -85,7 +109,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   externalSlideNumber = null,
   onConsumeExternalDeck,
   onArtifactsChanged,
+  onExportDeckToLesson,
+  onCreateQuizFromDeck,
 }) => {
+  const [creatingDeckQuiz, setCreatingDeckQuiz] = useState(false);
   const [themes, setThemes] = useState<PptTheme[]>([]);
   const [voices, setVoices] = useState<{ id: string; label: string }[]>([]);
   const [decks, setDecks] = useState<PptDeck[]>([]);
@@ -1217,6 +1244,69 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     >
                       <IconStageExpand size={14} /> 试讲计时
                     </button>
+                    {onExportDeckToLesson && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={savingSlide}
+                        onClick={async () => {
+                          if (isSlideDirty) {
+                            if (savingSlide) return;
+                            const ok = await handleSaveInlineEdit();
+                            if (!ok) return;
+                          }
+                          onExportDeckToLesson(
+                            activeDeck.title,
+                            activeDeck.subject,
+                            activeDeck.grade_level,
+                            formatDeckForLesson(activeDeck),
+                            domainId,
+                            branch
+                          );
+                        }}
+                        data-testid="btn-ppt-to-lesson"
+                      >
+                        📄 同步教案
+                      </button>
+                    )}
+                    {onCreateQuizFromDeck && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={savingSlide || creatingDeckQuiz}
+                        onClick={async () => {
+                          if (creatingDeckQuiz) return;
+                          if (isSlideDirty) {
+                            if (savingSlide) return;
+                            const ok = await handleSaveInlineEdit();
+                            if (!ok) return;
+                          }
+                          const topics = Array.from(
+                            new Set(
+                              [
+                                activeDeck.title,
+                                ...(activeDeck.slides || [])
+                                  .slice(1, 5)
+                                  .map((s) => (s.title || '').trim())
+                                  .filter(Boolean),
+                              ].slice(0, 4)
+                            )
+                          );
+                          setCreatingDeckQuiz(true);
+                          setErrorMsg('');
+                          try {
+                            await onCreateQuizFromDeck(topics, activeDeck.subject, activeDeck.grade_level);
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : '生成配套随堂卷失败，请稍后重试');
+                          } finally {
+                            setCreatingDeckQuiz(false);
+                          }
+                        }}
+                        data-testid="btn-ppt-to-exam"
+                      >
+                        {creatingDeckQuiz ? '组卷中…' : '📝 出随堂卷'}
+                      </button>
+                    )}
                     {downloadPptxUrl && (
                       <a
                         href={resolveApiUrl(downloadPptxUrl)}
