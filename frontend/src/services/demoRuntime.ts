@@ -1,5 +1,6 @@
 import { BoardBlock } from '../types';
 import { assetUrl } from '../utils/assets';
+import { applyLiveSvgTextEdits } from '../utils/motion';
 import { extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
 
 type EventCallback = (event: string, data: Record<string, unknown>) => void;
@@ -12,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v84';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v85';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -80,9 +81,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v8.4';
+      snapshotCache.system_status.version = 'v8.5';
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v8.4' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v8.5' };
     }
   }
 
@@ -1195,54 +1196,7 @@ function escapeXmlText(str: string): string {
 }
 
 function applySvgTextEditsInBrowser(svgCode: string, edits: Record<string, string>, fontScale = 1): string {
-  if (!svgCode || !edits || Object.keys(edits).length === 0) return svgCode;
-  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') return svgCode;
-  try {
-    const doc = new DOMParser().parseFromString(svgCode, 'image/svg+xml');
-    if (doc.querySelector('parsererror')) return svgCode;
-    const textNodes = Array.from(doc.getElementsByTagName('text'));
-    for (const node of textNodes) {
-      const tid = node.getAttribute('id') || '';
-      if (!tid || !Object.prototype.hasOwnProperty.call(edits, tid)) continue;
-      const nextVal = String(edits[tid]);
-      if (Math.abs(fontScale - 1) > 0.01) {
-        const styleAttr = node.getAttribute('style') || '';
-        const fsMatch = styleAttr.match(/font-size\s*:\s*(\d+(?:\.\d+)?)/i);
-        if (fsMatch) {
-          const nextFs = Math.max(12, Math.min(64, Math.round(Number(fsMatch[1]) * fontScale)));
-          node.setAttribute('style', styleAttr.replace(/font-size\s*:\s*\d+(?:\.\d+)?/i, `font-size:${nextFs}`));
-        } else if (node.getAttribute('font-size')) {
-          const nextFs = Math.max(12, Math.min(64, Math.round(Number(node.getAttribute('font-size')) * fontScale)));
-          node.setAttribute('font-size', String(nextFs));
-        }
-      }
-      const lines = nextVal.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      const firstTspan = node.getElementsByTagName('tspan')[0];
-      const xVal = node.getAttribute('x') || firstTspan?.getAttribute('x') || '64';
-      while (node.firstChild) {
-        node.removeChild(node.firstChild);
-      }
-      if (lines.length <= 1) {
-        node.textContent = lines[0] ?? '';
-      } else {
-        const ns = node.namespaceURI || 'http://www.w3.org/2000/svg';
-        const styleAttr = node.getAttribute('style') || '';
-        const fsMatch = styleAttr.match(/font-size\s*:\s*(\d+(?:\.\d+)?)/i);
-        const fs = fsMatch ? Number(fsMatch[1]) : Number(node.getAttribute('font-size') || 18);
-        const dyStep = Math.round(fs * 1.4);
-        lines.forEach((ln, idx) => {
-          const tspan = doc.createElementNS(ns, 'tspan');
-          tspan.setAttribute('x', xVal);
-          tspan.setAttribute('dy', String(idx === 0 ? 0 : dyStep));
-          tspan.textContent = ln;
-          node.appendChild(tspan);
-        });
-      }
-    }
-    return new XMLSerializer().serializeToString(doc.documentElement);
-  } catch {
-    return svgCode;
-  }
+  return applyLiveSvgTextEdits(svgCode, edits, fontScale);
 }
 
 function buildVisualSlideForDeck(
@@ -2664,9 +2618,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v8.4' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v8.5' });
     const billing = loadDemoBilling();
-    st.version = 'v8.4';
+    st.version = 'v8.5';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -3226,6 +3180,13 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     persistState();
     return { ok: true, preferences: state.memory.preferences } as T;
   }
+  const weakDelMatch = path.match(/^\/api\/agent\/memory\/weak-topics\/([^/]+)$/);
+  if (weakDelMatch && method === 'DELETE') {
+    const wid = decodeURIComponent(weakDelMatch[1]);
+    state.memory.weak_topics = (state.memory.weak_topics || []).filter((w) => String(w.id || '') !== wid);
+    persistState();
+    return { ok: true, deleted_id: wid } as T;
+  }
   if (path === '/api/agent/memory/remediation-quiz' && method === 'POST') {
     const tpl = state.exams[0] || snap.exams[0];
     if (tpl) {
@@ -3469,7 +3430,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   const threadMatch = path.match(/^\/api\/agent\/threads\/([^/]+)$/);
   if (
     threadMatch &&
-    (method === 'GET' || method === 'DELETE') &&
+    (method === 'GET' || method === 'PATCH' || method === 'DELETE') &&
     !['memory', 'chat', 'insert-visual', 'diagnostic-loop'].includes(threadMatch[1])
   ) {
     const tid = decodeURIComponent(threadMatch[1]);
@@ -3477,6 +3438,24 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       const det = state.thread_details[tid] || state.threads.find((t) => t.id === tid);
       if (!det) throw new Error('会话不存在');
       return { ok: true, thread: cloneJson(det) } as T;
+    }
+    if (method === 'PATCH') {
+      const nextTitle = String(body.title || '').trim().slice(0, 60);
+      if (!nextTitle) throw new Error('会话名称不能为空');
+      const nowSec = Date.now() / 1000;
+      const summaryIdx = state.threads.findIndex((t) => String(t.id) === tid);
+      if (summaryIdx !== -1) {
+        state.threads[summaryIdx] = { ...state.threads[summaryIdx], title: nextTitle, updated_at: nowSec };
+      }
+      if (state.thread_details[tid]) {
+        state.thread_details[tid] = { ...state.thread_details[tid], title: nextTitle, updated_at: nowSec };
+      } else if (summaryIdx !== -1) {
+        state.thread_details[tid] = { ...cloneJson(state.threads[summaryIdx]), messages: [] };
+      } else {
+        throw new Error('会话不存在');
+      }
+      persistState();
+      return { ok: true, thread: cloneJson(state.thread_details[tid]) } as T;
     }
     if (method === 'DELETE') {
       state.threads = state.threads.filter((t) => t.id !== tid);

@@ -1,7 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
-import { cleanUserFacingText, isAbortError, smoothScrollBehavior, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
+import {
+  cleanUserFacingText,
+  isAbortError,
+  mapPrefDifficultyToExam,
+  resolveSubjectDomainBranch,
+  smoothScrollBehavior,
+  useAnimatedNumber,
+  useAutoDismiss,
+} from '../utils/motion';
 import {
   AgentLinkedItem,
   AgentToolTrace,
@@ -9,6 +17,7 @@ import {
   ExamQuestion,
   ExamRecord,
   ExamSubmissionResult,
+  TeacherPreferences,
 } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
@@ -193,13 +202,51 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [pendingSwitchExam, setPendingSwitchExam] = useState<ExamRecord | null>(null);
   const [confirmUnansweredSubmit, setConfirmUnansweredSubmit] = useState(false);
   const [confirmRetake, setConfirmRetake] = useState(false);
+  const [confirmDeleteQIdx, setConfirmDeleteQIdx] = useState<number | null>(null);
   const [showWrongOnly, setShowWrongOnly] = useState(false);
   const [archiveQuery, setArchiveQuery] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const userTouchedFormRef = useRef(false);
   const { value: animatedExamScore, pulsing: scorePulsing } = useAnimatedNumber(submissionResult?.score ?? 0, 520);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
   useAutoDismiss(stopNote, () => setStopNote(''), 3600);
   useAutoDismiss(confirmRetake ? 'retake' : '', () => setConfirmRetake(false), 4000);
+  useAutoDismiss(confirmUnansweredSubmit, () => setConfirmUnansweredSubmit(false), 4000);
+  useAutoDismiss(confirmDeleteQIdx !== null ? String(confirmDeleteQIdx) : null, () => setConfirmDeleteQIdx(null), 4000);
+
+  useEffect(() => {
+    const applyPrefs = (prefs?: Partial<TeacherPreferences>) => {
+      if (!prefs || userTouchedFormRef.current) return;
+      if (prefs.preferred_grade) setGradeLevel(prefs.preferred_grade);
+      if (prefs.preferred_difficulty) {
+        const mapped = mapPrefDifficultyToExam(prefs.preferred_difficulty);
+        setBankPref(mapped.bankPref);
+        setDifficultyProfile(mapped.difficultyProfile);
+      }
+      if (prefs.preferred_subject) {
+        setSubject(prefs.preferred_subject);
+        const hit = resolveSubjectDomainBranch(prefs.preferred_subject);
+        if (hit) {
+          setDomainId(hit.domainId);
+          setBranch(hit.branch);
+          if (hit.domainId !== 'math') {
+            setSourceTab('ai');
+          }
+          const pr = DOMAIN_QUICK_PRESETS.find((x) => x.domainId === hit.domainId);
+          if (pr) setKnowledgePoints(pr.topicTitle);
+        }
+      }
+    };
+    apiJson<{ preferences?: Partial<TeacherPreferences> }>('/api/agent/memory')
+      .then((res) => applyPrefs(res.preferences))
+      .catch(() => {});
+    const onPrefsUpdated = (ev: Event) => {
+      applyPrefs((ev as CustomEvent<Partial<TeacherPreferences>>).detail);
+    };
+    window.addEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    return () => window.removeEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -779,11 +826,82 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     }
   };
 
+  const recalcTotalScore = (questions: ExamQuestion[]): number =>
+    questions.reduce((acc, q) => acc + Math.max(1, Number(q.score || 5)), 0);
+
   const updateQuestionField = (idx: number, field: keyof ExamQuestion, value: string) => {
     if (!activeExam) return;
     const questions = [...activeExam.exam.questions];
     questions[idx] = { ...questions[idx], [field]: value };
     setActiveExam({ ...activeExam, exam: { ...activeExam.exam, questions } });
+  };
+
+  const updateQuestionScore = (idx: number, rawScore: number) => {
+    if (!activeExam) return;
+    const clamped = Math.max(1, Math.min(50, Math.round(rawScore || 1)));
+    const questions = [...activeExam.exam.questions];
+    questions[idx] = { ...questions[idx], score: clamped };
+    setActiveExam({
+      ...activeExam,
+      exam: { ...activeExam.exam, questions, total_score: recalcTotalScore(questions) },
+    });
+  };
+
+  const moveQuestionInEdit = (idx: number, dir: -1 | 1) => {
+    if (!activeExam) return;
+    const nextIdx = idx + dir;
+    const questions = [...activeExam.exam.questions];
+    if (nextIdx < 0 || nextIdx >= questions.length) return;
+    [questions[idx], questions[nextIdx]] = [questions[nextIdx], questions[idx]];
+    setConfirmDeleteQIdx(null);
+    setActiveExam({ ...activeExam, exam: { ...activeExam.exam, questions } });
+  };
+
+  const deleteQuestionInEdit = (idx: number) => {
+    if (!activeExam || activeExam.exam.questions.length <= 1) return;
+    const questions = activeExam.exam.questions.filter((_, i) => i !== idx);
+    setConfirmDeleteQIdx(null);
+    setActiveExam({
+      ...activeExam,
+      exam: { ...activeExam.exam, questions, total_score: recalcTotalScore(questions) },
+    });
+  };
+
+  const addQuestionInEdit = (kind: 'choice' | 'essay') => {
+    if (!activeExam) return;
+    const nextNo = activeExam.exam.questions.length + 1;
+    const qid = `q_custom_${Date.now()}_${nextNo}`;
+    const newQ: ExamQuestion =
+      kind === 'choice'
+        ? {
+            id: qid,
+            type: '单选题',
+            score: 5,
+            difficulty: '中档',
+            knowledge_point: activeExam.exam.questions[0]?.knowledge_point || '核心考点辨析',
+            stem: '请在此输入新增选择题题干（支持 $f(x)$ 公式）',
+            options: ['A. 选项 A', 'B. 选项 B', 'C. 选项 C', 'D. 选项 D'],
+            answer: 'A',
+            analysis: '在此补充本题核心判定依据与排除说明。',
+            intent: '考查核心概念与边界条件辨析',
+          }
+        : {
+            id: qid,
+            type: '解答题',
+            score: 10,
+            difficulty: '拔高',
+            knowledge_point: activeExam.exam.questions[0]?.knowledge_point || '综合推演',
+            stem: '请在此输入新增解答题题干与设问要求',
+            options: [],
+            answer: '在此填写标准解答结论',
+            analysis: '在此补充完整分步推导过程与得分要点。',
+            intent: '考查逻辑推演与规范书写能力',
+          };
+    const questions = [...activeExam.exam.questions, newQ];
+    setActiveExam({
+      ...activeExam,
+      exam: { ...activeExam.exam, questions, total_score: recalcTotalScore(questions) },
+    });
   };
 
   const updateQuestionOption = (qIdx: number, optIdx: number, value: string) => {
@@ -821,22 +939,46 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             </div>
             <div
               className="hk-segmented"
+              role="tablist"
+              aria-label="组卷来源切换"
               style={{ width: '100%', '--seg-count': 2, '--seg-index': sourceTab === 'bank' ? 0 : 1 } as React.CSSProperties}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                e.preventDefault();
+                const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                if (tabs.length < 2) return;
+                const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                tabs[nextIdx]?.click();
+                tabs[nextIdx]?.focus();
+              }}
             >
               <button
                 type="button"
+                role="tab"
+                aria-selected={sourceTab === 'bank'}
+                tabIndex={sourceTab === 'bank' ? 0 : -1}
                 className={`hk-segmented-btn ${sourceTab === 'bank' ? 'active' : ''}`}
                 style={{ padding: '6px 10px', fontSize: 12.5 }}
-                onClick={() => setSourceTab('bank')}
+                onClick={() => {
+                  userTouchedFormRef.current = true;
+                  setSourceTab('bank');
+                }}
                 data-testid="exam-source-bank"
               >
                 题库选题组卷
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={sourceTab === 'ai'}
+                tabIndex={sourceTab === 'ai' ? 0 : -1}
                 className={`hk-segmented-btn ${sourceTab === 'ai' ? 'active' : ''}`}
                 style={{ padding: '6px 10px', fontSize: 12.5 }}
-                onClick={() => setSourceTab('ai')}
+                onClick={() => {
+                  userTouchedFormRef.current = true;
+                  setSourceTab('ai');
+                }}
                 data-testid="exam-source-ai"
               >
                 自定义出题
@@ -993,7 +1135,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                 </div>
                 <div>
                   <label className="field-label">难度侧重</label>
-                  <select className="select" value={bankPref} onChange={(e) => setBankPref(e.target.value as 'foundation' | 'balanced' | 'challenge')}>
+                  <select
+                    className="select"
+                    value={bankPref}
+                    onChange={(e) => {
+                      userTouchedFormRef.current = true;
+                      setBankPref(e.target.value as 'foundation' | 'balanced' | 'challenge');
+                    }}
+                  >
                     <option value="foundation">基础优先</option>
                     <option value="balanced">均衡</option>
                     <option value="challenge">提高优先</option>
@@ -1036,6 +1185,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     type="button"
                     className="preset-chip"
                     onClick={() => {
+                      userTouchedFormRef.current = true;
                       setSubject(p.subject);
                       setGradeLevel(p.grade);
                       setKnowledgePoints(p.kp);
@@ -1053,6 +1203,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   subject={subject}
                   gradeLevel={gradeLevel}
                   onChange={(next) => {
+                    userTouchedFormRef.current = true;
                     setDomainId(next.domainId);
                     setBranch(next.branch);
                     setSubject(next.subject);
@@ -1089,7 +1240,14 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
               <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 8 }}>
                 <div>
                   <label className="field-label">难度配比</label>
-                  <select className="select" value={difficultyProfile} onChange={(e) => setDifficultyProfile(e.target.value)}>
+                  <select
+                    className="select"
+                    value={difficultyProfile}
+                    onChange={(e) => {
+                      userTouchedFormRef.current = true;
+                      setDifficultyProfile(e.target.value);
+                    }}
+                  >
                     <option value="均衡梯度（基础40% / 中档40% / 拔高20%）">均衡梯度（4:4:2）</option>
                     <option value="基础达标（基础70% / 中档30%）">基础过关（7:3）</option>
                     <option value="培优选拔（中档40% / 拔高60%）">竞赛提高（4:6）</option>
@@ -1290,14 +1448,29 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <div
                     className="hk-segmented"
+                    role="tablist"
+                    aria-label="试卷视图切换"
                     style={{
                       '--seg-count': 4,
                       '--seg-index':
                         viewMode === 'student' ? 0 : viewMode === 'take' ? 1 : viewMode === 'teacher' ? 2 : 3,
                     } as React.CSSProperties}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                      e.preventDefault();
+                      const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                      if (tabs.length < 2) return;
+                      const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                      const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                      tabs[nextIdx]?.click();
+                      tabs[nextIdx]?.focus();
+                    }}
                   >
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'student'}
+                      tabIndex={viewMode === 'student' ? 0 : -1}
                       className={`hk-segmented-btn ${viewMode === 'student' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('student')}
@@ -1307,6 +1480,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'take'}
+                      tabIndex={viewMode === 'take' ? 0 : -1}
                       className={`hk-segmented-btn ${viewMode === 'take' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('take')}
@@ -1316,6 +1492,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'teacher'}
+                      tabIndex={viewMode === 'teacher' ? 0 : -1}
                       className={`hk-segmented-btn ${viewMode === 'teacher' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('teacher')}
@@ -1325,6 +1504,9 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'edit'}
+                      tabIndex={viewMode === 'edit' ? 0 : -1}
                       className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setViewMode('edit')}
@@ -1337,16 +1519,31 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   {batchRecords.length > 1 && (
                     <div
                       className="hk-segmented"
+                      role="tablist"
+                      aria-label="多套平行卷切换"
                       style={{
                         '--seg-count': batchRecords.length,
                         '--seg-index': Math.max(0, batchRecords.findIndex((r) => r.id === activeExam.id)),
                       } as React.CSSProperties}
                       data-testid="exam-batch-switcher"
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                        e.preventDefault();
+                        const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                        if (tabs.length < 2) return;
+                        const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                        const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                        tabs[nextIdx]?.click();
+                        tabs[nextIdx]?.focus();
+                      }}
                     >
                       {batchRecords.map((rec, bi) => (
                         <button
                           key={rec.id}
                           type="button"
+                          role="tab"
+                          aria-selected={activeExam.id === rec.id}
+                          tabIndex={activeExam.id === rec.id ? 0 : -1}
                           className={`hk-segmented-btn ${activeExam.id === rec.id ? 'active' : ''}`}
                           style={{ padding: '6px 10px', fontSize: 12 }}
                           onClick={() => {
@@ -1615,9 +1812,25 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       <span className="stamp-badge stamp-accent mono-num" data-testid="exam-answered-pill">
                         已答 {answeredCount} / {totalQuestionCount} 题
                       </span>
-                      <span className="stamp-badge stamp-neutral mono-num">
-                        <IconClockTimer size={13} /> {Math.floor(takeSeconds / 60)}:{String(takeSeconds % 60).padStart(2, '0')}
-                      </span>
+                      {(() => {
+                        const recDurMin = Number(activeExam.exam.duration_minutes || 0);
+                        const overSuggested =
+                          !submissionResult && recDurMin > 0 && takeSeconds > recDurMin * 60;
+                        return (
+                          <span
+                            className={`stamp-badge ${overSuggested ? 'stamp-warn' : 'stamp-neutral'} mono-num tabular-nums`}
+                            data-testid="exam-take-timer"
+                          >
+                            <IconClockTimer size={13} /> {Math.floor(takeSeconds / 60)}:{String(takeSeconds % 60).padStart(2, '0')}
+                            {recDurMin > 0 && (
+                              <span style={{ opacity: 0.84 }}>
+                                {' '}
+                                / 建议 {recDurMin}:00
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
                       {submissionResult && (
                         confirmRetake ? (
                           <span className="hk-inline-confirm">
@@ -1912,6 +2125,36 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                           key={qid}
                           ref={(el) => {
                             takeQRefs.current[qid] = el;
+                          }}
+                          tabIndex={q.options && q.options.length > 0 && !submissionResult ? 0 : undefined}
+                          onKeyDown={(e) => {
+                            if (
+                              !q.options ||
+                              q.options.length === 0 ||
+                              submissionResult ||
+                              e.nativeEvent.isComposing ||
+                              e.ctrlKey ||
+                              e.metaKey ||
+                              e.altKey
+                            ) {
+                              return;
+                            }
+                            const targetEl = e.target as HTMLElement | null;
+                            const tag = targetEl?.tagName?.toLowerCase() || '';
+                            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+                            const keyUp = e.key.toUpperCase();
+                            const lIdx = 'ABCDEF'.indexOf(keyUp);
+                            const nIdx = '123456'.indexOf(keyUp);
+                            const optIdx = lIdx !== -1 ? lIdx : nIdx;
+                            if (optIdx !== -1 && q.options[optIdx]) {
+                              e.preventDefault();
+                              const chosenOpt = q.options[optIdx];
+                              setConfirmUnansweredSubmit(false);
+                              setUserAnswers((prev) => ({
+                                ...prev,
+                                [qid]: String(prev[qid] || '') === chosenOpt ? '' : chosenOpt,
+                              }));
+                            }
                           }}
                           data-unanswered={highlightUnanswered ? 'true' : undefined}
                           style={{
@@ -2220,11 +2463,94 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
               {viewMode === 'edit' && (
                 <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="exam-edit-panel">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingBottom: 8, borderBottom: '1px solid var(--border-hairline)' }}>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                      逐题精修与分值配比
+                    </span>
+                    <span className="stamp-badge stamp-accent mono-num tabular-nums" data-testid="exam-edit-total-score">
+                      共 {activeExam.exam.questions.length} 题 · 总分 {activeExam.exam.total_score} 分
+                    </span>
+                  </div>
                   {activeExam.exam.questions.map((q, idx) => (
                     <div key={q.id || idx} style={{ paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="stamp-badge stamp-accent mono-num">第 {idx + 1} 题 · {q.type}</span>
-                        <span className="stamp-badge stamp-neutral">{q.knowledge_point}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="stamp-badge stamp-accent mono-num">第 {idx + 1} 题 · {q.type}</span>
+                          <span className="stamp-badge stamp-neutral">{q.knowledge_point}</span>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                            <span>分值</span>
+                            <input
+                              type="number"
+                              className="input mono-num"
+                              min={1}
+                              max={50}
+                              style={{ width: 58, height: 26, padding: '0 6px', fontSize: 12 }}
+                              value={q.score}
+                              onChange={(e) => updateQuestionScore(idx, Number(e.target.value))}
+                              data-testid={`exam-edit-score-${idx}`}
+                            />
+                            <span>分</span>
+                          </label>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '2px 7px', fontSize: 11.5 }}
+                            disabled={idx === 0}
+                            title="上移此题"
+                            aria-label={`上移第 ${idx + 1} 题`}
+                            onClick={() => moveQuestionInEdit(idx, -1)}
+                            data-testid={`exam-edit-up-${idx}`}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '2px 7px', fontSize: 11.5 }}
+                            disabled={idx >= activeExam.exam.questions.length - 1}
+                            title="下移此题"
+                            aria-label={`下移第 ${idx + 1} 题`}
+                            onClick={() => moveQuestionInEdit(idx, 1)}
+                            data-testid={`exam-edit-down-${idx}`}
+                          >
+                            ↓
+                          </button>
+                          {activeExam.exam.questions.length > 1 && (
+                            confirmDeleteQIdx === idx ? (
+                              <span className="hk-inline-confirm">
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-soft btn-sm"
+                                  style={{ padding: '2px 8px', fontSize: 11.5 }}
+                                  onClick={() => deleteQuestionInEdit(idx)}
+                                  data-testid={`exam-edit-confirm-del-${idx}`}
+                                >
+                                  确认删除
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ padding: '2px 6px', fontSize: 11.5 }}
+                                  onClick={() => setConfirmDeleteQIdx(null)}
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 8px', fontSize: 11.5, color: 'var(--seal)' }}
+                                onClick={() => setConfirmDeleteQIdx(idx)}
+                                data-testid={`exam-edit-del-${idx}`}
+                              >
+                                删除此题
+                              </button>
+                            )
+                          )}
+                        </div>
                       </div>
                       <div>
                         <label className="field-label">题干</label>
@@ -2281,6 +2607,24 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       )}
                     </div>
                   ))}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 2 }}>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={() => addQuestionInEdit('choice')}
+                      data-testid="btn-exam-add-choice"
+                    >
+                      + 新增单选题
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={() => addQuestionInEdit('essay')}
+                      data-testid="btn-exam-add-essay"
+                    >
+                      + 新增解答题
+                    </button>
+                  </div>
                 </div>
               )}
               </div>

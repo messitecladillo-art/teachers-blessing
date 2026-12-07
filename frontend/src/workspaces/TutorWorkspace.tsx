@@ -27,6 +27,7 @@ import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/image
 import {
   cleanUserFacingText,
   isAbortError,
+  resolveSubjectDomainBranch,
   smoothScrollBehavior,
   useAutoDismiss,
   usePersistedDraft,
@@ -361,47 +362,46 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         if (res.domains?.length) setDomains(res.domains);
       })
       .catch(() => {});
-    if (!externalPrompt) {
-      apiJson<{ preferences?: { preferred_subject?: string; preferred_grade?: string } }>('/api/agent/memory')
-        .then((res) => {
-          if (userTouchedMetaRef.current) return;
-          const prefSub = res.preferences?.preferred_subject;
-          const prefGrd = res.preferences?.preferred_grade;
-          if (prefGrd) setGradeLevel(prefGrd);
-          if (prefSub) {
-            setSubject(prefSub);
-            const subMap: Record<string, { d: string; b: string }> = {
-              高中物理: { d: 'physics', b: '经典力学与运动学' },
-              高中化学: { d: 'chemistry', b: '化学反应原理与平衡' },
-              高中生物: { d: 'biology', b: '细胞与分子生物学' },
-              高中语文: { d: 'humanities', b: '汉语言文学与古诗文' },
-              高中英语: { d: 'humanities', b: '英语语言与跨文化思辨' },
-              初中数学: { d: 'math', b: '初等与高中数学' },
-              高中数学: { d: 'math', b: '初等与高中数学' },
-              大学基础课: { d: 'math', b: '高等数学与数学分析' },
-            };
-            const hit = subMap[prefSub];
-            if (hit) {
-              setDomainId(hit.d);
-              setBranch(hit.b);
-              const hasSavedDraft =
-                typeof window !== 'undefined' &&
-                window.sessionStorage?.getItem('eduforge_draft_tutor_q_v1') !== null;
-              if (!hasSavedDraft) {
-                const domainPreset = DOMAIN_QUICK_PRESETS.find((p) => p.domainId === hit.d);
-                if (domainPreset) {
-                  setQuestion(domainPreset.question);
-                  if (domainPreset.plotExpr) {
-                    setQuickExpr(domainPreset.plotExpr);
-                    setActivePlotExpr(domainPreset.plotExpr);
-                  }
-                }
+    const applyTutorPreferences = (prefs?: { preferred_subject?: string; preferred_grade?: string }) => {
+      if (!prefs || userTouchedMetaRef.current || externalPrompt) return;
+      const prefSub = prefs.preferred_subject;
+      const prefGrd = prefs.preferred_grade;
+      if (prefGrd) setGradeLevel(prefGrd);
+      if (prefSub) {
+        setSubject(prefSub);
+        const hit = resolveSubjectDomainBranch(prefSub);
+        if (hit) {
+          setDomainId(hit.domainId);
+          setBranch(hit.branch);
+          const hasSavedDraft =
+            typeof window !== 'undefined' &&
+            window.sessionStorage?.getItem('eduforge_draft_tutor_q_v1') !== null;
+          if (!hasSavedDraft) {
+            const domainPreset = DOMAIN_QUICK_PRESETS.find((p) => p.domainId === hit.domainId);
+            if (domainPreset) {
+              setQuestion(domainPreset.question);
+              if (domainPreset.plotExpr) {
+                setQuickExpr(domainPreset.plotExpr);
+                setActivePlotExpr(domainPreset.plotExpr);
               }
             }
           }
-        })
+        }
+      }
+    };
+
+    if (!externalPrompt) {
+      apiJson<{ preferences?: { preferred_subject?: string; preferred_grade?: string } }>('/api/agent/memory')
+        .then((res) => applyTutorPreferences(res.preferences))
         .catch(() => {});
     }
+
+    const onPrefsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ preferred_subject?: string; preferred_grade?: string }>).detail;
+      applyTutorPreferences(detail);
+    };
+    window.addEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    return () => window.removeEventListener('eduforge:prefs-updated', onPrefsUpdated);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -758,10 +758,28 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
             <div
               className="hk-segmented"
+              role="tablist"
+              aria-label="全屏导图与画板模式切换"
               style={{ '--seg-count': 2, '--seg-index': fullWorkbenchMode === 'mindmap' ? 0 : 1 } as React.CSSProperties}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                const next = fullWorkbenchMode === 'mindmap' ? 'space' : 'mindmap';
+                setFullWorkbenchMode(next);
+                const container = e.currentTarget;
+                window.requestAnimationFrame(() => {
+                  const targetBtn = container.querySelector<HTMLButtonElement>(
+                    `[data-testid="full-mode-${next}"]`
+                  );
+                  targetBtn?.focus();
+                });
+              }}
             >
               <button
                 type="button"
+                role="tab"
+                aria-selected={fullWorkbenchMode === 'mindmap'}
+                tabIndex={fullWorkbenchMode === 'mindmap' ? 0 : -1}
                 className={`hk-segmented-btn ${fullWorkbenchMode === 'mindmap' ? 'active' : ''}`}
                 onClick={() => setFullWorkbenchMode('mindmap')}
                 data-testid="full-mode-mindmap"
@@ -770,6 +788,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={fullWorkbenchMode === 'space'}
+                tabIndex={fullWorkbenchMode === 'space' ? 0 : -1}
                 className={`hk-segmented-btn ${fullWorkbenchMode === 'space' ? 'active' : ''}`}
                 onClick={() => setFullWorkbenchMode('space')}
                 data-testid="full-mode-space"
@@ -794,6 +815,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   branch={branch}
                   externalMap={inlineMindmap}
                   onArtifactsChanged={onArtifactsChanged}
+                  onTransferToTeach={(targetTab, mapTitle, material, meta) =>
+                    onTransferToTeach({
+                      title: mapTitle,
+                      subject: meta?.subject || subject,
+                      grade_level: gradeLevel,
+                      domain: meta?.domainId || domainId,
+                      branch: meta?.branch || branch,
+                      context_summary: material,
+                      target_tab: targetTab,
+                    })
+                  }
                 />
               </div>
             ) : (
@@ -809,6 +841,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   externalMindmap={inlineMindmap}
                   onArtifactsChanged={onArtifactsChanged}
                   onOpenInsertedTarget={onOpenInsertedTarget}
+                  onTransferToTeach={(targetTab, mapTitle, material, meta) =>
+                    onTransferToTeach({
+                      title: mapTitle,
+                      subject: meta?.subject || subject,
+                      grade_level: gradeLevel,
+                      domain: meta?.domainId || domainId,
+                      branch: meta?.branch || branch,
+                      context_summary: material,
+                      target_tab: targetTab,
+                    })
+                  }
                 />
               </div>
             )}
@@ -840,11 +883,24 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           '--seg-count': 3,
           '--seg-index': activeSubTab === 'errorbook' ? 1 : activeSubTab === 'plan' ? 2 : 0,
         } as React.CSSProperties}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault();
+          const tabs: ('solve' | 'errorbook' | 'plan')[] = ['solve', 'errorbook', 'plan'];
+          const curIdx = Math.max(0, tabs.indexOf(activeSubTab === 'errorbook' ? 'errorbook' : activeSubTab === 'plan' ? 'plan' : 'solve'));
+          const next = tabs[(curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+          onChangeSubTab(next);
+          const container = e.currentTarget;
+          window.requestAnimationFrame(() => {
+            container.querySelector<HTMLButtonElement>(`[data-testid="tutor-tab-${next}"]`)?.focus();
+          });
+        }}
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeSubTab === 'solve'}
+          tabIndex={activeSubTab === 'solve' ? 0 : -1}
           className={`hk-segmented-btn ${activeSubTab === 'solve' ? 'active' : ''}`}
           style={{ padding: '5px 14px', fontSize: 12.5 }}
           onClick={() => onChangeSubTab('solve')}
@@ -856,6 +912,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           type="button"
           role="tab"
           aria-selected={activeSubTab === 'errorbook'}
+          tabIndex={activeSubTab === 'errorbook' ? 0 : -1}
           className={`hk-segmented-btn ${activeSubTab === 'errorbook' ? 'active' : ''}`}
           style={{ padding: '5px 14px', fontSize: 12.5 }}
           onClick={() => onChangeSubTab('errorbook')}
@@ -867,6 +924,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           type="button"
           role="tab"
           aria-selected={activeSubTab === 'plan'}
+          tabIndex={activeSubTab === 'plan' ? 0 : -1}
           className={`hk-segmented-btn ${activeSubTab === 'plan' ? 'active' : ''}`}
           style={{ padding: '5px 14px', fontSize: 12.5 }}
           onClick={() => onChangeSubTab('plan')}
@@ -1496,10 +1554,26 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       <div className="mobile-tutor-toggle">
         <div
           className="hk-segmented"
+          role="tablist"
+          aria-label="移动端画板与输入切换"
           style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = mobilePane === 'stage' ? 'input' : 'stage';
+            setMobilePane(next);
+            const container = e.currentTarget;
+            window.requestAnimationFrame(() => {
+              container.querySelector<HTMLButtonElement>(`[data-mobile-pane="${next}"]`)?.focus();
+            });
+          }}
         >
           <button
             type="button"
+            role="tab"
+            data-mobile-pane="stage"
+            aria-selected={mobilePane === 'stage'}
+            tabIndex={mobilePane === 'stage' ? 0 : -1}
             className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
             style={{ padding: '6px 10px', fontSize: 12.5 }}
             onClick={() => setMobilePane('stage')}
@@ -1508,6 +1582,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           </button>
           <button
             type="button"
+            role="tab"
+            data-mobile-pane="input"
+            aria-selected={mobilePane === 'input'}
+            tabIndex={mobilePane === 'input' ? 0 : -1}
             className={`hk-segmented-btn ${mobilePane === 'input' ? 'active' : ''}`}
             style={{ padding: '6px 10px', fontSize: 12.5 }}
             onClick={() => setMobilePane('input')}
@@ -1896,6 +1974,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   onExpandMindmap={() => onChangeSubTab('mindmap')}
                   onArtifactsChanged={onArtifactsChanged}
                   onOpenInsertedTarget={onOpenInsertedTarget}
+                  onTransferToTeach={(targetTab, mapTitle, material, meta) =>
+                    onTransferToTeach({
+                      title: mapTitle,
+                      subject: meta?.subject || subject,
+                      grade_level: gradeLevel,
+                      domain: meta?.domainId || domainId,
+                      branch: meta?.branch || branch,
+                      context_summary: material,
+                      target_tab: targetTab,
+                    })
+                  }
                 />
               </Suspense>
             )}

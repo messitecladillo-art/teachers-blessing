@@ -56,8 +56,12 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     setNoticeSeq((n) => n + 1);
   };
   const [makingQuiz, setMakingQuiz] = useState(false);
+  const [remediatingWeakId, setRemediatingWeakId] = useState<string | null>(null);
+  const [confirmDismissWeakId, setConfirmDismissWeakId] = useState<string | null>(null);
+  const [dismissingWeakId, setDismissingWeakId] = useState<string | null>(null);
   const [pendingItemId, setPendingItemId] = useState<string>('');
   const [billing, setBilling] = useState<BillingSummary | null>(llmStatus?.billing || null);
+  useAutoDismiss(confirmDismissWeakId, () => setConfirmDismissWeakId(null), 4000);
   const settingsBodyRef = useRef<HTMLDivElement | null>(null);
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -125,7 +129,16 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
       .then((res) => {
         setWeakTopics(res.weak_topics || []);
         if (res.preferences) {
-          setPrefs((prev) => ({ ...prev, ...res.preferences }));
+          const rawDiff = String(res.preferences.preferred_difficulty || '');
+          const normDiff =
+            rawDiff === '均衡梯度' || !['夯实基础', '阶梯递进', '综合拔高'].includes(rawDiff)
+              ? '阶梯递进'
+              : rawDiff;
+          setPrefs((prev) => ({
+            ...prev,
+            ...res.preferences,
+            preferred_difficulty: normDiff,
+          }));
           setMemoryEnabled(res.preferences.memory_enabled !== 'false');
         }
       })
@@ -142,12 +155,24 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     const syncPref = () => setThemePref(getSavedThemePreference());
     window.addEventListener('eduforge:theme-change', syncPref);
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || saving || makingQuiz) return;
+      if (
+        e.isComposing ||
+        saving ||
+        makingQuiz ||
+        Boolean(remediatingWeakId) ||
+        Boolean(dismissingWeakId)
+      ) {
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        onClose();
+        if (confirmDismissWeakId) {
+          setConfirmDismissWeakId(null);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
@@ -155,7 +180,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
       window.removeEventListener('eduforge:theme-change', syncPref);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [open, saving, makingQuiz, onClose]);
+  }, [open, saving, makingQuiz, remediatingWeakId, dismissingWeakId, confirmDismissWeakId, onClose]);
 
   if (!mounted || typeof document === 'undefined') return null;
 
@@ -167,7 +192,10 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
         method: 'PUT',
         body: JSON.stringify({ preferences: next }),
       });
-      pushNotice('✓ 已自动保存');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('eduforge:prefs-updated', { detail: next }));
+      }
+      pushNotice('✓ 已自动保存并同步到各工坊');
     } catch {
       setErrorMsg('保存偏好遇到问题，请稍后重试');
     } finally {
@@ -240,11 +268,55 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     }
   };
 
+  const handleSingleWeakQuiz = async (w: LearnerWeakTopic) => {
+    if (makingQuiz || remediatingWeakId) return;
+    setRemediatingWeakId(w.id);
+    setNotice('');
+    setErrorMsg('');
+    try {
+      const res = await apiJson<{ exam_record?: { id: string } }>('/api/agent/memory/remediation-quiz', {
+        method: 'POST',
+        body: JSON.stringify({ topics: [w.topic_tag], count: 4 }),
+      });
+      if (res.exam_record?.id) {
+        suppressReturnFocusRef.current = true;
+        onClose();
+        onStartRemediationExam(res.exam_record.id);
+      }
+    } catch {
+      setErrorMsg('专项练习生成失败，请稍后重试');
+    } finally {
+      setRemediatingWeakId(null);
+    }
+  };
+
+  const handleDismissWeakTopic = async (w: LearnerWeakTopic) => {
+    if (dismissingWeakId) return;
+    setDismissingWeakId(w.id);
+    setErrorMsg('');
+    try {
+      await apiJson(`/api/agent/memory/weak-topics/${w.id}`, { method: 'DELETE' });
+      setConfirmDismissWeakId(null);
+      setWeakTopics((prev) => prev.filter((item) => item.id !== w.id));
+      window.dispatchEvent(
+        new CustomEvent('eduforge:memory-updated', { detail: { dismissedWeakId: w.id } })
+      );
+      pushNotice(`✓ 已将「${w.topic_tag}」移出待强化列表`);
+    } catch {
+      setErrorMsg('移除薄弱点记录失败，请稍后重试');
+    } finally {
+      setDismissingWeakId(null);
+    }
+  };
+
+  const isModalBusy =
+    saving || makingQuiz || Boolean(remediatingWeakId) || Boolean(dismissingWeakId);
+
   return createPortal(
     <div
       className={`modal-backdrop ${phase}`}
       onClick={() => {
-        if (!saving && !makingQuiz) onClose();
+        if (!isModalBusy) onClose();
       }}
     >
       <div
@@ -337,7 +409,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
             <h2 id="hk-settings-modal-title" style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>
               {tab === 'general' ? '常规偏好' : tab === 'memory' ? '学习记忆' : '会员权益与学习积分'}
             </h2>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={saving || makingQuiz} onClick={onClose} aria-label="关闭设置">
+            <button type="button" className="btn btn-ghost btn-sm" disabled={isModalBusy} onClick={onClose} aria-label="关闭设置">
               <IconCloseX size={18} />
             </button>
           </div>
@@ -365,11 +437,23 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                 </div>
                 <div
                   className="hk-segmented"
+                  role="tablist"
+                  aria-label="界面外观模式"
                   style={{
                     '--seg-count': 3,
                     '--seg-index': themePref === 'light' ? 0 : themePref === 'dark' ? 1 : 2,
                   } as React.CSSProperties}
                   data-testid="settings-theme-segmented"
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                    e.preventDefault();
+                    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                    if (tabs.length < 2) return;
+                    const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                    const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                    tabs[nextIdx]?.click();
+                    tabs[nextIdx]?.focus();
+                  }}
                 >
                   {(
                     [
@@ -381,6 +465,9 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      role="tab"
+                      aria-selected={themePref === opt.id}
+                      tabIndex={themePref === opt.id ? 0 : -1}
                       className={`hk-segmented-btn ${themePref === opt.id ? 'active' : ''}`}
                       style={{ padding: '5px 12px', fontSize: 12.5 }}
                       onClick={() => {
@@ -522,10 +609,56 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                 </div>
               ) : (
                 weakTopics.map((w) => (
-                  <div key={w.id} className="card-compact">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <strong style={{ fontSize: 13.5 }}>{w.topic_tag}</strong>
-                      <span className="badge badge-info mono-num">掌握度 {Math.round(w.mastery_score)}%</span>
+                  <div key={w.id} className="card-compact" data-testid={`settings-weak-card-${w.id}`}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 13.5 }}>{w.topic_tag}</strong>
+                        <span className="badge badge-info mono-num">掌握度 {Math.round(w.mastery_score)}%</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          style={{ padding: '2px 9px', fontSize: 11.5 }}
+                          disabled={makingQuiz || Boolean(remediatingWeakId)}
+                          onClick={() => void handleSingleWeakQuiz(w)}
+                          data-testid={`settings-practice-weak-${w.id}`}
+                        >
+                          {remediatingWeakId === w.id ? '出题中…' : '练此项 →'}
+                        </button>
+                        {confirmDismissWeakId === w.id ? (
+                          <span className="hk-inline-confirm">
+                            <button
+                              type="button"
+                              className="btn btn-danger-soft btn-sm"
+                              style={{ padding: '2px 8px', fontSize: 11.5 }}
+                              disabled={dismissingWeakId === w.id}
+                              onClick={() => void handleDismissWeakTopic(w)}
+                              data-testid={`settings-confirm-dismiss-weak-${w.id}`}
+                            >
+                              {dismissingWeakId === w.id ? '移除中…' : '确认移除'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ padding: '2px 6px', fontSize: 11.5 }}
+                              onClick={() => setConfirmDismissWeakId(null)}
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '2px 7px', fontSize: 11.5, color: 'var(--seal)' }}
+                            onClick={() => setConfirmDismissWeakId(w.id)}
+                            data-testid={`settings-dismiss-weak-${w.id}`}
+                          >
+                            移除
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div style={{ height: 6, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden', marginBottom: 8 }}>
                       <div

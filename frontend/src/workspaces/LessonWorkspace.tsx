@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
-import { ArtifactItem, LessonContent, LessonRecord, TeachingTransferPayload } from '../types';
-import { isAbortError, useAutoDismiss } from '../utils/motion';
+import { ArtifactItem, LessonContent, LessonRecord, TeacherPreferences, TeachingTransferPayload } from '../types';
+import { isAbortError, mapPrefLessonType, resolveSubjectDomainBranch, useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
@@ -115,8 +115,38 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [archiveQuery, setArchiveQuery] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   const hasSelectedLessonRef = useRef(false);
+  const userTouchedFormRef = useRef(Boolean(transferPayload));
   useAutoDismiss(saveToast, () => setSaveToast(''), 4000);
   useAutoDismiss(stopNote, () => setStopNote(''), 3600);
+
+  useEffect(() => {
+    const applyPrefs = (prefs?: Partial<TeacherPreferences>) => {
+      if (!prefs || userTouchedFormRef.current) return;
+      if (prefs.preferred_grade) setGradeLevel(prefs.preferred_grade);
+      if (prefs.preferred_lesson_type) setLessonType(mapPrefLessonType(prefs.preferred_lesson_type));
+      if (prefs.preferred_subject) {
+        setSubject(prefs.preferred_subject);
+        const hit = resolveSubjectDomainBranch(prefs.preferred_subject);
+        if (hit) {
+          setDomainId(hit.domainId);
+          setBranch(hit.branch);
+          const pr = DOMAIN_QUICK_PRESETS.find((x) => x.domainId === hit.domainId);
+          if (pr) setTopic(pr.topicTitle);
+        }
+      }
+    };
+    if (!transferPayload) {
+      apiJson<{ preferences?: Partial<TeacherPreferences> }>('/api/agent/memory')
+        .then((res) => applyPrefs(res.preferences))
+        .catch(() => {});
+    }
+    const onPrefsUpdated = (ev: Event) => {
+      applyPrefs((ev as CustomEvent<Partial<TeacherPreferences>>).detail);
+    };
+    window.addEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    return () => window.removeEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -183,6 +213,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
   useEffect(() => {
     if (transferPayload && transferPayload.target_tab === 'lesson') {
+      userTouchedFormRef.current = true;
       setTopic(transferPayload.title);
       setSubject(transferPayload.subject);
       setGradeLevel(transferPayload.grade_level);
@@ -396,6 +427,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   type="button"
                   className="preset-chip"
                   onClick={() => {
+                    userTouchedFormRef.current = true;
                     setSubject(p.subject);
                     setGradeLevel(p.grade);
                     setTopic(p.topic);
@@ -415,6 +447,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               subject={subject}
               gradeLevel={gradeLevel}
               onChange={(next) => {
+                userTouchedFormRef.current = true;
                 setDomainId(next.domainId);
                 setBranch(next.branch);
                 setSubject(next.subject);
@@ -437,7 +470,10 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             <input
               className="input"
               value={topic}
-              onChange={(e) => setTopic(e.target.value)}
+              onChange={(e) => {
+                userTouchedFormRef.current = true;
+                setTopic(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -450,7 +486,14 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
           <div>
             <label className="field-label">课型设定</label>
-            <select className="select" value={lessonType} onChange={(e) => setLessonType(e.target.value)}>
+            <select
+              className="select"
+              value={lessonType}
+              onChange={(e) => {
+                userTouchedFormRef.current = true;
+                setLessonType(e.target.value);
+              }}
+            >
               <option value="师范生微格试讲 (15分钟)">师范生微格试讲 (15分钟)</option>
               <option value="跨学科项目式学习 (45分钟)">跨学科项目式学习 (45分钟)</option>
               <option value="新课标大单元教学设计">新课标大单元教学设计</option>
@@ -1045,8 +1088,36 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                     </div>
                   </div>
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                      <label className="field-label" style={{ margin: 0 }}>三、教学过程表逐单元格精修</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <label className="field-label" style={{ margin: 0 }}>三、教学过程表逐单元格精修</label>
+                        {(() => {
+                          const totalMins = (draft.teaching_steps || []).reduce((acc, st) => {
+                            const m = String(st.duration || '').match(/(\d+(?:\.\d+)?)/);
+                            return acc + (m ? Number(m[1]) : 0);
+                          }, 0);
+                          const targetMatch = `${draft.lesson_type || ''} ${draft.duration || ''}`.match(/(\d+)\s*分钟/);
+                          const targetMins = targetMatch ? Number(targetMatch[1]) : 0;
+                          const roundedTotal = Math.round(totalMins * 10) / 10;
+                          const isAligned = targetMins > 0 && Math.abs(roundedTotal - targetMins) <= 1;
+                          const isDrifted = targetMins > 0 && Math.abs(roundedTotal - targetMins) > 3;
+                          return (
+                            <span
+                              className={`stamp-badge mono-num tabular-nums ${
+                                isAligned ? 'stamp-verified' : isDrifted ? 'stamp-warn' : 'stamp-neutral'
+                              }`}
+                              data-testid="lesson-total-duration-badge"
+                            >
+                              合计 {roundedTotal} 分钟
+                              {isAligned
+                                ? ' · ✓ 时长吻合'
+                                : targetMins > 0
+                                ? ` / 目标 ${targetMins} 分钟`
+                                : ''}
+                            </span>
+                          );
+                        })()}
+                      </div>
                       <button
                         type="button"
                         className="btn btn-surface btn-sm"

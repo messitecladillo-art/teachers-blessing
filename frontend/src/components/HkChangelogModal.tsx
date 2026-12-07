@@ -57,14 +57,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v8.4"
+        aria-label="版本更新 · v8.5"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v8.4</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.4 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v8.5</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.5 更新说明</h2>
           </div>
           <button ref={closeBtnRef} type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程空间随堂微测自动归档错题、配套资源一键直达与日历待办顺延/原地编辑</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 偏好设置全工坊实时同步、课件画布零延迟预览与全屏试讲防误重置</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课程空间随堂微测支持 A–D 键选答案，答错题目自动记入错题本并定位提醒未答题目；生成配套教案/课件/测验卷后通知栏支持「立即打开 →」直达；学习日历自动提示前序未完待办并支持「一键顺延到今天」、原地修改任务时长及多计划切换。
+              修改教学与学习偏好后自动同步至教案、课件、组卷与答疑工坊；课件制作编辑标题、要点与字号时画布及全屏试讲画面实时同步刷新，试讲计时支持点击画布翻页与重置后悔药恢复；教案环节实时校核总时长。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 公式安全的关键词高亮标记、速查表「自测 / 转课件」与知识库上下篇直切</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 试卷在线作答配速提醒与题目增删调分、导图方向键游走与一键转教案/课件</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              学科速查表、个人知识库与课程资料章节检索全面支持不破坏数学公式的关键词高亮；速查表新增「自测本页考点」与「转为课件」出口，知识库章节预览弹窗新增 ‹ / › 上下篇切换与整篇提问入口。
+              在线答卷支持 A–D 键选与建议用时对照，编辑试卷支持调分、上下移动、两步删除及增题并自动重算满分；思维导图支持方向键按空间方位游走节点、一键还原及转为教案/课件；函数画板支持自选插入目标与高清图像下载。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 历史归档全卡片点击直达与细分筛选、顶栏头像菜单快捷签到与全站焦点归位</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 全局搜索覆盖错题与快捷操作、即时对话原地改名与重编辑、成绩拖入脱敏对照</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              历史页支持按「试卷 / 学情诊断 / 错题记录」二次快筛、全卡片点击直达及两步防误删；顶栏头像菜单支持一键每日签到（手机端同样顺手）且点击外部操作不再被遮罩拦截；收起侧边栏自动悬浮显示功能提示。
+              Ctrl+K 全局搜索支持检索错题记录并直达外观切换、每日签到等高频动作，文件库筛选实时统计数量；即时协助对话支持原地重命名标题、新建会话与重编辑提问；成绩分析支持拖入表格与结构化匿名对照。
             </div>
           </div>
 

@@ -292,6 +292,21 @@ def delete_agent_thread(thread_id: str) -> bool:
         return cur.rowcount > 0
 
 
+def rename_agent_thread(thread_id: str, title: str) -> dict[str, Any] | None:
+    clean_title = (title or "").strip()[:60]
+    if not clean_title:
+        raise ValueError("会话名称不能为空")
+    now = time.time()
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE agent_threads SET title = ?, updated_at = ? WHERE id = ?",
+            (clean_title, now, thread_id),
+        )
+        if cur.rowcount == 0:
+            return None
+    return get_agent_thread(thread_id)
+
+
 async def _run_plan_steps_stream(
     *,
     thread_id: str,

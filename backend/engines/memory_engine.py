@@ -18,7 +18,7 @@ DEFAULT_TEACHER_PREFERENCES: dict[str, str] = {
     "preferred_lesson_type": "45分钟新授课",
     "preferred_slide_count": "6",
     "preferred_theme": "porcelain_daylight",
-    "preferred_difficulty": "均衡梯度",
+    "preferred_difficulty": "阶梯递进",
     "memory_enabled": "true",
 }
 
@@ -141,6 +141,8 @@ def get_teacher_preferences() -> dict[str, str]:
     merged = dict(DEFAULT_TEACHER_PREFERENCES)
     for r in rows:
         merged[str(r["pref_key"])] = str(r["pref_value"])
+    if merged.get("preferred_difficulty") in ("均衡梯度", "", None):
+        merged["preferred_difficulty"] = "阶梯递进"
     return merged
 
 
@@ -160,6 +162,21 @@ def update_teacher_preferences(updates: dict[str, str]) -> dict[str, str]:
                 (clean_k, str(v).strip()[:120], now),
             )
     return get_teacher_preferences()
+
+
+def dismiss_weak_topic(item_id: str) -> bool:
+    """Mark a learner_memory weak topic as mastered so sync_error_book_to_memory does not resurrect it."""
+    now = time.time()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE learner_memory
+            SET mastery_score = 88.0, last_practiced_at = ?, next_review_at = ?
+            WHERE id = ?
+            """,
+            (now, now + 7 * 86400, item_id),
+        )
+        return cur.rowcount > 0
 
 
 def get_memory_dashboard() -> dict[str, Any]:

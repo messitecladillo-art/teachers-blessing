@@ -82,6 +82,18 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
 
   useEffect(() => {
     loadFeed();
+    const onMemoryUpdated = (ev: Event) => {
+      const dismissedId = (ev as CustomEvent<{ dismissedWeakId?: string }>).detail?.dismissedWeakId;
+      if (dismissedId) {
+        setWeakTopics((prev) => prev.filter((item) => item.id !== dismissedId));
+      } else {
+        apiJson<{ weak_topics: LearnerWeakTopic[] }>('/api/agent/memory')
+          .then((res) => setWeakTopics(res.weak_topics || []))
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('eduforge:memory-updated', onMemoryUpdated);
+    return () => window.removeEventListener('eduforge:memory-updated', onMemoryUpdated);
   }, []);
 
   const todayIso = formatIsoDate(today.getFullYear(), today.getMonth(), today.getDate());

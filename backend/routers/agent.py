@@ -18,6 +18,7 @@ from engines.agent_orchestrator import (
     get_agent_thread,
     handle_agent_chat_stream,
     list_agent_threads,
+    rename_agent_thread,
     retry_single_thread_step,
     run_diagnostic_closed_loop_stream,
 )
@@ -25,6 +26,7 @@ from engines.docx_compiler import compile_lesson_docx
 from engines.math_verifier import sample_function_plot
 from engines.memory_engine import (
     create_remediation_quiz,
+    dismiss_weak_topic,
     get_memory_dashboard,
     update_teacher_preferences,
 )
@@ -35,6 +37,10 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 class ThreadCreateReq(BaseModel):
     title: str = "新协同任务"
+
+
+class ThreadRenameReq(BaseModel):
+    title: str
 
 
 class AgentChatReq(BaseModel):
@@ -101,6 +107,17 @@ async def delete_thread_endpoint(thread_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+@router.patch("/threads/{thread_id}")
+async def rename_thread_endpoint(thread_id: str, req: ThreadRenameReq) -> dict[str, Any]:
+    try:
+        updated = rename_agent_thread(thread_id, req.title)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="任务会话不存在")
+    return {"ok": True, "thread": updated}
+
+
 @router.post("/chat")
 async def agent_chat_stream(req: AgentChatReq) -> StreamingResponse:
     return StreamingResponse(
@@ -162,6 +179,14 @@ async def update_preferences_endpoint(req: PreferencesUpdateReq) -> dict[str, An
 async def create_remediation_quiz_endpoint(req: RemediationQuizReq) -> dict[str, Any]:
     res = await create_remediation_quiz(topic_tags=req.topics, count=req.count)
     return {"ok": True, **res}
+
+
+@router.delete("/memory/weak-topics/{item_id}")
+async def delete_weak_topic_endpoint(item_id: str) -> dict[str, Any]:
+    ok = dismiss_weak_topic(item_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="薄弱点记录不存在")
+    return {"ok": True, "deleted_id": item_id}
 
 
 @router.post("/insert-visual")

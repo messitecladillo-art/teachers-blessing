@@ -380,3 +380,193 @@ export function useResolvedTheme(): 'light' | 'dark' {
 
   return theme;
 }
+
+export function resolveSubjectDomainBranch(prefSub?: string): { domainId: string; branch: string } | null {
+  if (!prefSub) return null;
+  const map: Record<string, { domainId: string; branch: string }> = {
+    高中物理: { domainId: 'physics', branch: '经典力学与运动学' },
+    高中化学: { domainId: 'chemistry', branch: '化学反应原理与平衡' },
+    高中生物: { domainId: 'biology', branch: '细胞与分子生物学' },
+    高中语文: { domainId: 'humanities', branch: '汉语言文学与古诗文' },
+    高中英语: { domainId: 'humanities', branch: '英语语言与跨文化思辨' },
+    初中数学: { domainId: 'math', branch: '初等与高中数学' },
+    高中数学: { domainId: 'math', branch: '初等与高中数学' },
+    大学基础课: { domainId: 'math', branch: '高等数学与数学分析' },
+  };
+  return map[prefSub] || null;
+}
+
+export function mapPrefLessonType(prefLessonType?: string): string {
+  if (!prefLessonType) return '师范生微格试讲 (15分钟)';
+  const map: Record<string, string> = {
+    '15分钟微格试讲': '师范生微格试讲 (15分钟)',
+    '45分钟新授课': '45分钟新授课',
+    '单元复习讲评课': '专题复习与讲评课',
+    '跨学科主题课': '跨学科项目式学习 (45分钟)',
+  };
+  return map[prefLessonType] || prefLessonType;
+}
+
+export function mapPrefDifficultyToExam(prefDiff?: string): {
+  bankPref: 'foundation' | 'balanced' | 'challenge';
+  difficultyProfile: string;
+} {
+  if (prefDiff === '夯实基础') {
+    return { bankPref: 'foundation', difficultyProfile: '基础达标（基础70% / 中档30%）' };
+  }
+  if (prefDiff === '综合拔高') {
+    return { bankPref: 'challenge', difficultyProfile: '培优选拔（中档40% / 拔高60%）' };
+  }
+  return { bankPref: 'balanced', difficultyProfile: '均衡梯度（基础40% / 中档40% / 拔高20%）' };
+}
+
+const KINSOKU_NO_START = new Set([
+  '。', '，', '、', '；', '：', '！', '？', '）', '》', '】', '」', '』', '％',
+  '.', ',', ';', ':', '!', '?', ')',
+]);
+
+const SVG_MATH_MACROS: [string, string][] = [
+  ['\\mathbb{R}', 'R'],
+  ['\\mathbb{N}', 'N'],
+  ['\\mathbb{Z}', 'Z'],
+  ['\\mathbb{Q}', 'Q'],
+  ['\\Rightarrow', '⇒'],
+  ['\\implies', '⇒'],
+  ['\\Leftrightarrow', '⇔'],
+  ['\\iff', '⇔'],
+  ['\\notin', '∉'],
+  ['\\in', '∈'],
+  ['\\cup', '∪'],
+  ['\\cap', '∩'],
+  ['\\infty', '∞'],
+  ['\\Delta', 'Δ'],
+  ['\\delta', 'δ'],
+  ['\\alpha', 'α'],
+  ['\\beta', 'β'],
+  ['\\le', '≤'],
+  ['\\ge', '≥'],
+  ['\\neq', '≠'],
+  ['\\times', '×'],
+  ['\\cdot', '·'],
+];
+
+function cleanSlideMathText(raw: string): string {
+  let s = String(raw || '').trim().replace(/\$/g, '');
+  for (const [src, dst] of SVG_MATH_MACROS) {
+    s = s.split(src).join(dst);
+  }
+  return s;
+}
+
+function charVisualLen(ch: string): number {
+  const code = ch.charCodeAt(0);
+  if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3000 && code <= 0x303f) || (code >= 0xff00 && code <= 0xffef)) {
+    return 1.0;
+  }
+  if ('mwMW@%'.includes(ch)) return 0.78;
+  if ("il1.,:;!'|()[] ".includes(ch)) return 0.38;
+  return 0.56;
+}
+
+function wrapSvgSlideLines(rawText: string, tid: string, fontSize: number, maxLines = 6): string[] {
+  const cleaned = cleanSlideMathText(rawText);
+  if (!cleaned) return [''];
+  const maxWidthPx =
+    tid.includes('title') || tid.includes('subtitle') || tid.includes('takeaway') || tid.includes('prob_')
+      ? 1080
+      : tid.includes('sol_')
+      ? 640
+      : tid.includes('_c') || tid.includes('_g')
+      ? 470
+      : tid.includes('_vg')
+      ? 410
+      : tid.includes('_tl')
+      ? 226
+      : 310;
+  const capacity = Math.max(4.0, maxWidthPx / Math.max(fontSize, 10));
+  const lines: string[] = [];
+  for (const paragraph of cleaned.split(/\r?\n/)) {
+    const p = paragraph.trim();
+    if (!p) continue;
+    let cur = '';
+    let acc = 0;
+    for (const ch of p) {
+      const w = charVisualLen(ch);
+      if (KINSOKU_NO_START.has(ch) && cur) {
+        cur += ch;
+        acc += w;
+        continue;
+      }
+      if (acc + w > capacity && cur) {
+        lines.push(cur.trim());
+        cur = ch;
+        acc = w;
+        if (lines.length >= maxLines) break;
+      } else {
+        cur += ch;
+        acc += w;
+      }
+    }
+    if (lines.length < maxLines && cur) {
+      lines.push(cur.trim());
+    }
+    if (lines.length >= maxLines) break;
+  }
+  return lines.length > 0 ? lines.slice(0, maxLines) : [''];
+}
+
+export function applyLiveSvgTextEdits(
+  svgCode: string,
+  edits: Record<string, string>,
+  fontScale = 1
+): string {
+  if (!svgCode || !edits || Object.keys(edits).length === 0) return svgCode;
+  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') return svgCode;
+  try {
+    const doc = new DOMParser().parseFromString(svgCode, 'image/svg+xml');
+    if (doc.querySelector('parsererror')) return svgCode;
+    const textNodes = Array.from(doc.getElementsByTagName('text'));
+    for (const node of textNodes) {
+      const tid = node.getAttribute('id') || '';
+      if (!tid || !Object.prototype.hasOwnProperty.call(edits, tid)) continue;
+
+      const styleAttr = node.getAttribute('style') || '';
+      const fsMatch = styleAttr.match(/font-size\s*:\s*(\d+(?:\.\d+)?)/i);
+      let fs = fsMatch ? Math.round(Number(fsMatch[1])) : Number(node.getAttribute('font-size') || 18) || 18;
+      if (Math.abs(fontScale - 1) > 0.01) {
+        fs = Math.max(12, Math.min(64, Math.round(fs * fontScale)));
+        if (fsMatch) {
+          node.setAttribute('style', styleAttr.replace(/font-size\s*:\s*\d+(?:\.\d+)?/i, `font-size:${fs}`));
+        } else if (node.getAttribute('font-size')) {
+          node.setAttribute('font-size', String(fs));
+        } else {
+          node.setAttribute('style', `${styleAttr}${styleAttr && !styleAttr.endsWith(';') ? ';' : ''}font-size:${fs}px;`);
+        }
+      }
+
+      const nextVal = String(edits[tid] ?? '');
+      const lines = wrapSvgSlideLines(nextVal, tid, fs, 6);
+      const firstTspan = node.getElementsByTagName('tspan')[0];
+      const xVal = node.getAttribute('x') || firstTspan?.getAttribute('x') || '64';
+      while (node.firstChild) {
+        node.removeChild(node.firstChild);
+      }
+      if (lines.length <= 1) {
+        node.textContent = lines[0] ?? '';
+      } else {
+        const ns = node.namespaceURI || 'http://www.w3.org/2000/svg';
+        const dyStep = Math.round(fs * 1.42);
+        lines.forEach((ln, idx) => {
+          const tspan = doc.createElementNS(ns, 'tspan');
+          tspan.setAttribute('x', xVal);
+          tspan.setAttribute('dy', String(idx === 0 ? 0 : dyStep));
+          tspan.textContent = ln;
+          node.appendChild(tspan);
+        });
+      }
+    }
+    return new XMLSerializer().serializeToString(doc.documentElement);
+  } catch {
+    return svgCode;
+  }
+}

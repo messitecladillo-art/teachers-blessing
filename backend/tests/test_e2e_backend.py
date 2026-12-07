@@ -1310,6 +1310,55 @@ def test_v70_universal_pedagogy_zero_jargon_and_exam_coach() -> None:
         assert all(isinstance(it.get("diagnostic_tip"), str) and len(it["diagnostic_tip"]) > 4 for it in submission["item_results"])
 
 
+def test_v85_thread_rename_and_weak_topic_dismiss() -> None:
+    with TestClient(app) as client:
+        # 1. Rename an agent thread in place
+        threads = client.get("/api/agent/threads").json()["threads"]
+        assert len(threads) >= 1
+        t0 = threads[0]
+        orig_title = t0["title"]
+        patch_res = client.patch(f"/api/agent/threads/{t0['id']}", json={"title": "导数极值与含参讨论备课"})
+        assert patch_res.status_code == 200
+        assert patch_res.json()["thread"]["title"] == "导数极值与含参讨论备课"
+        # Restore original title so showcase snapshot stays deterministic
+        client.patch(f"/api/agent/threads/{t0['id']}", json={"title": orig_title})
+
+        # 2. Insert a temporary error-book item, sync into weak_topics, dismiss it, and verify it does not resurrect
+        err_create = client.post(
+            "/api/tutor/error-book",
+            json={
+                "subject": "高中数学",
+                "grade_level": "高二年级",
+                "topic_tag": "临时薄弱点防复活测试专题",
+                "question_text": "设 f(x) = x^2 - 2x，求极小值点。",
+                "my_mistake": "忘记检验导数变号",
+                "key_takeaway": "求导置零后检验符号",
+            },
+        )
+        assert err_create.status_code == 200
+        err_id = err_create.json()["id"]
+
+        mem1 = client.get("/api/agent/memory").json()
+        matched_weak = [w for w in mem1["weak_topics"] if w["topic_tag"] == "临时薄弱点防复活测试专题"]
+        assert len(matched_weak) == 1
+        weak_id = matched_weak[0]["id"]
+
+        del_weak = client.delete(f"/api/agent/memory/weak-topics/{weak_id}")
+        assert del_weak.status_code == 200
+        assert del_weak.json()["ok"] is True
+
+        # Re-fetching /api/agent/memory runs sync_error_book_to_memory() — dismissed topic MUST NOT resurrect!
+        mem2 = client.get("/api/agent/memory").json()
+        assert all(w["topic_tag"] != "临时薄弱点防复活测试专题" for w in mem2["weak_topics"])
+
+        # Clean up temporary error-book & learner_memory entries
+        client.delete(f"/api/tutor/error-book/{err_id}")
+        from core.database import get_conn
+        with get_conn() as conn:
+            conn.execute("DELETE FROM learner_memory WHERE id = ?", (weak_id,))
+
+
+
 
 
 

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
-import { AgentThread, ArtifactItem, CourseRecord, HkRoute, HomeTab, PedagogyTopic, SourceDocMeta, TeachTab, TutorSubTab } from '../types';
-import { useAnimatedPresence } from '../utils/motion';
+import { AgentThread, ArtifactItem, CourseRecord, ErrorBookEntry, HkRoute, HomeTab, PedagogyTopic, SourceDocMeta, TeachTab, TutorSubTab } from '../types';
+import { applyThemePreference, useAnimatedPresence, useResolvedTheme } from '../utils/motion';
 import { MathText } from './MathText';
 import {
   IconCloseX,
@@ -33,17 +33,22 @@ interface CommandPaletteModalProps {
   onNavigateTutor: (tab: TutorSubTab) => void;
   onNavigateTeach: (tab: TeachTab) => void;
   onApplyPedagogyToTutor: (topic: PedagogyTopic) => void;
+  onApplyPedagogyToLesson?: (topic: PedagogyTopic) => void;
   onApplyPedagogyToPpt: (topic: PedagogyTopic) => void;
+  onOpenErrorItem?: (errorId: string) => void;
+  onOpenSettings?: (tab?: 'model' | 'memory') => void;
+  onOpenInsights?: () => void;
 }
 
 interface WorkbenchCmdItem {
   id: string;
   label: string;
   sub: string;
-  kind: 'route' | 'agent' | 'tutor' | 'teach';
+  kind: 'route' | 'agent' | 'tutor' | 'teach' | 'action';
   route?: HkRoute;
   homeTab?: HomeTab;
   target?: string;
+  actionId?: 'toggle_theme' | 'open_checkin' | 'open_privacy';
 }
 
 const WORKBENCH_COMMANDS: WorkbenchCmdItem[] = [
@@ -62,6 +67,9 @@ const WORKBENCH_COMMANDS: WorkbenchCmdItem[] = [
   { id: 'cmd_ppt', label: '课件制作', sub: '生成可编辑幻灯片并支持试讲配音', kind: 'teach', target: 'ppt' },
   { id: 'cmd_exam', label: '试卷组卷', sub: '题库选题或自定义出题，在线作答自动批改', kind: 'teach', target: 'exam' },
   { id: 'cmd_ana', label: '成绩分析', sub: '姓名学号自动脱敏、分布统计与讲评建议', kind: 'teach', target: 'analytics' },
+  { id: 'act_theme', label: '切换深色 / 浅色外观', sub: '一键在温暖浅色纸面与夜间深色模式之间切换', kind: 'action', actionId: 'toggle_theme' },
+  { id: 'act_checkin', label: '偏好设置与每日签到', sub: '每日签到领 +30 学习积分、设置默认学科与记忆', kind: 'action', actionId: 'open_checkin' },
+  { id: 'act_privacy', label: '使用统计与清理本地数据', sub: '查看各模块使用频次或一键重置本地演示存档', kind: 'action', actionId: 'open_privacy' },
 ];
 
 interface CourseLectureMatch {
@@ -124,13 +132,19 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onNavigateTutor,
   onNavigateTeach,
   onApplyPedagogyToTutor,
+  onApplyPedagogyToLesson,
   onApplyPedagogyToPpt,
+  onOpenErrorItem,
+  onOpenSettings,
+  onOpenInsights,
 }) => {
   const [query, setQuery] = useState('');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const { mounted, phase } = useAnimatedPresence(open);
+  const resolvedTheme = useResolvedTheme();
   const [topics, setTopics] = useState<PedagogyTopic[]>([]);
   const [docs, setDocs] = useState<SourceDocMeta[]>([]);
+  const [errorItems, setErrorItems] = useState<ErrorBookEntry[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const itemRefs = useRef<Record<number, HTMLElement | null>>({});
   const artifactLinkRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
@@ -178,6 +192,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       .catch(() => {});
     apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list')
       .then((res) => setDocs(res.documents || []))
+      .catch(() => {});
+    apiJson<{ items: ErrorBookEntry[] }>('/api/tutor/error-book')
+      .then((res) => setErrorItems(res.items || []))
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -330,8 +347,38 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [artifacts, q]
   );
 
+  const matchedErrors = useMemo(
+    () =>
+      errorItems
+        .filter(
+          (err) =>
+            !q ||
+            err.topic_tag.toLowerCase().includes(q) ||
+            err.question_text.toLowerCase().includes(q) ||
+            err.subject.toLowerCase().includes(q) ||
+            err.my_mistake.toLowerCase().includes(q)
+        )
+        .slice(0, q ? 4 : 2),
+    [errorItems, q]
+  );
+
   const executeCmd = useCallback(
     (cmd: WorkbenchCmdItem) => {
+      if (cmd.kind === 'action') {
+        if (cmd.actionId === 'toggle_theme') {
+          applyThemePreference(resolvedTheme === 'dark' ? 'light' : 'dark');
+          onClose();
+          return;
+        }
+        suppressReturnFocusRef.current = true;
+        onClose();
+        if (cmd.actionId === 'open_checkin') {
+          onOpenSettings?.('model');
+        } else if (cmd.actionId === 'open_privacy') {
+          onOpenInsights?.();
+        }
+        return;
+      }
       suppressReturnFocusRef.current = true;
       if (cmd.kind === 'route' && cmd.route) {
         if (onNavigateRoute) {
@@ -350,7 +397,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
       onClose();
     },
-    [onNavigateRoute, onNavigateAgent, onNavigateTutor, onNavigateTeach, onClose]
+    [resolvedTheme, onOpenSettings, onOpenInsights, onNavigateRoute, onNavigateAgent, onNavigateTutor, onNavigateTeach, onClose]
   );
 
   const executeCourseItem = useCallback(
@@ -414,6 +461,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         });
       }
     }
+    for (const err of matchedErrors) {
+      actions.push(() => {
+        suppressReturnFocusRef.current = true;
+        if (onOpenErrorItem) {
+          onOpenErrorItem(err.id);
+        } else {
+          onNavigateTutor('errorbook');
+        }
+        onClose();
+      });
+    }
     if (hasAskInstantAction && onAskInstant) {
       const promptText = query.trim();
       actions.push(() => {
@@ -430,6 +488,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     matchedArts,
     matchedDocs,
     matchedThreads,
+    matchedErrors,
     hasAskInstantAction,
     query,
     executeCmd,
@@ -439,6 +498,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onOpenDoc,
     onNavigateRoute,
     onOpenThread,
+    onOpenErrorItem,
+    onNavigateTutor,
     onAskInstant,
     onClose,
   ]);
@@ -460,7 +521,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const artOffset = topicOffset + matchedTopics.length;
   const docOffset = artOffset + matchedArts.length;
   const threadOffset = docOffset + matchedDocs.length;
-  const askInstantOffset = threadOffset + (onOpenThread ? matchedThreads.length : 0);
+  const errorOffset = threadOffset + (onOpenThread ? matchedThreads.length : 0);
+  const askInstantOffset = errorOffset + matchedErrors.length;
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
@@ -798,6 +860,20 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           >
                             <IconSparkPulse size={12} /> 答疑
                           </button>
+                          {onApplyPedagogyToLesson && (
+                            <button
+                              type="button"
+                              className="btn btn-surface btn-sm"
+                              onClick={() => {
+                                suppressReturnFocusRef.current = true;
+                                onApplyPedagogyToLesson(t);
+                                onClose();
+                              }}
+                              data-testid={`cmdk-topic-lesson-${t.id}`}
+                            >
+                              <IconLessonDoc size={12} /> 写教案
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
@@ -1024,6 +1100,67 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               </div>
             )}
 
+            {matchedErrors.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, paddingLeft: 4 }}>
+                  错题本记录（{matchedErrors.length}）
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {matchedErrors.map((err, i) => {
+                    const flatIdx = errorOffset + i;
+                    const active = flatIdx === safeIndex;
+                    return (
+                      <button
+                        key={err.id}
+                        ref={(el) => {
+                          itemRefs.current[flatIdx] = el;
+                        }}
+                        type="button"
+                        data-testid={`cmdk-open-error-${err.id}`}
+                        data-active={active ? 'true' : 'false'}
+                        onMouseEnter={() => setActiveIndex(flatIdx)}
+                        onClick={() => {
+                          suppressReturnFocusRef.current = true;
+                          if (onOpenErrorItem) {
+                            onOpenErrorItem(err.id);
+                          } else {
+                            onNavigateTutor('errorbook');
+                          }
+                          onClose();
+                        }}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: active ? '1px solid var(--accent)' : '1px solid var(--border-hairline)',
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <MathText inline text={err.question_text} />
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                            {err.subject} · {err.topic_tag}
+                          </div>
+                        </div>
+                        <span className="badge badge-neutral" style={{ flexShrink: 0 }}>
+                          复盘错题 →
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {hasAskInstantAction && onAskInstant && (() => {
               const active = askInstantOffset === safeIndex;
               return (
@@ -1086,7 +1223,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             }}
           >
             <span className="tabular-nums">
-              {WORKBENCH_COMMANDS.length} 个功能 · {courses.length} 门课程 · {docs.length} 份讲义 · {artifacts.length} 份文件
+              {WORKBENCH_COMMANDS.length} 个功能 · {courses.length} 门课程 · {docs.length} 份讲义 · {errorItems.length} 道错题 · {artifacts.length} 份文件
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <button

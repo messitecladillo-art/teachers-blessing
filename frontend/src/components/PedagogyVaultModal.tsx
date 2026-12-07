@@ -119,6 +119,24 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   }, [open, onClose]);
 
   const activeDomObj = domains.find((d) => d.id === activeDomainId) || null;
+  const visibleBranches = useMemo(() => {
+    if (!activeDomObj) return [];
+    return activeDomObj.branches.filter((br) =>
+      topics.some((t) => t.domain_id === activeDomObj.id && t.branch === br.name)
+    );
+  }, [activeDomObj, topics]);
+
+  useEffect(() => {
+    if (
+      activeDomObj &&
+      activeBranch !== '全部' &&
+      visibleBranches.length > 0 &&
+      !visibleBranches.some((br) => br.name === activeBranch)
+    ) {
+      setActiveBranch('全部');
+    }
+  }, [activeDomObj, activeBranch, visibleBranches]);
+
   const filtered = useMemo(
     () =>
       topics.filter((t) => {
@@ -223,9 +241,30 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                 </button>
               )}
             </div>
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            <div
+              role="tablist"
+              aria-label="学科领域筛选"
+              style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                const domIds = ['all', ...domains.map((d) => d.id)];
+                const curIdx = Math.max(0, domIds.indexOf(activeDomainId));
+                const nextId = domIds[(curIdx + (e.key === 'ArrowRight' ? 1 : domIds.length - 1)) % domIds.length];
+                setActiveDomainId(nextId);
+                setActiveBranch('全部');
+                const container = e.currentTarget;
+                window.requestAnimationFrame(() => {
+                  container.querySelector<HTMLButtonElement>(`[data-dom-tab="${nextId}"]`)?.focus();
+                });
+              }}
+            >
               <button
                 type="button"
+                role="tab"
+                data-dom-tab="all"
+                aria-selected={activeDomainId === 'all'}
+                tabIndex={activeDomainId === 'all' ? 0 : -1}
                 className={`btn btn-sm tabular-nums ${activeDomainId === 'all' ? 'btn-primary' : 'btn-surface'}`}
                 onClick={() => {
                   setActiveDomainId('all');
@@ -238,6 +277,10 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                 <button
                   key={d.id}
                   type="button"
+                  role="tab"
+                  data-dom-tab={d.id}
+                  aria-selected={activeDomainId === d.id}
+                  tabIndex={activeDomainId === d.id ? 0 : -1}
                   className={`btn btn-sm ${activeDomainId === d.id ? 'btn-primary' : 'btn-surface'}`}
                   onClick={() => {
                     setActiveDomainId(d.id);
@@ -250,21 +293,44 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
             </div>
           </div>
 
-          {activeDomObj && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+          {activeDomObj && visibleBranches.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="细分方向筛选"
+              style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                const brNames = ['全部', ...visibleBranches.map((b) => b.name)];
+                const curIdx = Math.max(0, brNames.indexOf(activeBranch));
+                const nextName = brNames[(curIdx + (e.key === 'ArrowRight' ? 1 : brNames.length - 1)) % brNames.length];
+                setActiveBranch(nextName);
+                const container = e.currentTarget;
+                window.requestAnimationFrame(() => {
+                  const idx = brNames.indexOf(nextName);
+                  container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[idx]?.focus();
+                });
+              }}
+            >
               <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>细分方向：</span>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeBranch === '全部'}
+                tabIndex={activeBranch === '全部' ? 0 : -1}
                 className={`hk-chip-btn ${activeBranch === '全部' ? 'active' : ''}`}
                 style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                 onClick={() => setActiveBranch('全部')}
               >
                 全部
               </button>
-              {activeDomObj.branches.map((br) => (
+              {visibleBranches.map((br) => (
                 <button
                   key={br.id}
                   type="button"
+                  role="tab"
+                  aria-selected={activeBranch === br.name}
+                  tabIndex={activeBranch === br.name ? 0 : -1}
                   className={`hk-chip-btn ${activeBranch === br.name ? 'active' : ''}`}
                   style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                   onClick={() => setActiveBranch(br.name)}

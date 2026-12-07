@@ -276,9 +276,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     }
   };
 
-  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  const ingestCsvFile = async (f: File) => {
     setErrorMsg('');
     try {
       const text = await f.text();
@@ -292,6 +290,14 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '读取成绩表格并执行脱敏预览失败');
     }
+  };
+
+  const [draggingCsv, setDraggingCsv] = useState(false);
+
+  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    await ingestCsvFile(f);
   };
 
   useEffect(() => {
@@ -595,16 +601,60 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
 
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-              <label className="field-label" style={{ margin: 0 }}>成绩明细（粘贴后自动隐去姓名、学号与手机号）</label>
+          <div
+            onDragOver={(e) => {
+              if (!e.dataTransfer?.types?.includes('Files')) return;
+              e.preventDefault();
+              if (!draggingCsv) setDraggingCsv(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDraggingCsv(false);
+              }
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer?.files?.length) return;
+              e.preventDefault();
+              setDraggingCsv(false);
+              const f = e.dataTransfer.files[0];
+              if (f) void ingestCsvFile(f);
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 8 }}>
+              <label className="field-label" style={{ margin: 0 }}>成绩明细（可粘贴或拖入表格，自动隐去姓名学号）</label>
+              {csvText.trim() && !isStreaming && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ height: 22, padding: '0 8px', fontSize: 11.5 }}
+                  onClick={() => {
+                    setCsvText('');
+                    setDatasetName('');
+                    setPreview(null);
+                  }}
+                  data-testid="btn-clear-csv"
+                >
+                  清空
+                </button>
+              )}
             </div>
             <textarea
               className="textarea mono-num"
               wrap="off"
               rows={5}
-              style={{ fontSize: 11.5, whiteSpace: 'pre', overflowX: 'auto' }}
-              placeholder="可直接从 Excel 复制粘贴整张成绩表（系统会自动隐去姓名、学号与手机号）…"
+              style={{
+                fontSize: 11.5,
+                whiteSpace: 'pre',
+                overflowX: 'auto',
+                ...(draggingCsv
+                  ? { borderColor: 'var(--accent)', borderStyle: 'dashed', boxShadow: '0 0 0 3px var(--accent-soft)' }
+                  : null),
+              }}
+              placeholder={
+                draggingCsv
+                  ? '松开鼠标即可导入成绩表并自动执行匿名处理…'
+                  : '可直接从表格软件复制粘贴或拖入成绩单文件（系统会自动隐去姓名、学号与手机号）…'
+              }
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
               onKeyDown={(e) => {
@@ -622,18 +672,28 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 已自动隐去 {preview.redacted_fields_count} 项个人身份信息（共 {preview.student_count} 人）
               </div>
               {preview.sample_before.length > 0 && preview.sample_after.length > 0 && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11 }}>
-                  <div style={{ background: 'var(--bg-paper)', padding: 6, borderRadius: 5, border: '1px solid var(--border-hairline)' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--seal)' }}>原始表格（仅本机识别）</div>
-                    <div style={{ wordBreak: 'break-all' }}>
-                      {Object.entries(preview.sample_before[0]).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(' | ')}
-                    </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11 }} data-testid="analytics-desens-compare">
+                  <div style={{ background: 'var(--bg-paper)', padding: '7px 9px', borderRadius: 6, border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ fontWeight: 700, color: 'var(--seal)', marginBottom: 2 }}>原始表格（仅本机识别）</div>
+                    {Object.entries(preview.sample_before[0]).slice(0, 3).map(([k, v]) => (
+                      <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ color: 'var(--ink-muted)', flexShrink: 0 }}>{k}</span>
+                        <span className="tabular-nums" style={{ fontWeight: 600, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {String(v)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                  <div style={{ background: 'var(--bg-paper)', padding: 6, borderRadius: 5, border: '1px solid var(--border-hairline)' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--success)' }}>匿名处理后（用于统计）</div>
-                    <div style={{ wordBreak: 'break-all' }}>
-                      {Object.entries(preview.sample_after[0]).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(' | ')}
-                    </div>
+                  <div style={{ background: 'var(--bg-paper)', padding: '7px 9px', borderRadius: 6, border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ fontWeight: 700, color: 'var(--success)', marginBottom: 2 }}>匿名处理后（用于统计）</div>
+                    {Object.entries(preview.sample_after[0]).slice(0, 3).map(([k, v]) => (
+                      <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ color: 'var(--ink-muted)', flexShrink: 0 }}>{k}</span>
+                        <span className="tabular-nums" style={{ fontWeight: 600, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {String(v)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

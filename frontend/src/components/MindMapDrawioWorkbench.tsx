@@ -11,8 +11,10 @@ import {
   IconCloseX,
   IconDownloadBox,
   IconEditPen,
+  IconLessonDoc,
   IconMindMap,
   IconSaveDisc,
+  IconSlideDeck,
   IconStageExpand,
   IconUploadCloud,
   IconVerifyCheck,
@@ -26,6 +28,12 @@ interface MindMapDrawioWorkbenchProps {
   externalMap?: MindMapRecord | null;
   onExpandFull?: () => void;
   onArtifactsChanged?: () => void;
+  onTransferToTeach?: (
+    targetTab: 'lesson' | 'ppt',
+    title: string,
+    material: string,
+    meta?: { subject?: string; domainId?: string; branch?: string }
+  ) => void;
 }
 
 const CAT_PALETTE_LIGHT: Record<MindMapCategory, { fill: string; stroke: string; text: string; label: string }> = {
@@ -144,6 +152,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   externalMap = null,
   onExpandFull,
   onArtifactsChanged,
+  onTransferToTeach,
 }) => {
   const resolvedTheme = useResolvedTheme();
   const isDark = resolvedTheme === 'dark';
@@ -217,6 +226,65 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     if (!activeMap || !draftGraph || !savedGraphBaseline) return false;
     return JSON.stringify(draftGraph) !== JSON.stringify(savedGraphBaseline);
   }, [activeMap, draftGraph, savedGraphBaseline]);
+
+  const handleRevertBaseline = () => {
+    if (!savedGraphBaseline) return;
+    const restored = computeClientLayout(JSON.parse(JSON.stringify(savedGraphBaseline)) as MindMapGraph);
+    commitDraftGraph(restored);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setUndoStack([]);
+    setRedoStack([]);
+    setConfirmDeleteNodeId(null);
+    editUndoKeyRef.current = '';
+    setErrMsg('');
+    setToast('已还原到上次保存状态');
+  };
+
+  const handleBridgeToTeach = async (targetTab: 'lesson' | 'ppt') => {
+    if (!draftGraph || !onTransferToTeach || saving || generating) return;
+    if (activeMap && isDirty) {
+      const saved = await handleSaveMap();
+      if (!saved) return;
+    }
+    const graphToRead = draftGraphRef.current || draftGraph;
+    const rootNode = graphToRead.nodes.find((n) => n.level === 0) || graphToRead.nodes[0];
+    const mapTitle = (rootNode?.label || activeMap?.title || genTopic || '结构导图专题').trim();
+    const byParent = new Map<string, MindMapNode[]>();
+    for (const n of graphToRead.nodes) {
+      if (!n.parent_id) continue;
+      const list = byParent.get(n.parent_id) || [];
+      list.push(n);
+      byParent.set(n.parent_id, list);
+    }
+    const lines: string[] = [`【中心主题】${mapTitle}`];
+    if (rootNode?.note) lines.push(`【核心主旨】${rootNode.note}`);
+    const topBranches = rootNode ? byParent.get(rootNode.id) || [] : [];
+    topBranches.forEach((br, idx) => {
+      const catLabel = activePalette[br.category]?.label || '核心分支';
+      const subNodes = byParent.get(br.id) || [];
+      const subSummary = subNodes
+        .map((sn) => (sn.note ? `${sn.label}（${sn.note}）` : sn.label))
+        .join('；');
+      lines.push(
+        `${idx + 1}. 【${catLabel}】${br.label}${br.note ? ` —— ${br.note}` : ''}${
+          subSummary ? `\n   细化要点：${subSummary}` : ''
+        }`
+      );
+    });
+    if ((graphToRead.cross_links || []).length > 0) {
+      const nodeMap = new Map(graphToRead.nodes.map((n) => [n.id, n.label]));
+      const linkSummary = (graphToRead.cross_links || [])
+        .map((cl) => `${nodeMap.get(cl.source) || cl.source} ↔ ${nodeMap.get(cl.target) || cl.target}（${cl.label}）`)
+        .join('；');
+      lines.push(`【跨分支关联】${linkSummary}`);
+    }
+    onTransferToTeach(targetTab, mapTitle, lines.join('\n'), {
+      subject: activeMap?.subject || subject,
+      domainId: activeMap?.domain_id || domainId,
+      branch: activeMap?.branch || branch,
+    });
+  };
 
   const applyActiveMap = (target: MindMapRecord, toastText = '') => {
     hasSelectedMapRef.current = true;
@@ -684,7 +752,20 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               </option>
             ))}
           </select>
-          {isDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
+          {isDirty && (
+            <>
+              <span className="hk-dirty-pill">● 未保存修改</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleRevertBaseline}
+                title="放弃未保存改动并恢复到上次保存状态"
+                data-testid="btn-mindmap-revert"
+              >
+                ↺ 还原
+              </button>
+            </>
+          )}
 
         </div>
 
@@ -710,6 +791,28 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             >
               ↷ 重做
             </button>
+          )}
+          {draftGraph && onTransferToTeach && (
+            <>
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                disabled={saving || generating}
+                onClick={() => void handleBridgeToTeach('lesson')}
+                data-testid="btn-mindmap-to-lesson"
+              >
+                <IconLessonDoc size={13} color="var(--accent)" /> 转为教案
+              </button>
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                disabled={saving || generating}
+                onClick={() => void handleBridgeToTeach('ppt')}
+                data-testid="btn-mindmap-to-ppt"
+              >
+                <IconSlideDeck size={13} color="var(--accent)" /> 转为课件
+              </button>
+            </>
           )}
           {activeMap && (
             <>
@@ -909,7 +1012,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             )}
 
             <div style={{ position: 'absolute', bottom: 8, left: 10, zIndex: 5, fontSize: 11, color: 'var(--ink-muted)', pointerEvents: 'none' }}>
-              提示：拖动节点调位置 · 双击改字 · 选中节点按 Tab 增子项 / Enter 增同级 / Del 删除 · Ctrl+滚轮缩放
+              提示：方向键游走节点 · 拖动调位置 · 双击改字 · Tab 增子项 / Enter 增同级 / Del 删除 · Ctrl+滚轮缩放
             </div>
 
             <svg
@@ -928,6 +1031,68 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || !draftGraph || !selectedNode || generating) return;
+                if (
+                  (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.altKey
+                ) {
+                  e.preventDefault();
+                  const rootNode = draftGraph.nodes.find((n) => n.level === 0) || draftGraph.nodes[0];
+                  const sortByY = (list: MindMapNode[]) => [...list].sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+                  const children = sortByY(visibleNodes.filter((n) => n.parent_id === selectedNode.id));
+                  const parent = selectedNode.parent_id
+                    ? visibleNodes.find((n) => n.id === selectedNode.parent_id) || null
+                    : null;
+                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    const siblings = selectedNode.parent_id
+                      ? sortByY(visibleNodes.filter((n) => n.parent_id === selectedNode.parent_id))
+                      : [];
+                    if (siblings.length > 1) {
+                      const idx = siblings.findIndex((s) => s.id === selectedNode.id);
+                      const nextIdx = (idx + (e.key === 'ArrowDown' ? 1 : siblings.length - 1)) % siblings.length;
+                      setConfirmDeleteNodeId(null);
+                      setSelectedId(siblings[nextIdx].id);
+                    }
+                    return;
+                  }
+                  const isLeftBranch =
+                    selectedNode.level > 0 && rootNode && (selectedNode.x ?? 0) < (rootNode.x ?? 0) - 10;
+                  if (e.key === 'ArrowRight') {
+                    if (selectedNode.level === 0) {
+                      const rightChild = children.find((c) => (c.x ?? 0) >= (selectedNode.x ?? 0)) || children[0];
+                      if (rightChild) {
+                        setConfirmDeleteNodeId(null);
+                        setSelectedId(rightChild.id);
+                      }
+                    } else if (isLeftBranch) {
+                      if (parent) {
+                        setConfirmDeleteNodeId(null);
+                        setSelectedId(parent.id);
+                      }
+                    } else if (children[0]) {
+                      setConfirmDeleteNodeId(null);
+                      setSelectedId(children[0].id);
+                    }
+                  } else if (e.key === 'ArrowLeft') {
+                    if (selectedNode.level === 0) {
+                      const leftChild = children.find((c) => (c.x ?? 0) < (selectedNode.x ?? 0)) || children[0];
+                      if (leftChild) {
+                        setConfirmDeleteNodeId(null);
+                        setSelectedId(leftChild.id);
+                      }
+                    } else if (isLeftBranch) {
+                      if (children[0]) {
+                        setConfirmDeleteNodeId(null);
+                        setSelectedId(children[0].id);
+                      }
+                    } else if (parent) {
+                      setConfirmDeleteNodeId(null);
+                      setSelectedId(parent.id);
+                    }
+                  }
+                  return;
+                }
                 if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
                   e.preventDefault();
                   handleAddChild(false, true);

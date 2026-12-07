@@ -6,7 +6,7 @@ import {
   SandboxPresetConfig,
   Surface3DData,
 } from '../types';
-import { IconDimensionCube, IconFunctionCurve, IconLessonDoc, IconMindMap, IconSlideDeck } from './EduIcons';
+import { IconDimensionCube, IconDownloadBox, IconFunctionCurve, IconLessonDoc, IconMindMap, IconSlideDeck } from './EduIcons';
 import { MathText } from './MathText';
 import { prefersReducedMotion } from '../utils/motion';
 
@@ -33,6 +33,12 @@ interface FunctionPlotCardProps {
   externalMindmap?: MindMapRecord | null;
   onExpandMindmap?: () => void;
   onArtifactsChanged?: () => void;
+  onTransferToTeach?: (
+    targetTab: 'lesson' | 'ppt',
+    title: string,
+    material: string,
+    meta?: { subject?: string; domainId?: string; branch?: string }
+  ) => void;
   onOpenInsertedTarget?: (
     target: 'lesson' | 'ppt',
     targetId?: string,
@@ -369,9 +375,16 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   externalMindmap = null,
   onExpandMindmap,
   onArtifactsChanged,
+  onTransferToTeach,
   onOpenInsertedTarget,
 }) => {
   const [dimension, setDimension] = useState<WorkbenchDimension>('2d');
+  const dimTabRefs = useRef<Record<WorkbenchDimension, HTMLButtonElement | null>>({
+    '2d': null,
+    '3d': null,
+    phase: null,
+    mindmap: null,
+  });
   const [isDark, setIsDark] = useState<boolean>(
     () => typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
   );
@@ -484,9 +497,33 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   const toastTimerRef = useRef<number | null>(null);
   const plotReqRef = useRef(0);
   const surfaceReqRef = useRef(0);
+  const [lessonTargets, setLessonTargets] = useState<{ id: string; title: string }[]>([]);
+  const [deckTargets, setDeckTargets] = useState<{ id: string; title: string }[]>([]);
+  const [selectedLessonId, setSelectedLessonId] = useState<string>('');
+  const [selectedDeckId, setSelectedDeckId] = useState<string>('');
+
+  const refreshInsertTargets = () => {
+    apiJson<{ lessons?: { id: string; title: string }[] }>('/api/lesson/list')
+      .then((res) => {
+        if (!mountedRef.current) return;
+        const list = (res.lessons || []).map((l) => ({ id: l.id, title: l.title }));
+        setLessonTargets(list);
+        setSelectedLessonId((prev) => (prev && list.some((x) => x.id === prev) ? prev : list[0]?.id || ''));
+      })
+      .catch(() => {});
+    apiJson<{ decks?: { id: string; title: string }[] }>('/api/ppt/decks')
+      .then((res) => {
+        if (!mountedRef.current) return;
+        const list = (res.decks || []).map((d) => ({ id: d.id, title: d.title }));
+        setDeckTargets(list);
+        setSelectedDeckId((prev) => (prev && list.some((x) => x.id === prev) ? prev : list[0]?.id || ''));
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     mountedRef.current = true;
+    refreshInsertTargets();
     return () => {
       mountedRef.current = false;
       if (toastTimerRef.current !== null) {
@@ -495,6 +532,57 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       }
     };
   }, []);
+
+  const showTimedPlotToast = (msg: string, kind: 'ok' | 'err' = 'ok') => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setInsertToastKind(kind);
+    setInsertToast(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      if (mountedRef.current) {
+        setInsertToast('');
+        setInsertedJumpInfo(null);
+      }
+    }, 4500);
+  };
+
+  const handleDownloadPlotImage = () => {
+    try {
+      if (dimension === '2d' && svg2DRef.current) {
+        const clone = svg2DRef.current.cloneNode(true) as SVGSVGElement;
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`;
+        const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `function-plot-${Date.now().toString(36)}.svg`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setInsertedJumpInfo(null);
+        showTimedPlotToast('已导出高清矢量函数图像 (.svg)');
+        return;
+      }
+      const canvas = dimension === '3d' ? canvas3DRef.current : dimension === 'phase' ? canvasPhaseRef.current : null;
+      if (canvas) {
+        const dataUrl = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = `${dimension}-visual-${Date.now().toString(36)}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setInsertedJumpInfo(null);
+        showTimedPlotToast('已导出高清图形图像 (.png)');
+      }
+    } catch {
+      showTimedPlotToast('导出图像失败，请重试', 'err');
+    }
+  };
 
   const handleInsertVisual = async (target: 'ppt' | 'lesson', dynamicTitle?: string, dynamicCaption?: string) => {
     if (toastTimerRef.current !== null) {
@@ -573,10 +661,13 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         }
       }
 
+      const chosenTargetId =
+        target === 'lesson' ? selectedLessonId || undefined : selectedDeckId || undefined;
       const res = await apiJson<{ ok: boolean; target_id?: string; target_title: string; slide_number?: number }>('/api/agent/insert-visual', {
         method: 'POST',
         body: JSON.stringify({
           target,
+          target_id: chosenTargetId,
           visual_title: visualTitle,
           expr: activeExpr,
           caption: visualCaption,
@@ -1375,14 +1466,31 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
 
         <div
           className="hk-segmented"
+          role="tablist"
+          aria-label="画板维度切换"
           style={{
             '--seg-count': 4,
             '--seg-index': dimension === '2d' ? 0 : dimension === '3d' ? 1 : dimension === 'phase' ? 2 : 3,
           } as React.CSSProperties}
           data-testid="workbench-dimension-switch"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const order: WorkbenchDimension[] = ['2d', '3d', 'phase', 'mindmap'];
+            const idx = order.indexOf(dimension);
+            const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+            setDimension(next);
+            dimTabRefs.current[next]?.focus();
+          }}
         >
           <button
+            ref={(el) => {
+              dimTabRefs.current['2d'] = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={dimension === '2d'}
+            tabIndex={dimension === '2d' ? 0 : -1}
             className={`hk-segmented-btn ${dimension === '2d' ? 'active' : ''}`}
             style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('2d')}
@@ -1391,7 +1499,13 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             平面函数
           </button>
           <button
+            ref={(el) => {
+              dimTabRefs.current['3d'] = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={dimension === '3d'}
+            tabIndex={dimension === '3d' ? 0 : -1}
             className={`hk-segmented-btn ${dimension === '3d' ? 'active' : ''}`}
             style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('3d')}
@@ -1400,7 +1514,13 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             三维图形
           </button>
           <button
+            ref={(el) => {
+              dimTabRefs.current.phase = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={dimension === 'phase'}
+            tabIndex={dimension === 'phase' ? 0 : -1}
             className={`hk-segmented-btn ${dimension === 'phase' ? 'active' : ''}`}
             style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('phase')}
@@ -1409,7 +1529,13 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             动力系统与场
           </button>
           <button
+            ref={(el) => {
+              dimTabRefs.current.mindmap = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={dimension === 'mindmap'}
+            tabIndex={dimension === 'mindmap' ? 0 : -1}
             className={`hk-segmented-btn ${dimension === 'mindmap' ? 'active' : ''}`}
             style={{ padding: '5px 11px', fontSize: 12.5 }}
             onClick={() => setDimension('mindmap')}
@@ -1420,26 +1546,79 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         </div>
 
         {dimension !== 'mindmap' && (
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            {lessonTargets.length > 1 && (
+              <select
+                className="select"
+                aria-label="选择要插入的教案"
+                style={{ width: 126, height: 28, padding: '2px 6px', fontSize: 11.5 }}
+                value={selectedLessonId}
+                onChange={(e) => setSelectedLessonId(e.target.value)}
+                data-testid="plot-lesson-target-select"
+              >
+                {lessonTargets.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    教案：{l.title}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               className="btn btn-surface btn-sm"
               disabled={insertingTarget !== null}
+              title={
+                lessonTargets.length > 0
+                  ? `插入至教案《${
+                      (lessonTargets.find((x) => x.id === selectedLessonId) || lessonTargets[0]).title
+                    }》`
+                  : '插入当前教案板书与配图'
+              }
               onClick={() => handleInsertVisual('lesson')}
               data-testid="btn-insert-plot-lesson"
             >
               <IconLessonDoc size={13} color="var(--accent)" />
               {insertingTarget === 'lesson' ? '插入中…' : '插入教案'}
             </button>
+            {deckTargets.length > 1 && (
+              <select
+                className="select"
+                aria-label="选择要插入的课件"
+                style={{ width: 126, height: 28, padding: '2px 6px', fontSize: 11.5 }}
+                value={selectedDeckId}
+                onChange={(e) => setSelectedDeckId(e.target.value)}
+                data-testid="plot-ppt-target-select"
+              >
+                {deckTargets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    课件：{d.title}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               className="btn btn-surface btn-sm"
               disabled={insertingTarget !== null}
+              title={
+                deckTargets.length > 0
+                  ? `插入至课件《${(deckTargets.find((x) => x.id === selectedDeckId) || deckTargets[0]).title}》`
+                  : '作为图示页插入演示课件'
+              }
               onClick={() => handleInsertVisual('ppt')}
               data-testid="btn-insert-plot-ppt"
             >
               <IconSlideDeck size={13} color="var(--accent)" />
               {insertingTarget === 'ppt' ? '插入中…' : '插入课件'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleDownloadPlotImage}
+              title={dimension === '2d' ? '导出当前函数矢量图 (.svg)' : '导出当前三维或相场截图 (.png)'}
+              data-testid="btn-download-plot-image"
+            >
+              <IconDownloadBox size={13} /> 下载图像
             </button>
           </div>
         )}
@@ -2150,6 +2329,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             externalMap={externalMindmap}
             onExpandFull={onExpandMindmap}
             onArtifactsChanged={onArtifactsChanged}
+            onTransferToTeach={onTransferToTeach}
           />
         </Suspense>
       )}

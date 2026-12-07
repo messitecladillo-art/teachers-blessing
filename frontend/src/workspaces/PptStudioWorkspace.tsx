@@ -1,8 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
-import { ArtifactItem, PptDeck, PptTheme, TeachingTransferPayload } from '../types';
-import { isAbortError, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { ArtifactItem, PptDeck, PptTheme, TeacherPreferences, TeachingTransferPayload } from '../types';
+import {
+  applyLiveSvgTextEdits,
+  isAbortError,
+  resolveSubjectDomainBranch,
+  smoothScrollBehavior,
+  useAnimatedPresence,
+  useAutoDismiss,
+} from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -127,6 +134,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [timerPaused, setTimerPaused] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [undoElapsedSec, setUndoElapsedSec] = useState<number | null>(null);
   const [targetSec, setTargetSec] = useState<number>(900);
   const [notesFontSize, setNotesFontSize] = useState<15.5 | 18.5 | 22>(18.5);
   const [archiveQuery, setArchiveQuery] = useState('');
@@ -137,8 +145,42 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const presenterBtnRef = useRef<HTMLButtonElement | null>(null);
   const thumbRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const hasSelectedDeckRef = useRef(false);
+  const userTouchedFormRef = useRef(Boolean(transferPayload));
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4000);
   useAutoDismiss(stopNote, () => setStopNote(''), 3600);
+  useAutoDismiss(undoElapsedSec !== null ? String(undoElapsedSec) : null, () => setUndoElapsedSec(null), 4500);
+
+  useEffect(() => {
+    const applyPrefs = (prefs?: Partial<TeacherPreferences>) => {
+      if (!prefs || userTouchedFormRef.current) return;
+      if (prefs.preferred_grade) setGradeLevel(prefs.preferred_grade);
+      if (prefs.preferred_slide_count) {
+        const sc = Number(prefs.preferred_slide_count);
+        if (Number.isFinite(sc) && sc >= 5 && sc <= 8) setSlideCount(sc);
+      }
+      if (prefs.preferred_subject) {
+        setSubject(prefs.preferred_subject);
+        const hit = resolveSubjectDomainBranch(prefs.preferred_subject);
+        if (hit) {
+          setDomainId(hit.domainId);
+          setBranch(hit.branch);
+          const pr = PPT_PRESETS.find((p) => p.domainId === hit.domainId);
+          if (pr) setTitle(pr.title);
+        }
+      }
+    };
+    if (!transferPayload) {
+      apiJson<{ preferences?: Partial<TeacherPreferences> }>('/api/agent/memory')
+        .then((res) => applyPrefs(res.preferences))
+        .catch(() => {});
+    }
+    const onPrefsUpdated = (ev: Event) => {
+      applyPrefs((ev as CustomEvent<Partial<TeacherPreferences>>).detail);
+    };
+    window.addEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    return () => window.removeEventListener('eduforge:prefs-updated', onPrefsUpdated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -210,6 +252,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   useEffect(() => {
     if (transferPayload && transferPayload.target_tab === 'ppt') {
+      userTouchedFormRef.current = true;
       setTitle(transferPayload.title);
       setSubject(transferPayload.subject);
       setGradeLevel(transferPayload.grade_level);
@@ -234,6 +277,22 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     const origNotes = currentSlide.speaker_notes || '';
     return anyTextChanged || editNotesValue !== origNotes || fontScale !== 1.0;
   }, [currentSlide, currentSlideKey, draftSlideKey, slideEditsMap, editNotesValue, fontScale]);
+
+  const livePreviewSvgCode = useMemo(() => {
+    if (!currentSlide) return '';
+    if (!currentSlideKey || draftSlideKey !== currentSlideKey) return currentSlide.svg_code;
+    const dirtyEdits: Record<string, string> = {};
+    for (const item of currentSlide.editable_texts) {
+      const nextVal = slideEditsMap[item.id] ?? item.text;
+      if (nextVal !== item.text || (fontScale !== 1.0 && item.id === selectedTextId)) {
+        dirtyEdits[item.id] = nextVal;
+      }
+    }
+    if (Object.keys(dirtyEdits).length === 0) {
+      return currentSlide.svg_code;
+    }
+    return applyLiveSvgTextEdits(currentSlide.svg_code, dirtyEdits, fontScale);
+  }, [currentSlide, currentSlideKey, draftSlideKey, slideEditsMap, fontScale, selectedTextId]);
 
   const requestSwitchSlide = (nextIdx: number) => {
     if (!activeDeck) return;
@@ -692,6 +751,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   type="button"
                   className="preset-chip"
                   onClick={() => {
+                    userTouchedFormRef.current = true;
                     setDomainId(p.domainId);
                     setBranch(p.branch);
                     setSubject(p.subject);
@@ -710,7 +770,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             <input
               className="input"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                userTouchedFormRef.current = true;
+                setTitle(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -727,6 +790,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             subject={subject}
             gradeLevel={gradeLevel}
             onChange={(next) => {
+              userTouchedFormRef.current = true;
               setDomainId(next.domainId);
               setBranch(next.branch);
               setSubject(next.subject);
@@ -736,7 +800,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
           <div>
             <label className="field-label">页数</label>
-            <select className="select" value={slideCount} onChange={(e) => setSlideCount(Number(e.target.value))}>
+            <select
+              className="select"
+              value={slideCount}
+              onChange={(e) => {
+                userTouchedFormRef.current = true;
+                setSlideCount(Number(e.target.value));
+              }}
+            >
               <option value={5}>5 页 · 精炼微格</option>
               <option value={6}>6 页 · 标准试讲</option>
               <option value={7}>7 页 · 数形增强</option>
@@ -1061,7 +1132,23 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   transition: 'opacity 180ms var(--ease-out-expo)',
                 }}
               >
-                <div className="slide-filmstrip-vertical" aria-label="幻灯片页序缩略图">
+                <div
+                  className="slide-filmstrip-vertical"
+                  role="listbox"
+                  aria-label="幻灯片页序缩略图"
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                    e.preventDefault();
+                    const nextIdx =
+                      e.key === 'ArrowDown'
+                        ? Math.min(activeDeck.slides.length - 1, activeSlideIdx + 1)
+                        : Math.max(0, activeSlideIdx - 1);
+                    if (nextIdx !== activeSlideIdx) {
+                      requestSwitchSlide(nextIdx);
+                      thumbRefs.current[nextIdx]?.focus();
+                    }
+                  }}
+                >
                   {activeDeck.slides.map((sl, idx) => (
                     <button
                       key={sl.slide_number}
@@ -1069,11 +1156,18 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         thumbRefs.current[idx] = el;
                       }}
                       type="button"
+                      role="option"
+                      aria-selected={idx === activeSlideIdx}
                       className={`slide-thumb ${idx === activeSlideIdx ? 'active' : ''}`}
                       onClick={() => requestSwitchSlide(idx)}
                       data-testid={`slide-thumb-${idx + 1}`}
                     >
-                      <div className="slide-thumb-svg" dangerouslySetInnerHTML={{ __html: sl.svg_code }} />
+                      <div
+                        className="slide-thumb-svg"
+                        dangerouslySetInnerHTML={{
+                          __html: idx === activeSlideIdx ? livePreviewSvgCode || sl.svg_code : sl.svg_code,
+                        }}
+                      />
                       <div className="slide-thumb-label">
                         <span className="mono-num">{sl.slide_number}.</span> <MathText inline text={sl.title} />
                       </div>
@@ -1166,7 +1260,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     className="slide-stage-frame hk-view-enter"
                     onClick={handleCanvasClick}
                     data-testid="ppt-svg-stage"
-                    dangerouslySetInnerHTML={{ __html: currentSlide.svg_code }}
+                    dangerouslySetInnerHTML={{ __html: livePreviewSvgCode || currentSlide.svg_code }}
                   />
                 </div>
               </div>
@@ -1176,13 +1270,28 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 12, borderBottom: '1px solid var(--border-hairline)', marginBottom: 14 }}>
                   <div
                     className="hk-segmented"
+                    role="tablist"
+                    aria-label="幻灯片编辑面板切换"
                     style={{
                       '--seg-count': 3,
                       '--seg-index': inspectorTab === 'text' ? 0 : inspectorTab === 'notes' ? 1 : 2,
                     } as React.CSSProperties}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                      e.preventDefault();
+                      const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                      if (tabs.length < 2) return;
+                      const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                      const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                      tabs[nextIdx]?.click();
+                      tabs[nextIdx]?.focus();
+                    }}
                   >
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={inspectorTab === 'text'}
+                      tabIndex={inspectorTab === 'text' ? 0 : -1}
                       className={`hk-segmented-btn ${inspectorTab === 'text' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setInspectorTab('text')}
@@ -1191,6 +1300,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={inspectorTab === 'notes'}
+                      tabIndex={inspectorTab === 'notes' ? 0 : -1}
                       className={`hk-segmented-btn ${inspectorTab === 'notes' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setInspectorTab('notes')}
@@ -1199,6 +1311,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={inspectorTab === 'regen'}
+                      tabIndex={inspectorTab === 'regen' ? 0 : -1}
                       className={`hk-segmented-btn ${inspectorTab === 'regen' ? 'active' : ''}`}
                       style={{ padding: '6px 12px', fontSize: 12.5 }}
                       onClick={() => setInspectorTab('regen')}
@@ -1478,10 +1593,28 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   type="button"
                   className="btn btn-surface btn-sm"
                   style={{ background: 'rgba(255,255,255,0.08)', borderColor: '#2A3F38', color: '#F4F1EA' }}
-                  onClick={() => setElapsedSec(0)}
+                  onClick={() => {
+                    if (elapsedSec > 0) setUndoElapsedSec(elapsedSec);
+                    setElapsedSec(0);
+                  }}
+                  data-testid="btn-presenter-reset-timer"
                 >
                   归零
                 </button>
+                {undoElapsedSec !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm hk-stage-swap mono-num"
+                    style={{ background: 'rgba(143, 211, 184, 0.18)', borderColor: '#8FD3B8', color: '#8FD3B8' }}
+                    onClick={() => {
+                      setElapsedSec(undoElapsedSec);
+                      setUndoElapsedSec(null);
+                    }}
+                    data-testid="btn-presenter-undo-reset"
+                  >
+                    ↶ 恢复计时 ({String(Math.floor(undoElapsedSec / 60)).padStart(2, '0')}:{String(undoElapsedSec % 60).padStart(2, '0')})
+                  </button>
+                )}
                 <span className="mono-num" style={{ fontSize: 12.5, opacity: 0.78 }}>
                   {activeSlideIdx + 1} / {activeDeck.slides.length} · ← / → 键翻页
                 </span>
@@ -1514,7 +1647,19 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             </div>
 
             <div className="presenter-grid">
-              <div key={`pres-slide-${activeSlideIdx}`} className="slide-stage-frame hk-stage-swap" dangerouslySetInnerHTML={{ __html: currentSlide.svg_code }} />
+              <div
+                key={`pres-slide-${activeSlideIdx}`}
+                className="slide-stage-frame hk-stage-swap"
+                title={activeSlideIdx < activeDeck.slides.length - 1 ? '点击画面翻至下一页' : '已是最后一页'}
+                style={{ cursor: activeSlideIdx < activeDeck.slides.length - 1 ? 'pointer' : 'default' }}
+                onClick={() => {
+                  if (activeSlideIdx < activeDeck.slides.length - 1) {
+                    setActiveSlideIdx((i) => Math.min(activeDeck.slides.length - 1, i + 1));
+                  }
+                }}
+                data-testid="presenter-slide-stage"
+                dangerouslySetInnerHTML={{ __html: livePreviewSvgCode || currentSlide.svg_code }}
+              />
               <div style={{ background: '#192622', padding: 20, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14, border: '1px solid #2A3F38' }}>
                 <div key={`pres-notes-${activeSlideIdx}`} className="hk-stage-swap">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>

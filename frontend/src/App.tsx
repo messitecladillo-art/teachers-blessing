@@ -1220,6 +1220,18 @@ export const App: React.FC = () => {
                 <MindMapDrawioWorkbench
                   externalMap={externalMindmap}
                   onArtifactsChanged={refreshSystemAndArtifacts}
+                  onTransferToTeach={(targetTab, mapTitle, material, meta) => {
+                    setPrevRoute('tool_mindmap');
+                    handleTransferToTeach({
+                      title: mapTitle,
+                      subject: meta?.subject || '高中数学',
+                      grade_level: '高二年级',
+                      domain: meta?.domainId,
+                      branch: meta?.branch,
+                      context_summary: material,
+                      target_tab: targetTab,
+                    });
+                  }}
                 />
               </div>
             )}
@@ -1391,6 +1403,15 @@ export const App: React.FC = () => {
           setTutorTab('solve');
           navigateTo('tool_tutor');
         }}
+        onApplyPedagogyToLesson={(topic) =>
+          handleTransferToTeach({
+            title: topic.title.split('：')[0],
+            subject: topic.subject,
+            grade_level: topic.grade_level,
+            context_summary: formatPedagogyContext(topic),
+            target_tab: 'lesson',
+          })
+        }
         onApplyPedagogyToPpt={(topic) =>
           handleTransferToTeach({
             title: topic.title.split('：')[0],
@@ -1400,6 +1421,18 @@ export const App: React.FC = () => {
             target_tab: 'ppt',
           })
         }
+        onOpenErrorItem={(errorId) => {
+          setTutorTab('errorbook');
+          setExternalErrorId(errorId);
+          navigateTo('tool_tutor');
+        }}
+        onOpenSettings={(tab) => {
+          setSettingsTab(tab || 'model');
+          setSettingsOpen(true);
+        }}
+        onOpenInsights={() => {
+          setInsightsOpen(true);
+        }}
       />
     </div>
   );

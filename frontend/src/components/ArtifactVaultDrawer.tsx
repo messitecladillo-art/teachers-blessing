@@ -138,9 +138,17 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose, query]);
 
-  const catCounts = useMemo(() => {
-    const counts = { all: artifacts.length, ppt: 0, lesson: 0, exam: 0, other: 0 };
-    for (const art of artifacts) {
+  const queryMatchedArtifacts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return artifacts;
+    return artifacts.filter(
+      (art) => art.title.toLowerCase().includes(q) || art.filename.toLowerCase().includes(q)
+    );
+  }, [artifacts, query]);
+
+  const countByCategory = (list: ArtifactItem[]) => {
+    const counts = { all: list.length, ppt: 0, lesson: 0, exam: 0, other: 0 };
+    for (const art of list) {
       const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
       if (art.category === 'pptx' || art.category === 'mp3') counts.ppt += 1;
       else if (art.category === 'docx_lesson' && !isPlanDoc) counts.lesson += 1;
@@ -155,13 +163,16 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
       }
     }
     return counts;
-  }, [artifacts]);
+  };
+
+  const totalCatCounts = useMemo(() => countByCategory(artifacts), [artifacts]);
+  const catCounts = useMemo(() => countByCategory(queryMatchedArtifacts), [queryMatchedArtifacts]);
 
   useEffect(() => {
-    if (catFilter !== 'all' && catCounts[catFilter] === 0) {
+    if (!query.trim() && catFilter !== 'all' && totalCatCounts[catFilter] === 0) {
       setCatFilter('all');
     }
-  }, [catFilter, catCounts]);
+  }, [catFilter, totalCatCounts, query]);
 
   const visibleCatTabs = useMemo(
     () =>
@@ -173,13 +184,12 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
           { id: 'exam', label: `试卷 (${catCounts.exam})` },
           { id: 'other', label: `导图/其他 (${catCounts.other})` },
         ] as const
-      ).filter((t) => t.id === 'all' || catCounts[t.id] > 0),
-    [catCounts]
+      ).filter((t) => t.id === 'all' || totalCatCounts[t.id] > 0),
+    [catCounts, totalCatCounts]
   );
 
   const filteredArtifacts = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return artifacts.filter((art) => {
+    return queryMatchedArtifacts.filter((art) => {
       const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
       if (catFilter === 'ppt' && art.category !== 'pptx' && art.category !== 'mp3') return false;
       if (catFilter === 'lesson' && (art.category !== 'docx_lesson' || isPlanDoc)) return false;
@@ -193,10 +203,9 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
       ) {
         return false;
       }
-      if (!q) return true;
-      return art.title.toLowerCase().includes(q) || art.filename.toLowerCase().includes(q);
+      return true;
     });
-  }, [artifacts, catFilter, query]);
+  }, [queryMatchedArtifacts, catFilter]);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -346,7 +355,31 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                     style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: 1 }}>
+                      <div
+                        role={!isConfirming && onOpenArtifact ? 'button' : undefined}
+                        tabIndex={!isConfirming && onOpenArtifact ? 0 : undefined}
+                        onClick={() => {
+                          if (isConfirming || !onOpenArtifact) return;
+                          suppressReturnFocusRef.current = true;
+                          onOpenArtifact(art);
+                        }}
+                        onKeyDown={(e) => {
+                          if (isConfirming || !onOpenArtifact) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            suppressReturnFocusRef.current = true;
+                            onOpenArtifact(art);
+                          }
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 10,
+                          minWidth: 0,
+                          flex: 1,
+                          cursor: !isConfirming && onOpenArtifact ? 'pointer' : 'default',
+                        }}
+                      >
                         <div
                           style={{
                             width: 36,

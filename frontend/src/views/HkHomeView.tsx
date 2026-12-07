@@ -145,6 +145,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [stopNote, setStopNote] = useState('');
   const [retryingStepIdx, setRetryingStepIdx] = useState<number | null>(null);
   const [collapsedThoughtIds, setCollapsedThoughtIds] = useState<Record<string, boolean>>({});
+  const [renamingThreadTitle, setRenamingThreadTitle] = useState(false);
+  const [threadTitleDraft, setThreadTitleDraft] = useState('');
+  const [savingThreadTitle, setSavingThreadTitle] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -299,9 +302,22 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list')
       .then((res) => setDocs(res.documents || []))
       .catch(() => {});
+    const onMemoryUpdated = (ev: Event) => {
+      const dismissedId = (ev as CustomEvent<{ dismissedWeakId?: string }>).detail?.dismissedWeakId;
+      if (dismissedId) {
+        setWeakTopics((prev) => prev.filter((item) => item.id !== dismissedId));
+      } else {
+        apiJson<{ weak_topics: LearnerWeakTopic[] }>('/api/agent/memory')
+          .then((res) => setWeakTopics(res.weak_topics || []))
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('eduforge:memory-updated', onMemoryUpdated);
+    return () => window.removeEventListener('eduforge:memory-updated', onMemoryUpdated);
   }, []);
 
   useEffect(() => {
+    setRenamingThreadTitle(false);
     if (abortControllerRef.current && activeThreadId !== inFlightThreadRef.current) {
       resetRunningAgentStream();
     }
@@ -794,23 +810,112 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       {homeTab === 'instant' && (Boolean(activeThreadId) || thread || runningAgent) ? (
         <div style={{ width: '100%', maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-            <button
-              type="button"
-              className="hk-pill-control"
-              onClick={() => {
-                resetRunningAgentStream();
-                setThread(null);
-                setLoadingThread(false);
-                onSelectThread(null);
-                setStopNote('');
-              }}
-            >
-              <span>←</span>
-              <span>返回即时协助主页</span>
-            </button>
-            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
-              {thread?.title || (loadingThread ? '正在载入对话记录…' : '正在处理中…')}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="hk-pill-control"
+                onClick={() => {
+                  resetRunningAgentStream();
+                  setThread(null);
+                  setLoadingThread(false);
+                  onSelectThread(null);
+                  setStopNote('');
+                }}
+              >
+                <span>←</span>
+                <span>返回即时协助主页</span>
+              </button>
+              <button
+                type="button"
+                className="hk-pill-control"
+                data-testid="instant-new-thread-btn"
+                onClick={() => {
+                  resetRunningAgentStream();
+                  setThread(null);
+                  setLoadingThread(false);
+                  onSelectThread(null);
+                  setStopNote('');
+                  setErrorMsg('');
+                  window.requestAnimationFrame(() => instantComposerRef.current?.focus());
+                }}
+              >
+                <span>+</span>
+                <span>新建对话</span>
+              </button>
             </div>
+            {thread && renamingThreadTitle ? (
+              <form
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const cleanTitle = threadTitleDraft.trim();
+                  if (!cleanTitle || cleanTitle === thread.title) {
+                    setRenamingThreadTitle(false);
+                    return;
+                  }
+                  setSavingThreadTitle(true);
+                  try {
+                    const res = await apiJson<{ thread?: AgentThread }>(`/api/agent/threads/${thread.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ title: cleanTitle }),
+                    });
+                    setThread((prev) => (prev ? { ...prev, title: res.thread?.title || cleanTitle } : prev));
+                    onThreadsChanged();
+                    setRenamingThreadTitle(false);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : '修改对话标题失败');
+                  } finally {
+                    setSavingThreadTitle(false);
+                  }
+                }}
+              >
+                <input
+                  autoFocus
+                  className="input"
+                  style={{ height: 30, fontSize: 13, width: 220, padding: '2px 8px' }}
+                  value={threadTitleDraft}
+                  disabled={savingThreadTitle}
+                  onChange={(e) => setThreadTitleDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      setRenamingThreadTitle(false);
+                    }
+                  }}
+                  data-testid="instant-thread-rename-input"
+                />
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingThreadTitle}>
+                  保存
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={savingThreadTitle}
+                  onClick={() => setRenamingThreadTitle(false)}
+                >
+                  取消
+                </button>
+              </form>
+            ) : thread ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)', padding: '4px 8px' }}
+                title="点击重命名此对话"
+                onClick={() => {
+                  setThreadTitleDraft(thread.title);
+                  setRenamingThreadTitle(true);
+                }}
+                data-testid="instant-thread-title-btn"
+              >
+                <span>{thread.title}</span>
+                <span style={{ fontSize: 11.5, opacity: 0.65, marginLeft: 5 }}>✎</span>
+              </button>
+            ) : (
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                {loadingThread ? '正在载入对话记录…' : '正在处理中…'}
+              </div>
+            )}
           </div>
 
           {loadingThread && !thread && !runningAgent && (
@@ -839,7 +944,37 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 }}
               >
                 {msg.role === 'user' ? (
-                  <div style={{ fontSize: 14, lineHeight: 1.6 }}>{msg.content}</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 14, lineHeight: 1.6 }}>{msg.content}</div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInstantPrompt(msg.content);
+                          window.requestAnimationFrame(() => {
+                            const el = convComposerRef.current;
+                            if (el) {
+                              el.focus();
+                              el.setSelectionRange(msg.content.length, msg.content.length);
+                            }
+                          });
+                        }}
+                        style={{
+                          border: 'none',
+                          background: 'rgba(255,255,255,0.16)',
+                          color: 'rgba(255,255,255,0.92)',
+                          borderRadius: 999,
+                          padding: '2px 8px',
+                          fontSize: 11,
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                        }}
+                        data-testid={`instant-reedit-msg-${msg.id}`}
+                      >
+                        ↻ 重新编辑
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MathText text={msg.content} />
@@ -1300,10 +1435,26 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
                 <div
                   className="hk-segmented"
+                  role="tablist"
+                  aria-label="打造课程场景模式切换"
                   style={{ '--seg-count': 2, '--seg-index': craftMode === 'self_study' ? 0 : 1, padding: 2 } as React.CSSProperties}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                    e.preventDefault();
+                    const next = craftMode === 'self_study' ? 'teaching' : 'self_study';
+                    setCraftMode(next);
+                    const container = e.currentTarget;
+                    window.requestAnimationFrame(() => {
+                      container.querySelector<HTMLButtonElement>(`[data-craft-mode="${next}"]`)?.focus();
+                    });
+                  }}
                 >
                   <button
                     type="button"
+                    role="tab"
+                    data-craft-mode="self_study"
+                    aria-selected={craftMode === 'self_study'}
+                    tabIndex={craftMode === 'self_study' ? 0 : -1}
                     className={`hk-segmented-btn ${craftMode === 'self_study' ? 'active' : ''}`}
                     style={{ padding: '4px 11px', fontSize: 12.5 }}
                     onClick={() => setCraftMode('self_study')}
@@ -1312,6 +1463,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    data-craft-mode="teaching"
+                    aria-selected={craftMode === 'teaching'}
+                    tabIndex={craftMode === 'teaching' ? 0 : -1}
                     className={`hk-segmented-btn ${craftMode === 'teaching' ? 'active' : ''}`}
                     style={{ padding: '4px 11px', fontSize: 12.5 }}
                     onClick={() => setCraftMode('teaching')}
@@ -2023,9 +2178,27 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           {/* Worth Learning Today + Swap Batch */}
           <div className="hk-feed-box">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                role="tablist"
+                aria-label="学习推荐与待复习切换"
+                style={{ display: 'flex', alignItems: 'center', gap: 10 }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                  e.preventDefault();
+                  const next = feedMode === 'today' ? 'weak' : 'today';
+                  setFeedMode(next);
+                  const container = e.currentTarget;
+                  window.requestAnimationFrame(() => {
+                    container.querySelector<HTMLButtonElement>(`[data-feed-mode="${next}"]`)?.focus();
+                  });
+                }}
+              >
                 <button
                   type="button"
+                  role="tab"
+                  data-feed-mode="today"
+                  aria-selected={feedMode === 'today'}
+                  tabIndex={feedMode === 'today' ? 0 : -1}
                   className={`hk-chip-btn ${feedMode === 'today' ? 'active' : ''}`}
                   style={{ height: 30, fontSize: 12.5 }}
                   onClick={() => setFeedMode('today')}
@@ -2034,6 +2207,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  data-feed-mode="weak"
+                  aria-selected={feedMode === 'weak'}
+                  tabIndex={feedMode === 'weak' ? 0 : -1}
                   className={`hk-chip-btn ${feedMode === 'weak' ? 'active' : ''}`}
                   style={{ height: 30, fontSize: 12.5 }}
                   onClick={() => setFeedMode('weak')}
