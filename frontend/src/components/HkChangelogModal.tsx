@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 即时协助多轮追问闭环、语音播报与在线答卷红绿订正分流</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 答疑引导全闭环升级：拖拽传图、H 键提示、变式红绿对照与 7 日计划智能同步</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              即时协助支持根据已生成资料智能推荐下一步联动指令、回答一键语音朗读、执行前补充调整要求及对话内快捷引用讲义与调速；在线答卷批改后直观标识正确与误选选项，错题可一键跳转错题本或进入分步答疑精讲。
+              分步答疑支持直接拖入题目配图或草稿、一键清空重填、圆点进度与 H 键逐级解锁提示，并可一键转为演示课件；同类变式题作答后即时红绿标识正误并支持 A–D 键盘选答，多轮追问支持语音朗读与自适应换行，7 日复习计划自动带入薄弱专题并补齐每日预计时长。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 课件页面复制与顺序编排、试讲均速提示与导图画板快捷探索</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 白板课堂三档同屏比例、多题随堂题号导航与板书口播初稿生成</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课件工坊支持单页复制新增、上下调序、二次确认删页及翻页笔快捷键，试讲模式实时提示每页参考节奏；思维导图支持二次确认清理与一键展开全部折叠分支，函数画板内置经典二维曲线、三维曲面快捷表达式与循环群顶点直点设步长。
+              板书与画图同屏新增「板书宽 / 均衡 / 画板宽」三档比例与单块板书一键复制，大纲抽屉点击静音定位与单步试听互不干扰；多题随堂检验支持题号快速跳转、A–D 连续选答及批改后「仅看错题」聚焦复盘；板书编辑器支持根据要点一键生成口语讲解初稿。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 全局搜索分类筛选、专题库直达建课画板与常规偏好同步完善</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 电子表格直传学情诊断、讲评教案一键生成与教案试讲自查清单</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              全局搜索新增分类筛选胶囊与关键词高亮，文件抽屉支持方向键快速漫游回车打开；学科专题库支持直达打造课程与交互画板并实时显示各科命中数；常规设置补齐默认课件页数、配色主题与积分明细全量展开。
+              成绩分析支持直接上传或拖入 .xlsx 电子表格自动读取并隐去姓名学号，诊断完成后可一键生成专题讲评教案；教案工坊新增板书与随堂练习两节局部重写、单题跳往答疑验算、一键扩充随堂测验卷，以及可勾选持久化的试讲自查核验清单与省墨打印样式。
             </div>
           </div>
 

@@ -34,6 +34,8 @@ interface LessonWorkspaceProps {
     domain?: string,
     branch?: string
   ) => void;
+  onVerifyExerciseInTutor?: (subject: string, grade: string, question: string) => void;
+  onCreateQuizFromExercises?: (topics: string[]) => void | Promise<void>;
 }
 
 function formatLessonForPpt(draft: LessonContent, domainId: string, branch: string): string {
@@ -83,6 +85,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   onConsumeExternalLesson,
   onArtifactsChanged,
   onGeneratePptFromLesson,
+  onVerifyExerciseInTutor,
+  onCreateQuizFromExercises,
 }) => {
   const [lessons, setLessons] = useState<LessonRecord[]>([]);
   const [activeLesson, setActiveLesson] = useState<LessonRecord | null>(null);
@@ -221,6 +225,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       setGradeLevel(transferPayload.grade_level);
       if (transferPayload.domain) setDomainId(transferPayload.domain);
       if (transferPayload.branch) setBranch(transferPayload.branch);
+      if (transferPayload.lesson_type) setLessonType(transferPayload.lesson_type);
       setFromTutorCtx(transferPayload.context_summary);
       setErrorMsg('');
       setSaveToast('');
@@ -232,8 +237,55 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [mobilePane, setMobilePane] = useState<'stage' | 'input'>('stage');
   const [draggingDoc, setDraggingDoc] = useState(false);
   const [speakingBb, setSpeakingBb] = useState(false);
+  const [creatingLessonQuiz, setCreatingLessonQuiz] = useState(false);
+  const [checkedChecklistMap, setCheckedChecklistMap] = useState<Record<number, boolean>>({});
   const [confirmDeleteStepIdx, setConfirmDeleteStepIdx] = useState<number | null>(null);
   const [confirmDeleteExIdx, setConfirmDeleteExIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!activeLesson?.id) {
+      setCheckedChecklistMap({});
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`eduforge_lesson_chk_v1_${activeLesson.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setCheckedChecklistMap(parsed as Record<number, boolean>);
+          return;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    setCheckedChecklistMap({});
+  }, [activeLesson?.id]);
+
+  const toggleChecklistItem = (idx: number) => {
+    setCheckedChecklistMap((prev) => {
+      const next = { ...prev, [idx]: !prev[idx] };
+      if (activeLesson?.id) {
+        try {
+          window.localStorage.setItem(`eduforge_lesson_chk_v1_${activeLesson.id}`, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+      }
+      return next;
+    });
+  };
+
+  const resetChecklistItems = () => {
+    setCheckedChecklistMap({});
+    if (activeLesson?.id) {
+      try {
+        window.localStorage.removeItem(`eduforge_lesson_chk_v1_${activeLesson.id}`);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
 
   useAutoDismiss(confirmDeleteStepIdx !== null, () => setConfirmDeleteStepIdx(null), 4000);
   useAutoDismiss(confirmDeleteExIdx !== null, () => setConfirmDeleteExIdx(null), 4000);
@@ -864,10 +916,21 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   role="tablist"
                   aria-label="教案视图模式"
                   style={{ '--seg-count': 2, '--seg-index': viewMode === 'paper' ? 0 : 1 } as React.CSSProperties}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                    e.preventDefault();
+                    const next = viewMode === 'paper' ? 'edit' : 'paper';
+                    setViewMode(next);
+                    const container = e.currentTarget;
+                    window.requestAnimationFrame(() => {
+                      container.querySelector<HTMLButtonElement>(`[data-lesson-view="${next}"]`)?.focus();
+                    });
+                  }}
                 >
                   <button
                     type="button"
                     role="tab"
+                    data-lesson-view="paper"
                     aria-selected={viewMode === 'paper'}
                     tabIndex={viewMode === 'paper' ? 0 : -1}
                     className={`hk-segmented-btn ${viewMode === 'paper' ? 'active' : ''}`}
@@ -880,6 +943,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   <button
                     type="button"
                     role="tab"
+                    data-lesson-view="edit"
                     aria-selected={viewMode === 'edit'}
                     tabIndex={viewMode === 'edit' ? 0 : -1}
                     className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
@@ -1112,7 +1176,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRewriteTarget(null)}>取消</button>
                       </div>
                     )}
-                    <div style={{ overflowX: 'auto' }}>
+                    <div className="hk-table-scroll">
                       <table className="data-table">
                         <thead>
                           <tr>
@@ -1141,35 +1205,100 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
                   {/* Section 4: Authentic Dual-Column Pine Chalkboard */}
                   <section style={{ marginBottom: 22 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                       <h3 className="serif-heading" style={{ margin: 0, fontSize: 15.5, color: 'var(--accent)' }}>四、结构化板书设计</h3>
-                      {(bbMain.trim() || bbSub.trim()) && typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                      <div className="no-print" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <button
                           type="button"
-                          className="btn btn-surface btn-sm no-print"
-                          style={{ padding: '2px 10px', fontSize: 12 }}
-                          onClick={() => {
-                            if (speakingBb) {
-                              window.speechSynthesis.cancel();
-                              setSpeakingBb(false);
-                              return;
-                            }
-                            window.speechSynthesis.cancel();
-                            const spoken = latexToSpokenZh(`主板书要点：${bbMain}。${bbSub ? `副板书与易错提醒：${bbSub}` : ''}`);
-                            const utter = new SpeechSynthesisUtterance(spoken);
-                            utter.lang = 'zh-CN';
-                            utter.rate = 1.05;
-                            utter.onend = () => setSpeakingBb(false);
-                            utter.onerror = () => setSpeakingBb(false);
-                            setSpeakingBb(true);
-                            window.speechSynthesis.speak(utter);
-                          }}
-                          data-testid="btn-speak-blackboard"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            setRewriteTarget({
+                              key: 'blackboard_design',
+                              instruction: '精炼主板书核心推导骨架，副板书强化直观模型与高频易错警示',
+                            })
+                          }
+                          data-testid="lesson-rewrite-blackboard-btn"
                         >
-                          {speakingBb ? '⏹ 停止领读' : '🔊 领读板书'}
+                          <IconWandRefine size={13} /> 重写板书
                         </button>
-                      )}
+                        {(bbMain.trim() || bbSub.trim()) && typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            style={{ padding: '2px 10px', fontSize: 12 }}
+                            onClick={() => {
+                              if (speakingBb) {
+                                window.speechSynthesis.cancel();
+                                setSpeakingBb(false);
+                                return;
+                              }
+                              window.speechSynthesis.cancel();
+                              const spoken = latexToSpokenZh(`主板书要点：${bbMain}。${bbSub ? `副板书与易错提醒：${bbSub}` : ''}`);
+                              const utter = new SpeechSynthesisUtterance(spoken);
+                              utter.lang = 'zh-CN';
+                              utter.rate = 1.05;
+                              utter.onend = () => setSpeakingBb(false);
+                              utter.onerror = () => setSpeakingBb(false);
+                              setSpeakingBb(true);
+                              window.speechSynthesis.speak(utter);
+                            }}
+                            data-testid="btn-speak-blackboard"
+                          >
+                            {speakingBb ? '⏹ 停止领读' : '🔊 领读板书'}
+                          </button>
+                        )}
+                      </div>
                     </div>
+                    {rewriteTarget?.key === 'blackboard_design' && (
+                      <div className="hk-stage-swap no-print" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                          {[
+                            '精简为微格 15 分钟双栏骨架',
+                            '副板书强化正反特例与易错警示',
+                            '突出四步解题规范口诀',
+                          ].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              className="preset-chip"
+                              style={{ fontSize: 11, padding: '2px 8px' }}
+                              onClick={() => setRewriteTarget({ key: 'blackboard_design', instruction: preset })}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input
+                            className="input"
+                            autoFocus
+                            value={rewriteTarget.instruction}
+                            onChange={(e) => setRewriteTarget({ ...rewriteTarget, instruction: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setRewriteTarget(null);
+                              } else if (e.key === 'Enter' && rewritingKey !== 'blackboard_design') {
+                                e.preventDefault();
+                                void handleRewriteSection('blackboard_design', rewriteTarget.instruction);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={rewritingKey === 'blackboard_design'}
+                            onClick={() => handleRewriteSection('blackboard_design', rewriteTarget.instruction)}
+                          >
+                            {rewritingKey === 'blackboard_design' ? '精修中…' : '确认'}
+                          </button>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRewriteTarget(null)}>
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <div className="chalkboard-grid" data-testid="lesson-chalkboard">
                       <div className="chalkboard-col">
                         <div className="chalkboard-label">主板书 · 核心逻辑与四步程序</div>
@@ -1205,14 +1334,137 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   {/* Section 5: Layered Practice & Verification Checklist */}
                   <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 18 }}>
                     <div>
-                      <h3 className="serif-heading" style={{ margin: '0 0 10px', fontSize: 15.5, color: 'var(--accent)' }}>五、随堂分层练习</h3>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                        <h3 className="serif-heading" style={{ margin: 0, fontSize: 15.5, color: 'var(--accent)' }}>五、随堂分层练习</h3>
+                        <div className="no-print" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() =>
+                              setRewriteTarget({
+                                key: 'exercises',
+                                instruction: '拉开基础保底与综合变式梯度，细化每题关键评分点与易错提醒',
+                              })
+                            }
+                            data-testid="lesson-rewrite-exercises-btn"
+                          >
+                            <IconWandRefine size={13} /> 重写练习
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            style={{ padding: '2px 9px', fontSize: 11.5 }}
+                            disabled={creatingLessonQuiz}
+                            onClick={async () => {
+                              if (creatingLessonQuiz) return;
+                              const topics = [
+                                draft.title,
+                                ...(draft.exercises || [])
+                                  .map((ex) => String(ex?.question || '').replace(/\$[^$]*\$/g, '').trim().slice(0, 22))
+                                  .filter(Boolean),
+                              ].slice(0, 3);
+                              setCreatingLessonQuiz(true);
+                              setErrorMsg('');
+                              try {
+                                if (onCreateQuizFromExercises) {
+                                  await onCreateQuizFromExercises(topics);
+                                  return;
+                                }
+                                await apiJson('/api/agent/memory/remediation-quiz', {
+                                  method: 'POST',
+                                  body: JSON.stringify({ topics, weak_topics: topics, count: 4 }),
+                                });
+                                setSaveToast('已根据本课随堂练习扩充为 4 题随堂测验卷，可在组卷工作台查看。');
+                                onArtifactsChanged();
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : '扩充随堂测验卷失败');
+                              } finally {
+                                setCreatingLessonQuiz(false);
+                              }
+                            }}
+                            data-testid="lesson-exercises-to-exam-btn"
+                          >
+                            {creatingLessonQuiz ? '组卷中…' : '📝 扩充为随堂测验卷'}
+                          </button>
+                        </div>
+                      </div>
+                      {rewriteTarget?.key === 'exercises' && (
+                        <div className="hk-stage-swap no-print" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                            {[
+                              '增加一道易错边界辨析题',
+                              '拉开基础与拔高梯度并细化评分点',
+                              '贴近生活情境重构题干',
+                            ].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className="preset-chip"
+                                style={{ fontSize: 11, padding: '2px 8px' }}
+                                onClick={() => setRewriteTarget({ key: 'exercises', instruction: preset })}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <input
+                              className="input"
+                              autoFocus
+                              value={rewriteTarget.instruction}
+                              onChange={(e) => setRewriteTarget({ ...rewriteTarget, instruction: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setRewriteTarget(null);
+                                } else if (e.key === 'Enter' && rewritingKey !== 'exercises') {
+                                  e.preventDefault();
+                                  void handleRewriteSection('exercises', rewriteTarget.instruction);
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={rewritingKey === 'exercises'}
+                              onClick={() => handleRewriteSection('exercises', rewriteTarget.instruction)}
+                            >
+                              {rewritingKey === 'exercises' ? '精修中…' : '确认'}
+                            </button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRewriteTarget(null)}>
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
                         {(draft.exercises || []).map((ex, i) => (
                           <div key={i} style={{ padding: '4px 0 6px 12px', borderLeft: '2px solid var(--accent)' }}>
-                            <div style={{ fontWeight: 600, marginBottom: 4, lineHeight: 1.6 }}>
-                              <span style={{ color: 'var(--accent)', fontFamily: 'var(--font-serif)', marginRight: 6 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                              <span style={{ color: 'var(--accent)', fontFamily: 'var(--font-serif)', fontWeight: 700 }}>
                                 【例 {i + 1} · {ex.tier}】
                               </span>
+                              <div className="no-print" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <CopyActionBtn
+                                  compact
+                                  label="复制"
+                                  text={`【${ex.tier}】${ex.question}\n解析：${ex.solution}`}
+                                />
+                                {onVerifyExerciseInTutor && String(ex?.question || '').trim() && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ height: 24, padding: '0 8px', fontSize: 11.5, color: 'var(--accent)' }}
+                                    onClick={() => onVerifyExerciseInTutor(draft.subject, draft.grade_level, String(ex.question))}
+                                    data-testid={`lesson-verify-ex-${i}`}
+                                  >
+                                    🔍 答疑验算
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ fontWeight: 600, marginBottom: 4, lineHeight: 1.6 }}>
                               <MathText text={ex.question} />
                             </div>
                             <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
@@ -1223,15 +1475,98 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       </div>
                     </div>
                     <div>
-                      <h3 className="serif-heading" style={{ margin: '0 0 10px', fontSize: 15.5, color: 'var(--accent)' }}>六、试讲自查核验清单</h3>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
-                        {(draft.verification_checklist || []).map((c, i) => (
-                          <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '7px 2px', borderBottom: '1px solid var(--border-hairline)' }}>
-                            <IconVerifyCheck size={14} color="var(--success)" style={{ marginTop: 2, flexShrink: 0 }} />
-                            <span style={{ lineHeight: 1.6 }}><MathText inline text={c} /></span>
-                          </div>
-                        ))}
-                      </div>
+                      {(() => {
+                        const items = (draft.verification_checklist || []).filter((x) => String(x || '').trim());
+                        const checkedCount = items.reduce((acc, _, idx) => acc + (checkedChecklistMap[idx] ? 1 : 0), 0);
+                        return (
+                          <>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                              <h3 className="serif-heading" style={{ margin: 0, fontSize: 15.5, color: 'var(--accent)' }}>六、试讲自查核验清单</h3>
+                              <div className="no-print" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <span
+                                  className={`stamp-badge mono-num tabular-nums ${
+                                    items.length > 0 && checkedCount === items.length ? 'stamp-verified' : 'stamp-neutral'
+                                  }`}
+                                  data-testid="lesson-checklist-progress"
+                                >
+                                  已自查 {checkedCount} / {items.length}
+                                </span>
+                                {checkedCount > 0 && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                                    onClick={resetChecklistItems}
+                                    data-testid="lesson-checklist-reset"
+                                  >
+                                    重置
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+                              {items.length === 0 ? (
+                                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '6px 2px' }}>
+                                  暂无自查条目，可在「编辑内容」中补充核验项。
+                                </div>
+                              ) : items.map((c, i) => {
+                                const isChecked = Boolean(checkedChecklistMap[i]);
+                                return (
+                                  <button
+                                    key={i}
+                                    type="button"
+                                    role="checkbox"
+                                    aria-checked={isChecked}
+                                    onClick={() => toggleChecklistItem(i)}
+                                    data-testid={`lesson-checklist-item-${i}`}
+                                    style={{
+                                      display: 'flex',
+                                      gap: 8,
+                                      alignItems: 'flex-start',
+                                      padding: '7px 6px',
+                                      border: 'none',
+                                      borderBottom: '1px solid var(--border-hairline)',
+                                      background: isChecked ? 'var(--success-soft)' : 'transparent',
+                                      borderRadius: 6,
+                                      cursor: 'pointer',
+                                      textAlign: 'left',
+                                      fontFamily: 'inherit',
+                                      fontSize: 13,
+                                      color: isChecked ? 'var(--ink-muted)' : 'var(--ink-primary)',
+                                      transition: 'background-color 150ms var(--ease-out-expo), color 150ms var(--ease-out-expo)',
+                                    }}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      style={{
+                                        width: 16,
+                                        height: 16,
+                                        marginTop: 2,
+                                        flexShrink: 0,
+                                        borderRadius: 4,
+                                        border: `1.5px solid ${isChecked ? 'var(--success)' : 'var(--border-strong)'}`,
+                                        background: isChecked ? 'var(--success)' : 'var(--bg-paper)',
+                                        color: '#ffffff',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        fontSize: 11,
+                                        fontWeight: 800,
+                                        transition: 'background-color 140ms var(--ease-out-expo), border-color 140ms var(--ease-out-expo)',
+                                      }}
+                                    >
+                                      {isChecked ? '✓' : ''}
+                                    </span>
+                                    <span style={{ lineHeight: 1.6, textDecoration: isChecked ? 'line-through' : 'none' }}>
+                                      <MathText inline text={c} />
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                   </section>
                 </article>
@@ -1311,7 +1646,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         + 新增教学环节
                       </button>
                     </div>
-                    <div style={{ overflowX: 'auto' }}>
+                    <div className="hk-table-scroll">
                       <table className="data-table">
                         <thead>
                           <tr>

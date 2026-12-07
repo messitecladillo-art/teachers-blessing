@@ -123,14 +123,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const solveAbortRef = useRef<AbortController | null>(null);
 
   const [solution, setSolution] = useState<TutorSolution | null>(null);
+  const [solvedQuestion, setSolvedQuestion] = useState<string>('');
   const [sessionId, setSessionId] = useState<string>('');
   const [studentAttempt, setStudentAttempt, clearAttemptDraft] = usePersistedDraft('eduforge_draft_tutor_att_v1', '');
   const [draftImages, setDraftImages] = useState<string[]>([]);
+  const [draggingTutorImg, setDraggingTutorImg] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const draftImgInputRef = useRef<HTMLInputElement | null>(null);
-  const followupInputRef = useRef<HTMLInputElement | null>(null);
+  const followupInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [expandedErrSolIds, setExpandedErrSolIds] = useState<Record<string, boolean>>({});
   const [speakingStepIdx, setSpeakingStepIdx] = useState<number | null>(null);
+  const [speakingFollowupId, setSpeakingFollowupId] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -145,6 +148,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       window.speechSynthesis.cancel();
     }
     setSpeakingStepIdx(null);
+    setSpeakingFollowupId(null);
   }, [solution, activeSubTab]);
   const [followups, setFollowups] = useState<TutorFollowupMsg[]>([]);
   const [followupInput, setFollowupInput, clearFollowupDraft] = usePersistedDraft('eduforge_draft_tutor_fu_v1', '');
@@ -200,10 +204,53 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
   const [generatingErrQuiz, setGeneratingErrQuiz] = useState(false);
   const userTouchedMetaRef = useRef(Boolean(externalPrompt));
+  const userTouchedPlanRef = useRef(false);
   useAutoDismiss(savedToast, () => setSavedToast(''), 3500);
   useAutoDismiss(planNotice, () => setPlanNotice(''), 3800, planNoticeSeq);
   useAutoDismiss(confirmDeleteErrId, () => setConfirmDeleteErrId(null), 4000);
   useAutoDismiss(confirmDeletePlanId, () => setConfirmDeletePlanId(null), 4000);
+
+  const suggestedPlanTopics = useMemo(() => {
+    const raw = [
+      solution?.topic_tag?.trim() || '',
+      ...errorBook.map((e) => (e.topic_tag || '').trim()),
+    ].filter(Boolean);
+    return Array.from(new Set(raw)).slice(0, 5);
+  }, [solution?.topic_tag, errorBook]);
+
+  useEffect(() => {
+    if (userTouchedPlanRef.current) return;
+    const primaryTopic = (solution?.topic_tag || errorBook[0]?.topic_tag || '').trim();
+    if (!primaryTopic) return;
+    setPlanTitle(`${primaryTopic} · 7日专项巩固`);
+    setPlanGoal(`7 天内系统攻克「${primaryTopic}」核心推导步骤、临界条件检验与高频易错陷阱`);
+  }, [solution?.topic_tag, errorBook]);
+
+  useEffect(() => {
+    const el = followupInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(38, Math.min(120, el.scrollHeight))}px`;
+  }, [followupInput, activeSubTab, solution]);
+
+  useEffect(() => {
+    if (activeSubTab !== 'solve' || !solution) return;
+    const totalHints = (solution.hints || []).length;
+    if (totalHints <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() !== 'h') return;
+      if (unlockedHints >= totalHints) return;
+      if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = (target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      e.preventDefault();
+      setUnlockedHints((cur) => Math.min(totalHints, cur + 1));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSubTab, solution, unlockedHints]);
 
   useEffect(() => {
     return () => {
@@ -213,9 +260,22 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     };
   }, []);
 
+  const activeSolvedQuestion = useMemo(
+    () =>
+      (
+        solvedQuestion.trim() ||
+        question.trim() ||
+        (solution ? `【${solution.topic_tag || '拍照答疑'}】配图题目` : '')
+      ).trim(),
+    [solvedQuestion, question, solution]
+  );
+
   const existingErrorEntry = useMemo(
-    () => errorBook.find((it) => it.question_text.trim() === question.trim()),
-    [errorBook, question]
+    () =>
+      activeSolvedQuestion
+        ? errorBook.find((it) => it.question_text.trim() === activeSolvedQuestion)
+        : undefined,
+    [errorBook, activeSolvedQuestion]
   );
 
   const errorBookSubjects = useMemo(
@@ -287,6 +347,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     activeCtrl?.abort();
     setIsStreaming(false);
     setSolution(null);
+    setSolvedQuestion('');
     setVerification(null);
     setFollowups([]);
     setPlotData(null);
@@ -336,8 +397,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   };
 
   const handleAttachDraftImages = async (files: FileList | File[]) => {
-    const arr = Array.from(files).filter((f) => f.type.startsWith('image/')).slice(0, 3);
-    if (!arr.length) return;
+    const allFiles = Array.from(files);
+    if (!allFiles.length) return;
+    const arr = allFiles.filter((f) => f.type.startsWith('image/')).slice(0, 3);
+    if (!arr.length) {
+      setErrorMsg('仅支持粘贴或拖入 PNG、JPG、WebP 等图片截图');
+      return;
+    }
     try {
       const encoded = await Promise.all(arr.map((f) => fileToCompressedDataUrl(f)));
       setDraftImages((prev) => [...prev, ...encoded].slice(0, 3));
@@ -479,6 +545,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     solveAbortRef.current = controller;
     const prevSnapshot = {
       solution,
+      solvedQuestion,
       sessionId,
       followups,
       verification,
@@ -488,6 +555,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       showFullSolution,
       variantAnswers,
     };
+    const submittedQuestion = question.trim();
 
     const hasDraft = draftImages.length > 0 || studentAttempt.trim().length > 0;
     const autoTask: OmniEduTaskId = hasDraft
@@ -547,6 +615,12 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           onResult: (data) => {
             if (solveAbortRef.current !== controller) return;
             if (data.session_id) setSessionId(data.session_id);
+            const snapQ =
+              submittedQuestion ||
+              `【${data.solution.topic_tag || '拍照答疑'}】配图题目（${
+                data.solution.known_conditions?.[0]?.slice(0, 48) || data.solution.final_answer?.slice(0, 36) || '草稿识别'
+              }）`;
+            setSolvedQuestion(snapQ);
             setSolution(data.solution);
             setVerification(data.verification);
             setPedagogyRefs(data.pedagogy_refs || []);
@@ -556,7 +630,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             if (diagFirstErr) {
               setMistakeNote((prev) => (prev.trim() ? prev : diagFirstErr));
             }
-            onSolutionReady(data.solution, question, subject, gradeLevel);
+            onSolutionReady(data.solution, snapQ, subject, gradeLevel);
             onArtifactsChanged();
           },
           onError: (msg) => {
@@ -569,6 +643,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       if (isAbortError(err)) {
         if (solveAbortRef.current === controller) {
           setSolution(prevSnapshot.solution);
+          setSolvedQuestion(prevSnapshot.solvedQuestion);
           setSessionId(prevSnapshot.sessionId);
           setFollowups(prevSnapshot.followups);
           setVerification(prevSnapshot.verification);
@@ -612,7 +687,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           method: 'POST',
           body: JSON.stringify({
             session_id: sessionId,
-            question_context: question,
+            question_context: activeSolvedQuestion,
             solution_summary: `${solution.final_answer}\n${(solution.steps || []).map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
             followup_question: qText,
             subject,
@@ -667,7 +742,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           subject,
           grade_level: gradeLevel,
           topic_tag: solution.topic_tag,
-          question_text: question,
+          question_text: activeSolvedQuestion,
           my_mistake: mistakeNote || '推导步骤容易遗漏边界/定义域检验',
           key_takeaway: solution.knowledge_graph?.core_concept || solution.final_answer,
           solution_json: solution,
@@ -1539,12 +1614,40 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 根据薄弱专题安排每日复习任务，支持导出日历与计划表。
               </p>
             </div>
+            {suggestedPlanTopics.length > 0 && (
+              <div className="pane-section-div" data-testid="tutor-plan-topic-chips">
+                <label className="field-label">薄弱专题快捷带入</label>
+                <div className="preset-strip">
+                  {suggestedPlanTopics.map((tp) => {
+                    const isPicked = planTitle.includes(tp);
+                    return (
+                      <button
+                        key={tp}
+                        type="button"
+                        className={`hk-chip-btn ${isPicked ? 'active' : ''}`}
+                        style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                        onClick={() => {
+                          userTouchedPlanRef.current = true;
+                          setPlanTitle(`${tp} · 7日专项巩固`);
+                          setPlanGoal(`7 天内系统攻克「${tp}」核心推导步骤、临界条件检验与高频易错陷阱`);
+                        }}
+                      >
+                        {tp}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="pane-section-div">
               <label className="field-label">计划标题</label>
               <input
                 className="input"
                 value={planTitle}
-                onChange={(e) => setPlanTitle(e.target.value)}
+                onChange={(e) => {
+                  userTouchedPlanRef.current = true;
+                  setPlanTitle(e.target.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing && !creatingPlan) {
                     e.preventDefault();
@@ -1559,7 +1662,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 className="textarea"
                 rows={4}
                 value={planGoal}
-                onChange={(e) => setPlanGoal(e.target.value)}
+                onChange={(e) => {
+                  userTouchedPlanRef.current = true;
+                  setPlanGoal(e.target.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !creatingPlan) {
                     e.preventDefault();
@@ -1639,7 +1745,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             [
                               `【7日复习计划】${pl.title}`,
                               `【目标】${pl.goal}`,
-                              ...pl.days.map((d) => `${d.day}｜${d.focus}：${d.task}（验收：${d.checkpoint}）`),
+                              ...pl.days.map(
+                                (d) => `${d.day}（${d.minutes || 45} 分钟）｜${d.focus}：${d.task}（验收：${d.checkpoint}）`
+                              ),
                             ].join('\n')
                           }
                           label="复制计划"
@@ -1701,11 +1809,12 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         )}
                       </div>
                     </div>
-                    <div style={{ overflowX: 'auto' }}>
+                    <div className="hk-table-scroll">
                       <table className="data-table">
                         <thead>
                           <tr>
                             <th style={{ whiteSpace: 'nowrap', minWidth: 74 }}>日程</th>
+                            <th style={{ whiteSpace: 'nowrap', minWidth: 82 }}>预计时长</th>
                             <th style={{ minWidth: 150 }}>核心聚焦</th>
                             <th>每日微任务</th>
                             <th>验收标准</th>
@@ -1715,6 +1824,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           {pl.days.map((d) => (
                             <tr key={d.day}>
                               <td className="mono-num" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{d.day}</td>
+                              <td className="mono-num tabular-nums" style={{ whiteSpace: 'nowrap', color: 'var(--accent)', fontWeight: 600 }}>
+                                {d.minutes || 45} 分钟
+                              </td>
                               <td>{d.focus}</td>
                               <td>{d.task}</td>
                               <td>{d.checkpoint}</td>
@@ -1849,10 +1961,26 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               <label className="field-label">解答方式</label>
               <div
                 className="hk-segmented"
+                role="tablist"
+                aria-label="解答方式"
                 style={{ width: '100%', '--seg-count': 2, '--seg-index': mode === 'progressive' ? 0 : 1 } as React.CSSProperties}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                  e.preventDefault();
+                  const next = mode === 'progressive' ? 'walkthrough' : 'progressive';
+                  setMode(next);
+                  const container = e.currentTarget;
+                  window.requestAnimationFrame(() => {
+                    container.querySelector<HTMLButtonElement>(`[data-tutor-mode="${next}"]`)?.focus();
+                  });
+                }}
               >
                 <button
                   type="button"
+                  role="tab"
+                  data-tutor-mode="progressive"
+                  aria-selected={mode === 'progressive'}
+                  tabIndex={mode === 'progressive' ? 0 : -1}
                   className={`hk-segmented-btn ${mode === 'progressive' ? 'active' : ''}`}
                   style={{ fontSize: 12.5, padding: '6px 10px' }}
                   onClick={() => setMode('progressive')}
@@ -1861,6 +1989,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  data-tutor-mode="walkthrough"
+                  aria-selected={mode === 'walkthrough'}
+                  tabIndex={mode === 'walkthrough' ? 0 : -1}
                   className={`hk-segmented-btn ${mode === 'walkthrough' ? 'active' : ''}`}
                   style={{ fontSize: 12.5, padding: '6px 10px' }}
                   onClick={() => setMode('walkthrough')}
@@ -1870,30 +2002,86 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               </div>
             </div>
 
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <label className="field-label" style={{ margin: 0 }}>题目内容（可直接 Ctrl+V 粘贴截图）</label>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ padding: '2px 8px', fontSize: 11.5 }}
-                  onClick={() => draftImgInputRef.current?.click()}
-                  data-testid="tutor-upload-image-btn"
-                >
-                  📷 拍题/传草稿图
-                </button>
-                <input
-                  ref={draftImgInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    if (e.target.files?.length) void handleAttachDraftImages(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-              </div>
+            <div
+              data-testid="tutor-image-dropzone"
+              onDragOver={(e) => {
+                if (!e.dataTransfer?.types?.includes('Files')) return;
+                e.preventDefault();
+                if (!draggingTutorImg) setDraggingTutorImg(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDraggingTutorImg(false);
+                }
+              }}
+              onDrop={(e) => {
+                if (!e.dataTransfer?.files?.length) return;
+                e.preventDefault();
+                setDraggingTutorImg(false);
+                void handleAttachDraftImages(e.dataTransfer.files);
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                borderRadius: 10,
+                transition: 'box-shadow 150ms var(--ease-out-expo), background-color 150ms var(--ease-out-expo)',
+                ...(draggingTutorImg
+                  ? {
+                      background: 'var(--accent-soft)',
+                      boxShadow: '0 0 0 2px var(--accent)',
+                      padding: 6,
+                      margin: -6,
+                    }
+                  : null),
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
+                  <label className="field-label" style={{ margin: 0 }}>
+                    {draggingTutorImg ? '松开鼠标即可导入题目配图或草稿…' : '题目内容（可粘贴或拖入截图）'}
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {(question.trim() || studentAttempt.trim() || draftImages.length > 0) && !isStreaming && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 7px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setQuestion('');
+                          setStudentAttempt('');
+                          setDraftImages([]);
+                          if (omniTask === 'diagnose_and_correct') {
+                            setOmniTask('standard');
+                          }
+                        }}
+                        data-testid="tutor-clear-question-btn"
+                      >
+                        清空
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 8px', fontSize: 11.5 }}
+                      onClick={() => draftImgInputRef.current?.click()}
+                      data-testid="tutor-upload-image-btn"
+                    >
+                      📷 拍题/传草稿图
+                    </button>
+                  </div>
+                  <input
+                    ref={draftImgInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      if (e.target.files?.length) void handleAttachDraftImages(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
               <textarea
                 className="textarea"
                 rows={4}
@@ -1997,30 +2185,31 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               )}
             </div>
 
-            <div>
-              <label className="field-label">我的思路或卡点（选填，写下或传草稿会自动帮你找错）</label>
-              <textarea
-                className="textarea"
-                rows={2}
-                value={studentAttempt}
-                onPaste={(e) => {
-                  const pasted = extractPastedImageFiles(e);
-                  if (pasted.length > 0) {
-                    e.preventDefault();
-                    void handleAttachDraftImages(pasted);
-                  }
-                }}
-                onChange={(e) => setStudentAttempt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    setMobilePane('stage');
-                    void handleSolve();
-                  }
-                }}
-                placeholder="例如：我求导后直接令 f'(x)>0 解出来，但不确定端点 x=0 怎么判断…"
-                data-testid="tutor-attempt-input"
-              />
+              <div>
+                <label className="field-label">我的思路或卡点（选填，写下或传草稿会自动帮你找错）</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={studentAttempt}
+                  onPaste={(e) => {
+                    const pasted = extractPastedImageFiles(e);
+                    if (pasted.length > 0) {
+                      e.preventDefault();
+                      void handleAttachDraftImages(pasted);
+                    }
+                  }}
+                  onChange={(e) => setStudentAttempt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      setMobilePane('stage');
+                      void handleSolve();
+                    }
+                  }}
+                  placeholder="例如：我求导后直接令 f'(x)>0 解出来，但不确定端点 x=0 怎么判断…"
+                  data-testid="tutor-attempt-input"
+                />
+              </div>
             </div>
 
             {/* Collapsible Quick Calculator */}
@@ -2229,24 +2418,44 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     </h3>
                   </div>
                   {solution.teaching_bridge && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() =>
-                        onTransferToTeach({
-                          title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
-                          subject,
-                          grade_level: gradeLevel,
-                          domain: domainId,
-                          branch,
-                          context_summary: `【原学习题目】${question}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
-                          target_tab: 'lesson',
-                        })
-                      }
-                      data-testid="tutor-inline-bridge-btn"
-                    >
-                      <IconBridgeFlow size={14} /> 转为教案
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        onClick={() =>
+                          onTransferToTeach({
+                            title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
+                            subject,
+                            grade_level: gradeLevel,
+                            domain: domainId,
+                            branch,
+                            context_summary: `【原学习题目】${activeSolvedQuestion}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
+                            target_tab: 'ppt',
+                          })
+                        }
+                        data-testid="btn-tutor-to-ppt"
+                      >
+                        🎞️ 转为课件
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() =>
+                          onTransferToTeach({
+                            title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
+                            subject,
+                            grade_level: gradeLevel,
+                            domain: domainId,
+                            branch,
+                            context_summary: `【原学习题目】${activeSolvedQuestion}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
+                            target_tab: 'lesson',
+                          })
+                        }
+                        data-testid="tutor-inline-bridge-btn"
+                      >
+                        <IconBridgeFlow size={14} /> 转为教案
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -2324,9 +2533,41 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               {/* Progressive Hints */}
               <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                  <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
-                    二、三级渐进式启发提示
-                  </h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
+                      二、三级渐进式启发提示
+                    </h3>
+                    {(solution.hints || []).length > 1 && (
+                      <div
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                        data-testid="tutor-hint-step-dots"
+                        title="按键盘 H 键可快捷解锁下一级提示"
+                      >
+                        {(solution.hints || []).map((h, hIdx) => {
+                          const stepNo = hIdx + 1;
+                          const unlocked = stepNo <= unlockedHints;
+                          return (
+                            <button
+                              key={h.level ?? stepNo}
+                              type="button"
+                              aria-label={`显示至提示 ${stepNo}`}
+                              onClick={() => setUnlockedHints(stepNo)}
+                              style={{
+                                width: stepNo === unlockedHints ? 20 : 8,
+                                height: 8,
+                                borderRadius: 999,
+                                border: 'none',
+                                padding: 0,
+                                cursor: 'pointer',
+                                background: unlocked ? 'var(--accent)' : 'var(--border-strong)',
+                                transition: 'width 200ms var(--ease-spring), background-color 160ms var(--ease-out-expo)',
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {unlockedHints > 1 && (
                       <button
@@ -2342,6 +2583,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       <button
                         type="button"
                         className="btn btn-surface btn-sm"
+                        title="快捷键 H"
                         onClick={() => setUnlockedHints((h) => h + 1)}
                         data-testid="btn-unlock-next-hint"
                       >
@@ -2389,7 +2631,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       </h3>
                       <CopyActionBtn
                         text={[
-                          `【题目】${question}`,
+                          `【题目】${activeSolvedQuestion}`,
                           ...(solution.steps || []).map((st) => `第 ${st.step} 步（${st.title}）：${st.derivation}`),
                           `【最终结论】${solution.final_answer}`,
                         ].join('\n\n')}
@@ -2426,6 +2668,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                                       return;
                                     }
                                     window.speechSynthesis.cancel();
+                                    setSpeakingFollowupId(null);
                                     const utter = new SpeechSynthesisUtterance(
                                       latexToSpokenZh(`第 ${st.step} 步，${st.title}。${st.derivation}`)
                                     );
@@ -2543,33 +2786,125 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     四、同类梯度变式题即时自测
                   </h3>
                   {solution.variants.map((v, vIdx) => {
+                    const opts = v.options || [];
+                    const getOptLet = (opt: string, oi: number) => {
+                      const m = String(opt || '').trim().match(/^([A-F])(?=[.、:：\s)\uff09]|$)/i);
+                      return m ? m[1].toUpperCase() : ['A', 'B', 'C', 'D', 'E', 'F'][oi] || '';
+                    };
+                    const ansLetMatch = String(v.answer || '').trim().match(/^([A-F])(?=[.、:：\s)\uff09]|$)/i);
+                    const exactOptIdx = opts.findIndex((o) => o.trim() === String(v.answer || '').trim());
+                    const expectedLetter = ansLetMatch
+                      ? ansLetMatch[1].toUpperCase()
+                      : exactOptIdx >= 0
+                      ? getOptLet(opts[exactOptIdx], exactOptIdx)
+                      : '';
                     const picked = variantAnswers[vIdx];
-                    const isCorrect = picked && picked.trim().toUpperCase().startsWith(v.answer.trim().toUpperCase()[0] || '');
+                    const pickedIdx = picked ? opts.indexOf(picked) : -1;
+                    const pickedLetter =
+                      pickedIdx >= 0
+                        ? getOptLet(picked, pickedIdx)
+                        : String(picked || '').trim().toUpperCase()[0] || '';
+                    const isCorrect = Boolean(
+                      picked &&
+                        (expectedLetter
+                          ? pickedLetter === expectedLetter
+                          : picked.trim() === String(v.answer || '').trim())
+                    );
                     return (
-                      <div key={vIdx} style={{ padding: '12px 14px', borderRadius: 8, border: '1px solid var(--border-hairline)', background: 'var(--bg-subtle)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                          <span className="stamp-badge stamp-accent">{v.tier}</span>
-                          <span style={{ fontWeight: 700, fontSize: 13 }}>变式 {vIdx + 1}</span>
+                      <div
+                        key={vIdx}
+                        tabIndex={opts.length > 0 ? 0 : undefined}
+                        data-testid={`tutor-variant-card-${vIdx}`}
+                        onKeyDown={(e) => {
+                          if (!opts.length || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+                          const target = e.target as HTMLElement | null;
+                          const tag = (target?.tagName || '').toUpperCase();
+                          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+                          const keyUp = e.key.toUpperCase();
+                          const numIdx = /^[1-6]$/.test(keyUp) ? Number(keyUp) - 1 : -1;
+                          const matchedIdx =
+                            numIdx >= 0 && numIdx < opts.length
+                              ? numIdx
+                              : opts.findIndex((opt, oi) => getOptLet(opt, oi) === keyUp);
+                          if (matchedIdx >= 0) {
+                            e.preventDefault();
+                            const chosenOpt = opts[matchedIdx];
+                            setVariantAnswers((prev) => ({
+                              ...prev,
+                              [vIdx]: prev[vIdx] === chosenOpt ? '' : chosenOpt,
+                            }));
+                          }
+                        }}
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: 8,
+                          border: '1px solid var(--border-hairline)',
+                          background: 'var(--bg-subtle)',
+                          outline: 'none',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className="stamp-badge stamp-accent">{v.tier}</span>
+                            <span style={{ fontWeight: 700, fontSize: 13 }}>变式 {vIdx + 1}</span>
+                          </div>
+                          {opts.length > 0 && !picked && (
+                            <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>聚焦后可按 A–D 选答</span>
+                          )}
                         </div>
                         <MathText text={v.question} />
-                        {v.options && v.options.length > 0 ? (
+                        {opts.length > 0 ? (
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 10 }}>
-                            {v.options.map((opt) => (
-                              <button
-                                key={opt}
-                                type="button"
-                                className={`btn btn-sm ${picked === opt ? 'btn-primary' : 'btn-surface'}`}
-                                style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }}
-                                onClick={() =>
-                                  setVariantAnswers((prev) => ({
-                                    ...prev,
-                                    [vIdx]: prev[vIdx] === opt ? '' : opt,
-                                  }))
-                                }
-                              >
-                                <MathText text={opt} />
-                              </button>
-                            ))}
+                            {opts.map((opt, oi) => {
+                              const optLet = getOptLet(opt, oi);
+                              const isPickedOpt = picked === opt;
+                              const isExpectedOpt = Boolean(picked && expectedLetter && optLet === expectedLetter);
+                              const isWrongPickedOpt = Boolean(picked && isPickedOpt && !isCorrect);
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  className="btn btn-surface btn-sm"
+                                  data-testid={`tutor-variant-${vIdx}-opt-${oi}`}
+                                  style={{
+                                    justifyContent: 'flex-start',
+                                    textAlign: 'left',
+                                    whiteSpace: 'normal',
+                                    ...(isExpectedOpt
+                                      ? {
+                                          borderColor: 'var(--success)',
+                                          background: 'var(--success-soft)',
+                                          color: 'var(--ink-primary)',
+                                        }
+                                      : isWrongPickedOpt
+                                      ? {
+                                          borderColor: 'var(--danger)',
+                                          background: 'var(--danger-soft)',
+                                          color: 'var(--ink-primary)',
+                                        }
+                                      : null),
+                                  }}
+                                  onClick={() =>
+                                    setVariantAnswers((prev) => ({
+                                      ...prev,
+                                      [vIdx]: prev[vIdx] === opt ? '' : opt,
+                                    }))
+                                  }
+                                >
+                                  {isExpectedOpt && (
+                                    <span style={{ color: 'var(--success)', fontWeight: 800, marginRight: 2, flexShrink: 0 }}>
+                                      ✓
+                                    </span>
+                                  )}
+                                  {isWrongPickedOpt && (
+                                    <span style={{ color: 'var(--danger)', fontWeight: 800, marginRight: 2, flexShrink: 0 }}>
+                                      ✕
+                                    </span>
+                                  )}
+                                  <MathText text={opt} />
+                                </button>
+                              );
+                            })}
                           </div>
                         ) : (
                           <button
@@ -2702,9 +3037,63 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           lineHeight: 1.65,
                         }}
                       >
-                        <MathText inline={f.role === 'user'} text={f.content} />
-                        {f.role !== 'user' && (
-                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                         <MathText inline={f.role === 'user'} text={f.content} />
+                        {f.role === 'user' ? (
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 3 }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFollowupInput(f.content);
+                                window.requestAnimationFrame(() => {
+                                  const el = followupInputRef.current;
+                                  if (el) {
+                                    el.focus();
+                                    el.setSelectionRange(f.content.length, f.content.length);
+                                  }
+                                });
+                              }}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'rgba(255, 255, 255, 0.85)',
+                                fontSize: 11,
+                                padding: '1px 4px',
+                                cursor: 'pointer',
+                                fontFamily: 'inherit',
+                              }}
+                              data-testid={`tutor-followup-reedit-${f.id}`}
+                            >
+                              ↻ 重新编辑
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                            {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '1px 8px', height: 24, fontSize: 11.5 }}
+                                onClick={() => {
+                                  if (speakingFollowupId === f.id) {
+                                    window.speechSynthesis.cancel();
+                                    setSpeakingFollowupId(null);
+                                    return;
+                                  }
+                                  window.speechSynthesis.cancel();
+                                  setSpeakingStepIdx(null);
+                                  const utter = new SpeechSynthesisUtterance(latexToSpokenZh(f.content));
+                                  utter.lang = 'zh-CN';
+                                  utter.rate = 1.05;
+                                  utter.onend = () => setSpeakingFollowupId(null);
+                                  utter.onerror = () => setSpeakingFollowupId(null);
+                                  setSpeakingFollowupId(f.id);
+                                  window.speechSynthesis.speak(utter);
+                                }}
+                                data-testid={`tutor-followup-speak-${f.id}`}
+                              >
+                                {speakingFollowupId === f.id ? '⏹ 停止' : '🔊 朗读'}
+                              </button>
+                            )}
                             <CopyActionBtn text={f.content} compact />
                           </div>
                         )}
@@ -2739,24 +3128,33 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   </div>
                 )}
 
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+                  <textarea
                     ref={followupInputRef}
-                    className="input"
+                    className="textarea"
+                    rows={1}
+                    style={{
+                      minHeight: 38,
+                      maxHeight: 120,
+                      resize: 'none',
+                      padding: '8px 12px',
+                      lineHeight: 1.5,
+                    }}
                     value={followupInput}
                     onChange={(e) => setFollowupInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         void handleSendFollowup();
                       }
                     }}
-                    placeholder="对某一步推导有疑问？直接输入继续追问…"
+                    placeholder="对某一步推导有疑问？输入继续追问（Enter 发送，Shift+Enter 换行）…"
                     data-testid="tutor-followup-input"
                   />
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
+                    style={{ height: 38, flexShrink: 0 }}
                     onClick={() => handleSendFollowup()}
                     disabled={sendingFollowup || !followupInput.trim()}
                     data-testid="btn-send-followup"

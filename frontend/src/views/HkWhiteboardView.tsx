@@ -136,6 +136,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       : null;
 
   const [boardMode, setBoardMode] = useState<'board' | 'split' | 'visual' | 'mindmap' | 'quiz'>('board');
+  const [splitRatio, setSplitRatio] = useState<'board_wide' | 'balanced' | 'plot_wide'>('balanced');
   const [classroomRole, setClassroomRole] = useState<'self_study' | 'teaching'>(() =>
     course.mode === 'teaching' ? 'teaching' : 'self_study'
   );
@@ -1875,6 +1876,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 >
                   {focusedBlockId === blk.id ? '✓ 已聚焦此块' : '💬 追问此块'}
                 </button>
+                <CopyActionBtn
+                  compact
+                  label="复制"
+                  getText={() =>
+                    [
+                      blk.heading,
+                      ...(blk.lines || []),
+                      blk.highlight_note ? `重点提醒：${blk.highlight_note}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join('\n')
+                  }
+                />
 
                 {classroomRole === 'teaching' && (
                   <>
@@ -2332,48 +2346,92 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </>
             )}
 
-            <button
-              type="button"
-              className={`seg-switch-btn ${boardMode === 'board' ? 'active' : ''}`}
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              onClick={() => setBoardMode('board')}
+            <div
+              role="tablist"
+              aria-label="白板工作模式"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                e.preventDefault();
+                const modes: Array<'board' | 'split' | 'visual' | 'mindmap' | 'quiz'> = [
+                  'board',
+                  'split',
+                  'visual',
+                  'mindmap',
+                  'quiz',
+                ];
+                const cur = Math.max(0, modes.indexOf(boardMode));
+                const next = modes[(cur + (e.key === 'ArrowRight' ? 1 : modes.length - 1)) % modes.length];
+                setBoardMode(next);
+                const container = e.currentTarget;
+                window.requestAnimationFrame(() => {
+                  container.querySelector<HTMLButtonElement>(`[data-wb-mode="${next}"]`)?.focus();
+                });
+              }}
             >
-              板书
-            </button>
-            <button
-              type="button"
-              className={`seg-switch-btn ${boardMode === 'split' ? 'active' : ''}`}
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              onClick={() => setBoardMode('split')}
-              data-testid="wb-mode-split"
-            >
-              板书+画图
-            </button>
-            <button
-              type="button"
-              className={`seg-switch-btn ${boardMode === 'visual' ? 'active' : ''}`}
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              onClick={() => setBoardMode('visual')}
-            >
-              函数画板
-            </button>
-            <button
-              type="button"
-              className={`seg-switch-btn ${boardMode === 'mindmap' ? 'active' : ''}`}
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              onClick={() => setBoardMode('mindmap')}
-            >
-              结构导图
-            </button>
-            <button
-              type="button"
-              className={`seg-switch-btn ${boardMode === 'quiz' ? 'active' : ''}`}
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              onClick={() => setBoardMode('quiz')}
-              data-testid="wb-mode-quiz"
-            >
-              随堂检验 ({quizCount})
-            </button>
+              <button
+                type="button"
+                role="tab"
+                data-wb-mode="board"
+                aria-selected={boardMode === 'board'}
+                tabIndex={boardMode === 'board' ? 0 : -1}
+                className={`seg-switch-btn ${boardMode === 'board' ? 'active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setBoardMode('board')}
+              >
+                板书
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-wb-mode="split"
+                aria-selected={boardMode === 'split'}
+                tabIndex={boardMode === 'split' ? 0 : -1}
+                className={`seg-switch-btn ${boardMode === 'split' ? 'active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setBoardMode('split')}
+                data-testid="wb-mode-split"
+              >
+                板书+画图
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-wb-mode="visual"
+                aria-selected={boardMode === 'visual'}
+                tabIndex={boardMode === 'visual' ? 0 : -1}
+                className={`seg-switch-btn ${boardMode === 'visual' ? 'active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setBoardMode('visual')}
+              >
+                函数画板
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-wb-mode="mindmap"
+                aria-selected={boardMode === 'mindmap'}
+                tabIndex={boardMode === 'mindmap' ? 0 : -1}
+                className={`seg-switch-btn ${boardMode === 'mindmap' ? 'active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setBoardMode('mindmap')}
+              >
+                结构导图
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-wb-mode="quiz"
+                aria-selected={boardMode === 'quiz'}
+                tabIndex={boardMode === 'quiz' ? 0 : -1}
+                className={`seg-switch-btn ${boardMode === 'quiz' ? 'active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setBoardMode('quiz')}
+                data-testid="wb-mode-quiz"
+              >
+                随堂检验 ({quizCount})
+              </button>
+            </div>
             <button
               type="button"
               className="seg-switch-btn"
@@ -2630,9 +2688,67 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           {boardMode === 'board' && currentPage && renderBoardPageContent(false)}
 
           {boardMode === 'split' && (
-            <div className="hk-wb-split-grid">
+            <div
+              className="hk-wb-split-grid"
+              style={
+                {
+                  '--wb-split-cols':
+                    splitRatio === 'board_wide'
+                      ? 'minmax(0, 1.38fr) minmax(300px, 0.82fr)'
+                      : splitRatio === 'plot_wide'
+                      ? 'minmax(0, 0.85fr) minmax(340px, 1.25fr)'
+                      : 'minmax(0, 1.12fr) minmax(320px, 0.88fr)',
+                } as React.CSSProperties
+              }
+            >
               <div>{currentPage ? renderBoardPageContent(true) : null}</div>
-              <div style={{ position: 'sticky', top: 8 }}>
+              <div style={{ position: 'sticky', top: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                    padding: '5px 10px',
+                    borderRadius: 10,
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                  data-testid="wb-split-ratio-bar"
+                >
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>分栏比例：</span>
+                    {(
+                      [
+                        { id: 'board_wide', label: '板书宽' },
+                        { id: 'balanced', label: '均衡' },
+                        { id: 'plot_wide', label: '画板宽' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={splitRatio === opt.id}
+                        className={`hk-chip-btn ${splitRatio === opt.id ? 'active' : ''}`}
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => setSplitRatio(opt.id)}
+                        data-testid={`wb-split-ratio-${opt.id}`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
+                    onClick={() => setBoardMode('board')}
+                    data-testid="wb-split-close-plot"
+                  >
+                    ✕ 收起画板
+                  </button>
+                </div>
                 <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在加载函数画板…</div>}>
                   <FunctionPlotCard
                     initialExpr={resolvedPlotExpr}
@@ -2685,7 +2801,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           {boardMode === 'mindmap' && (
             <div style={{ maxWidth: 920, margin: '0 auto' }}>
               <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在加载结构导图…</div>}>
-                <MindMapDrawioWorkbench compact subject={course.subject} externalMap={linkedMap} />
+                <MindMapDrawioWorkbench
+                  compact
+                  subject={course.subject}
+                  externalMap={linkedMap}
+                  onArtifactsChanged={onArtifactsChanged}
+                />
               </Suspense>
             </div>
           )}
@@ -3055,32 +3176,71 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </div>
               {lectureSteps.map((st) => {
                 const isCur = st.stepIndex === safeActiveStepIdx;
+                const isStepSpeaking = isCur && speaking;
                 const typeMeta = BLOCK_TYPE_BADGES[st.block.block_type || 'concept'] || BLOCK_TYPE_BADGES.concept;
+                const triggerJump = () => {
+                  setMobileDrawerOpen(false);
+                  if (lecturePlaying) {
+                    playStep(st.stepIndex, true);
+                  } else {
+                    jumpToStepSilently(st.stepIndex);
+                  }
+                };
                 return (
-                  <button
+                  <div
                     key={st.block.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     className="hk-continue-card"
                     style={{
                       borderColor: isCur ? 'var(--accent)' : 'var(--border-hairline)',
                       background: isCur ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                       padding: '10px 12px',
+                      cursor: 'pointer',
                     }}
-                    onClick={() => {
-                      setMobileDrawerOpen(false);
-                      playStep(st.stepIndex, false);
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement | null)?.closest('button')) return;
+                      triggerJump();
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.target as HTMLElement | null)?.closest('button')) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        triggerJump();
+                      }
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                       <span className={`hk-wb-type-badge ${typeMeta.cls}`}>{typeMeta.label}</span>
-                      <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        第 {st.pageIndex + 1} 页 · 步 {st.stepIndex + 1}
-                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                          第 {st.pageIndex + 1} 页 · 步 {st.stepIndex + 1}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ height: 22, padding: '0 7px', fontSize: 11, color: isStepSpeaking ? 'var(--accent)' : undefined }}
+                          title={isStepSpeaking ? '停止试听本步' : '语音精讲本步'}
+                          aria-label={isStepSpeaking ? `停止朗读步 ${st.stepIndex + 1}` : `语音精讲步 ${st.stepIndex + 1}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMobileDrawerOpen(false);
+                            if (isStepSpeaking) {
+                              stopAudioPlayback();
+                            } else {
+                              playStep(st.stepIndex, false);
+                            }
+                          }}
+                          data-testid={`wb-outline-play-${st.stepIndex}`}
+                        >
+                          {isStepSpeaking ? '⏹' : '▶'}
+                        </button>
+                      </div>
                     </div>
                     <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', marginTop: 6 }}>
                       <MathText text={st.block.heading} />
                     </div>
-                  </button>
+                  </div>
                 );
               })}
 
@@ -3218,8 +3378,21 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             {m.linked_items.map((item) => (
                               <div
                                 key={`${item.kind}-${item.id}`}
+                                role="button"
+                                tabIndex={0}
                                 className="hk-diag-loop-card"
-                                style={{ padding: '9px 11px', background: 'var(--bg-subtle)' }}
+                                style={{ padding: '9px 11px', background: 'var(--bg-subtle)', cursor: 'pointer' }}
+                                onClick={(e) => {
+                                  if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                                  onOpenLinkedItem?.(item, item.kind === 'exam' ? 'take' : 'view');
+                                }}
+                                onKeyDown={(e) => {
+                                  if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    onOpenLinkedItem?.(item, item.kind === 'exam' ? 'take' : 'view');
+                                  }
+                                }}
                               >
                                 <div>
                                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)' }}>{item.subtitle}</div>

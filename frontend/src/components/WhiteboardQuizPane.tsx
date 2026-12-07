@@ -76,6 +76,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const [batchSaving, setBatchSaving] = useState(false);
   const [confirmRetake, setConfirmRetake] = useState(false);
   const [confirmIncompleteSubmit, setConfirmIncompleteSubmit] = useState(false);
+  const [activeQuizIdx, setActiveQuizIdx] = useState(0);
+  const [wrongOnly, setWrongOnly] = useState(false);
   useAutoDismiss(confirmRetake, () => setConfirmRetake(false), 4000);
   useAutoDismiss(confirmIncompleteSubmit, () => setConfirmIncompleteSubmit(false), 4000);
   const { value: animatedScorePct, pulsing: scorePulsing } = useAnimatedNumber(result ? result.score_pct : 0, 460);
@@ -97,6 +99,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
     setBatchSaving(false);
     setConfirmRetake(false);
     setConfirmIncompleteSubmit(false);
+    setActiveQuizIdx(0);
+    setWrongOnly(false);
   }, [storageKey]);
 
   useEffect(() => {
@@ -118,6 +122,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
     const hasUngraded = quizItems.some((q) => !gradedItems.some((it) => it.id === q.id));
     if (hasUngraded) {
       setResult(null);
+      setWrongOnly(false);
       setSavedErrIds({});
       savedErrRef.current.clear();
     }
@@ -248,6 +253,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
         }
       );
       setResult(res);
+      setWrongOnly(false);
       clearStoredAnswers(storageKey);
       savedErrRef.current.clear();
       setSavedErrIds({});
@@ -310,7 +316,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop')) return;
+      if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         if (!result && !submitting && answeredCount > 0) {
           e.preventDefault();
@@ -318,28 +324,52 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
         }
         return;
       }
-      if (!result && !submitting && quizItems.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!result && !submitting && quizItems.length >= 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const target = e.target as HTMLElement | null;
         const tag = (target?.tagName || '').toUpperCase();
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
-        const onlyQ = quizItems[0];
-        const opts = onlyQ?.options || [];
+        const clampedIdx = Math.max(0, Math.min(quizItems.length - 1, activeQuizIdx));
+        const activeQ = quizItems[clampedIdx];
+        const opts = activeQ?.options || [];
         const keyUp = e.key.toUpperCase();
         const numIdx = /^[1-6]$/.test(keyUp) ? Number(keyUp) - 1 : -1;
         const matchedOptIdx =
           numIdx >= 0 && numIdx < opts.length
             ? numIdx
             : opts.findIndex((opt, oi) => getOptionLetter(opt, oi) === keyUp);
-        if (matchedOptIdx >= 0) {
+        if (matchedOptIdx >= 0 && activeQ) {
           e.preventDefault();
-          toggleOptionAnswer(onlyQ.id, getOptionLetter(opts[matchedOptIdx], matchedOptIdx));
+          const chosenLetter = getOptionLetter(opts[matchedOptIdx], matchedOptIdx);
+          const wasSame = answers[activeQ.id] === chosenLetter;
+          toggleOptionAnswer(activeQ.id, chosenLetter);
+          if (!wasSame && quizItems.length > 1) {
+            const nextUnansweredIdx = quizItems.findIndex(
+              (item, idx) => idx > clampedIdx && !answers[item.id]
+            );
+            const fallbackUnansweredIdx =
+              nextUnansweredIdx >= 0
+                ? nextUnansweredIdx
+                : quizItems.findIndex((item, idx) => idx !== clampedIdx && !answers[item.id]);
+            if (fallbackUnansweredIdx >= 0) {
+              setActiveQuizIdx(fallbackUnansweredIdx);
+              const nextQ = quizItems[fallbackUnansweredIdx];
+              window.requestAnimationFrame(() => {
+                const nextEl = qCardRefs.current[nextQ.id];
+                nextEl?.scrollIntoView({
+                  behavior: smoothScrollBehavior(),
+                  block: 'nearest',
+                });
+                nextEl?.focus({ preventScroll: true });
+              });
+            }
+          }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, submitting, answeredCount, unansweredCount, confirmIncompleteSubmit, answers, lecture?.id, quizItems]);
+  }, [result, submitting, answeredCount, unansweredCount, confirmIncompleteSubmit, answers, lecture?.id, quizItems, activeQuizIdx]);
 
   return (
     <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -418,6 +448,17 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {wrongPairs.length > 0 && wrongPairs.length < quizItems.length && (
+              <button
+                type="button"
+                className={`btn btn-sm ${wrongOnly ? 'btn-primary' : 'btn-surface'}`}
+                aria-pressed={wrongOnly}
+                onClick={() => setWrongOnly((v) => !v)}
+                data-testid="wb-quiz-wrong-only-toggle"
+              >
+                {wrongOnly ? `显示全部 (${quizItems.length})` : `仅看错题 (${wrongPairs.length})`}
+              </button>
+            )}
             {wrongPairs.length > 0 && unsavedWrongPairs.length === 0 && onOpenErrorBook && (
               <button
                 type="button"
@@ -451,6 +492,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                     setResult(null);
                     setAnswers({});
                     setSavedErrIds({});
+                    setWrongOnly(false);
+                    setActiveQuizIdx(0);
                   }}
                 >
                   确认清空重做
@@ -512,10 +555,85 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
         </div>
       ) : (
         <>
+          {quizItems.length >= 2 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '8px 14px',
+                borderRadius: 12,
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border-hairline)',
+              }}
+              data-testid="wb-quiz-nav-strip"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>题号导航：</span>
+                {quizItems.map((navQ, nIdx) => {
+                  const navChosen = answers[navQ.id];
+                  const navGraded = gradedItems.find((it) => it.id === navQ.id);
+                  const isFocused = !result && activeQuizIdx === nIdx;
+                  return (
+                    <button
+                      key={navQ.id}
+                      type="button"
+                      className={`hk-chip-btn tabular-nums ${isFocused ? 'active' : ''}`}
+                      style={{
+                        height: 26,
+                        padding: '0 9px',
+                        fontSize: 11.5,
+                        ...(navGraded
+                          ? {
+                              borderColor: navGraded.correct ? 'var(--success)' : 'var(--danger)',
+                              background: navGraded.correct ? 'var(--success-soft)' : 'var(--danger-soft)',
+                              color: navGraded.correct ? 'var(--success)' : 'var(--danger)',
+                            }
+                          : navChosen && !isFocused
+                          ? {
+                              borderColor: 'var(--accent)',
+                              color: 'var(--accent)',
+                            }
+                          : null),
+                      }}
+                      onClick={() => {
+                        if (wrongOnly && navGraded?.correct) {
+                          setWrongOnly(false);
+                        }
+                        setActiveQuizIdx(nIdx);
+                        window.requestAnimationFrame(() => {
+                          const el = qCardRefs.current[navQ.id];
+                          el?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                          el?.focus();
+                        });
+                      }}
+                      data-testid={`wb-quiz-nav-${nIdx}`}
+                    >
+                      Q{nIdx + 1}
+                      {navGraded ? (navGraded.correct ? ' ✓' : ' ✕') : navChosen ? ` · ${navChosen}` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+              {!result && (
+                <span style={{ fontSize: 11.5, color: 'var(--ink-faint)' }}>
+                  当前聚焦 Q{Math.min(quizItems.length, activeQuizIdx + 1)}（可按 A–D 快捷作答）
+                </span>
+              )}
+            </div>
+          )}
+
           {quizItems.map((q, qi) => {
             const chosen = answers[q.id] || '';
             const graded = gradedItems.find((it) => it.id === q.id);
+            const effectiveWrongOnly = Boolean(
+              result && wrongOnly && wrongPairs.length > 0 && wrongPairs.length < quizItems.length
+            );
+            if (effectiveWrongOnly && graded?.correct) return null;
             const isUnansweredWarn = !graded && confirmIncompleteSubmit && !chosen;
+            const isActiveCard = !result && quizItems.length >= 2 && activeQuizIdx === qi;
             return (
               <div
                 key={q.id}
@@ -525,26 +643,20 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                 tabIndex={!graded ? 0 : undefined}
                 data-testid={`wb-quiz-card-${q.id}`}
                 data-unanswered={isUnansweredWarn ? 'true' : undefined}
-                onKeyDown={(e) => {
-                  if (graded || submitting || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-                  if (quizItems.length === 1) return;
-                  const opts = q.options || [];
-                  const keyUp = e.key.toUpperCase();
-                  const numIdx = /^[1-6]$/.test(keyUp) ? Number(keyUp) - 1 : -1;
-                  const matchedOptIdx =
-                    numIdx >= 0 && numIdx < opts.length
-                      ? numIdx
-                      : opts.findIndex((opt, oi) => getOptionLetter(opt, oi) === keyUp);
-                  if (matchedOptIdx >= 0) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    toggleOptionAnswer(q.id, getOptionLetter(opts[matchedOptIdx], matchedOptIdx));
-                  }
-                }}
+                onFocus={() => setActiveQuizIdx(qi)}
+                onClick={() => setActiveQuizIdx(qi)}
                 style={{
                   background: 'var(--bg-elevated)',
-                  border: `${isUnansweredWarn ? '1.5px' : '1px'} solid ${
-                    graded ? (graded.correct ? 'var(--success)' : 'var(--danger)') : isUnansweredWarn ? 'var(--warn)' : 'var(--border-hairline)'
+                  border: `${isUnansweredWarn || isActiveCard ? '1.5px' : '1px'} solid ${
+                    graded
+                      ? graded.correct
+                        ? 'var(--success)'
+                        : 'var(--danger)'
+                      : isUnansweredWarn
+                      ? 'var(--warn)'
+                      : isActiveCard
+                      ? 'var(--accent)'
+                      : 'var(--border-hairline)'
                   }`,
                   borderRadius: 16,
                   padding: '16px 18px',

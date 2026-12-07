@@ -660,6 +660,7 @@ export interface TeachingTransferPayload {
   grade_level: string;
   domain?: string;
   branch?: string;
+  lesson_type?: string;
   context_summary: string;
   target_tab: TeachTab;
 }

@@ -21,7 +21,7 @@ from engines.ppt_bridge import compile_ppt_project
 from engines.question_bank_engine import assemble_from_bank
 from engines.source_ingestor import convert_uploaded_source_to_markdown
 
-SHOWCASE_VERSION = "v8.8"
+SHOWCASE_VERSION = "v8.9"
 
 
 def ensure_showcase_data() -> None:

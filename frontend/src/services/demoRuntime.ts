@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v88';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v89';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
@@ -1694,15 +1694,220 @@ function desensitizeCsvInBrowser(csvText: string): Record<string, unknown> {
     });
     return out;
   });
+    return {
+      ok: true,
+      student_count: rows.length,
+      dropped_columns: droppedCols,
+      masked_columns: maskedCols,
+      redacted_fields_count: Math.max(redactedCount, rows.length * (droppedCols.length + maskedCols.length)),
+      kept_headers: keptHeaders,
+      sample_before: sampleBefore,
+      sample_after: sampleAfter,
+    };
+}
+
+function parseCsvRowsInBrowser(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  const src = String(csvText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell.trim());
+      if (row.some((c) => c !== '')) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((c) => c !== '')) rows.push(row);
+  return rows;
+}
+
+function computeAnalyticsInBrowser(csvText: string, reportTitle: string): {
+  stats: Record<string, unknown>;
+  ai_narrative: Record<string, unknown>;
+  desensitize_summary: Record<string, unknown>;
+} {
+  const desens = desensitizeCsvInBrowser(csvText);
+  const parsedRows = parseCsvRowsInBrowser(csvText);
+  if (parsedRows.length < 2) throw new Error('成绩表格中未检测到有效的表头与学生得分行');
+  const headers = parsedRows[0];
+  const dataRows = parsedRows.slice(1);
+  const piiRe = /学号|身份证|电话|手机|id|student_id|姓名|名字|name|班级|class/i;
+  const totalRe = /总分|合计|总成绩|total|score$/i;
+
+  const numericCols: { idx: number; name: string; values: number[]; isTotal: boolean }[] = [];
+  headers.forEach((h, colIdx) => {
+    if (!h || piiRe.test(h)) return;
+    const vals = dataRows.map((r) => Number(r[colIdx])).filter((v) => Number.isFinite(v));
+    if (vals.length >= Math.max(1, Math.floor(dataRows.length * 0.6))) {
+      numericCols.push({ idx: colIdx, name: h, values: vals, isTotal: totalRe.test(h) });
+    }
+  });
+  if (!numericCols.length) {
+    throw new Error('未检测到有效的数值型得分列，请检查成绩表格');
+  }
+
+  const totalCol = numericCols.find((c) => c.isTotal);
+  const itemCols = numericCols.filter((c) => c !== totalCol);
+  const studentTotals: number[] = dataRows.map((r) => {
+    if (totalCol) {
+      const tv = Number(r[totalCol.idx]);
+      if (Number.isFinite(tv)) return tv;
+    }
+    const cols = itemCols.length ? itemCols : numericCols;
+    return cols.reduce((acc, c) => {
+      const v = Number(r[c.idx]);
+      return acc + (Number.isFinite(v) ? v : 0);
+    }, 0);
+  });
+
+  const n = studentTotals.length;
+  const sorted = [...studentTotals].sort((a, b) => a - b);
+  const maxObs = sorted[sorted.length - 1] || 100;
+  const fullScore = maxObs <= 100 ? 100 : maxObs <= 120 ? 120 : maxObs <= 150 ? 150 : Math.ceil(maxObs / 10) * 10;
+  const round1 = (v: number) => Math.round(v * 10) / 10;
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const pctAt = (p: number) => {
+    if (!sorted.length) return 0;
+    const pos = (sorted.length - 1) * p;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return round1(sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo));
+  };
+  const mean = round1(studentTotals.reduce((a, b) => a + b, 0) / Math.max(1, n));
+  const variance = studentTotals.reduce((acc, v) => acc + (v - mean) ** 2, 0) / Math.max(1, n);
+  const std = round1(Math.sqrt(variance));
+  const passLine = fullScore * 0.6;
+  const excLine = fullScore * 0.85;
+  const passCount = studentTotals.filter((v) => v >= passLine).length;
+  const excCount = studentTotals.filter((v) => v >= excLine).length;
+  const passRate = round1((passCount / Math.max(1, n)) * 100);
+  const excRate = round1((excCount / Math.max(1, n)) * 100);
+
+  const scale = fullScore / 100;
+  const buckets = [
+    { bucket: '<60', test: (s: number) => s < 60 * scale },
+    { bucket: '60-69', test: (s: number) => s >= 60 * scale && s < 70 * scale },
+    { bucket: '70-79', test: (s: number) => s >= 70 * scale && s < 80 * scale },
+    { bucket: '80-89', test: (s: number) => s >= 80 * scale && s < 90 * scale },
+    { bucket: '90-100', test: (s: number) => s >= 90 * scale },
+  ];
+  const distribution = buckets.map((b) => ({
+    bucket: b.bucket,
+    count: studentTotals.filter((s) => b.test(s)).length,
+  }));
+
+  const metricCols = itemCols.length ? itemCols : numericCols;
+  const itemMetrics = metricCols.map((col) => {
+    const colMaxObs = Math.max(1, ...col.values);
+    const itemFull =
+      colMaxObs <= 5
+        ? 5
+        : colMaxObs <= 10
+        ? 10
+        : colMaxObs <= 15
+        ? 15
+        : colMaxObs <= 20
+        ? 20
+        : colMaxObs <= 50
+        ? 50
+        : 100;
+    const itemMean = round1(col.values.reduce((a, b) => a + b, 0) / Math.max(1, col.values.length));
+    const masteryPct = round1(Math.min(100, (itemMean / itemFull) * 100));
+    const paired = dataRows
+      .map((r, ri) => ({ x: Number(r[col.idx]), y: studentTotals[ri] }))
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    let disc = 0.36;
+    if (paired.length >= 3) {
+      const mx = paired.reduce((a, p) => a + p.x, 0) / paired.length;
+      const my = paired.reduce((a, p) => a + p.y, 0) / paired.length;
+      const num = paired.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0);
+      const dx = Math.sqrt(paired.reduce((a, p) => a + (p.x - mx) ** 2, 0));
+      const dy = Math.sqrt(paired.reduce((a, p) => a + (p.y - my) ** 2, 0));
+      disc = dx > 1e-6 && dy > 1e-6 ? round2(Math.max(0, Math.min(0.95, num / (dx * dy)))) : 0.25;
+    }
+    return {
+      item: col.name,
+      full_score: itemFull,
+      mean_score: itemMean,
+      mastery_pct: masteryPct,
+      discrimination: disc,
+      status: masteryPct < 68 ? '重点讲评' : masteryPct < 82 ? '稳步巩固' : '掌握扎实',
+    };
+  });
+
+  const attentionAliases: string[] = [];
+  studentTotals.forEach((s, ri) => {
+    if (s < passLine) {
+      attentionAliases.push(`学生_${String(ri + 1).padStart(2, '0')}`);
+    }
+  });
+  const weakItems = [...itemMetrics].sort((a, b) => a.mastery_pct - b.mastery_pct).slice(0, 2);
+  const weakNames = weakItems.map((w) => `「${w.item}」（掌握率 ${w.mastery_pct}%）`).join('、') || '综合应用题';
+
   return {
-    ok: true,
-    student_count: rows.length,
-    dropped_columns: droppedCols,
-    masked_columns: maskedCols,
-    redacted_fields_count: Math.max(redactedCount, rows.length * (droppedCols.length + maskedCols.length)),
-    kept_headers: keptHeaders,
-    sample_before: sampleBefore,
-    sample_after: sampleAfter,
+    stats: {
+      student_count: n,
+      full_score: fullScore,
+      summary: {
+        mean,
+        median: pctAt(0.5),
+        std,
+        q25: pctAt(0.25),
+        q75: pctAt(0.75),
+        min: round1(sorted[0] ?? 0),
+        max: round1(sorted[sorted.length - 1] ?? 0),
+        pass_rate: passRate,
+        excellent_rate: excRate,
+      },
+      distribution,
+      item_metrics: itemMetrics,
+      cohorts: {
+        excellence_count: excCount,
+        steady_count: Math.max(0, passCount - excCount),
+        attention_count: attentionAliases.length,
+        attention_aliases: attentionAliases.slice(0, 12),
+      },
+    },
+    ai_narrative: {
+      overall_diagnosis: `本次《${reportTitle}》有效统计样本共 ${n} 人（满分 ${fullScore} 分），平均分 ${mean} 分，中位数 ${pctAt(0.5)} 分，标准差 ${std}，及格率 ${passRate}%，优秀率 ${excRate}%。`,
+      weakness_attribution: `从各题得分结构看，失分最集中的薄弱环节为 ${weakNames}，反映出部分学生在前提定义域核查与临界分类讨论处容易跳步失分。`,
+      teaching_interventions: [
+        `课堂讲评优先聚焦 ${weakItems[0]?.item || '高频失分点'}，通过正反错例板演还原临界判据。`,
+        attentionAliases.length > 0
+          ? `针对低于及格线的 ${attentionAliases.length} 名重点跟进学生安排基础保底过关微测，夯实规范步骤分。`
+          : '全班整体达标情况良好，建议针对高区分度题开展综合变式拓展。',
+        '结合错因归类建立 7 日分层巩固任务，下一次小测重点复查同类易错点。',
+      ],
+    },
+    desensitize_summary: {
+      student_count: Number(desens.student_count || n),
+      dropped_columns: (desens.dropped_columns as string[]) || [],
+      masked_columns: (desens.masked_columns as string[]) || [],
+      redacted_fields_count: Number(desens.redacted_fields_count || 0),
+    },
   };
 }
 
@@ -3573,6 +3778,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   if (path === '/api/tutor/error-book' && method === 'GET') return { ok: true, items: cloneJson(state.error_book) } as T;
   if (path === '/api/tutor/error-book' && method === 'POST') {
     const qNorm = String(body.question_text || '').trim();
+    if (!qNorm) {
+      throw new Error('错题题干不能为空');
+    }
     const takeawayVal = String(body.key_takeaway || body.takeaway || '').trim();
     const existingIdx = qNorm
       ? state.error_book.findIndex((x) => String(x.question_text || '').trim() === qNorm)
@@ -3839,6 +4047,24 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
           return copy;
         });
         content[sectionKey] = objArr;
+      } else if (sectionKey === 'exercises') {
+        content[sectionKey] = [
+          {
+            tier: '基础巩固',
+            question: `结合「${shortInst}」检验核心前提条件与标准推导步骤。`,
+            solution: '先明确定义域与适用前提，再按规范步骤推导并回代核验临界点。',
+          },
+        ];
+      } else if (sectionKey === 'teaching_steps') {
+        content[sectionKey] = [
+          {
+            phase: '一、启发导入与核心辨析',
+            duration: '5 分钟',
+            teacher_activity: `围绕「${shortInst}」创设直观问题情境并板演关键判据`,
+            student_activity: '观察特例并动笔核验边界条件',
+            design_intent: `落实「${shortInst}」与课堂可核验检查点`,
+          },
+        ];
       } else {
         const strArr = (curVal as unknown[]).map((x) => String(x));
         const refinedNote = `素养深化（${shortInst}）：引导学生通过正反特例辨析与自主板演达成可核验理解。`;
@@ -4467,6 +4693,251 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
 
   if (path === '/api/analytics/sample-csv' && method === 'GET') return cloneJson(snap.sample_csv) as T;
   if (path === '/api/analytics/reports' && method === 'GET') return { ok: true, reports: cloneJson(state.analytics_reports) } as T;
+  if (path === '/api/analytics/parse-sheet' && method === 'POST') {
+    const fname = String(body.filename || '成绩表格.xlsx').trim();
+    if (/\.xls$/i.test(fname)) {
+      throw new Error('暂不支持旧版 .xls 格式，请另存为 .xlsx 电子表格后导入');
+    }
+    let b64 = String(body.content_b64 || '').trim();
+    if (b64.startsWith('data:') && b64.includes(',')) {
+      b64 = b64.slice(b64.indexOf(',') + 1);
+    }
+    const binStr = typeof atob === 'function' ? atob(b64) : '';
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i += 1) bytes[i] = binStr.charCodeAt(i);
+    if (!bytes.length) throw new Error('上传的表格文件为空');
+    if (bytes.length > 8 * 1024 * 1024) throw new Error('单个成绩表格请控制在 8MB 以内');
+
+    const datasetStem = fname.replace(/\.[^.]+$/, '').trim() || '导入成绩单';
+    const isOle2 =
+      bytes.length >= 8 &&
+      bytes[0] === 0xd0 &&
+      bytes[1] === 0xcf &&
+      bytes[2] === 0x11 &&
+      bytes[3] === 0xe0;
+    if (isOle2) {
+      throw new Error('该表格已设置打开密码或为旧版格式，请另存为未加密的 .xlsx 电子表格后导入');
+    }
+    const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+    if (/\.xlsx$/i.test(fname) && !isZip) {
+      throw new Error('无法读取该 .xlsx 表格文件，请确认文件未损坏且未设置打开密码');
+    }
+
+    if (isZip) {
+      if (typeof DecompressionStream === 'undefined' || typeof DOMParser === 'undefined') {
+        throw new Error('当前浏览器暂不支持离线解析 .xlsx，请升级浏览器或另存为文本表格后导入');
+      }
+      const maxUncomp = 24 * 1024 * 1024;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let eocd = -1;
+      for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i -= 1) {
+        if (view.getUint32(i, true) === 0x06054b50) {
+          eocd = i;
+          break;
+        }
+      }
+      if (eocd < 0) throw new Error('无法读取该表格文件，请确认文件未损坏');
+      const totalEntries = view.getUint16(eocd + 10, true);
+      let cdPtr = view.getUint32(eocd + 16, true);
+      const entries = new Map<string, { method: number; compSize: number; uncompSize: number; localOffset: number }>();
+      const utf8 = new TextDecoder('utf-8');
+      for (let e = 0; e < totalEntries && cdPtr + 46 <= bytes.length; e += 1) {
+        if (view.getUint32(cdPtr, true) !== 0x02014b50) break;
+        const compMethod = view.getUint16(cdPtr + 10, true);
+        const compSize = view.getUint32(cdPtr + 20, true);
+        const uncompSize = view.getUint32(cdPtr + 24, true);
+        const nameLen = view.getUint16(cdPtr + 28, true);
+        const extraLen = view.getUint16(cdPtr + 30, true);
+        const commentLen = view.getUint16(cdPtr + 32, true);
+        const localOffset = view.getUint32(cdPtr + 42, true);
+        const entryName = utf8.decode(bytes.subarray(cdPtr + 46, cdPtr + 46 + nameLen));
+        entries.set(entryName, { method: compMethod, compSize, uncompSize, localOffset });
+        cdPtr += 46 + nameLen + extraLen + commentLen;
+      }
+
+      const readZipText = async (entryName: string): Promise<string> => {
+        const meta = entries.get(entryName);
+        if (!meta) return '';
+        if (meta.uncompSize > maxUncomp) throw new Error('表格内容体积超出安全限制');
+        const lf = meta.localOffset;
+        if (view.getUint32(lf, true) !== 0x04034b50) return '';
+        const fnLen = view.getUint16(lf + 26, true);
+        const exLen = view.getUint16(lf + 28, true);
+        const start = lf + 30 + fnLen + exLen;
+        const slice = bytes.subarray(start, start + meta.compSize);
+        if (meta.method === 0) return utf8.decode(slice);
+        if (meta.method === 8) {
+          const ds = new DecompressionStream('deflate-raw');
+          const abPromise = new Response(ds.readable).arrayBuffer();
+          const writer = ds.writable.getWriter();
+          await writer.write(slice.slice());
+          await writer.close();
+          const ab = await abPromise;
+          if (ab.byteLength > maxUncomp) throw new Error('表格内容体积超出安全限制');
+          return utf8.decode(new Uint8Array(ab));
+        }
+        throw new Error('暂不支持该表格压缩方式');
+      };
+
+      const extractSiText = (parent: Element): string => {
+        const parts: string[] = [];
+        Array.from(parent.children).forEach((ch) => {
+          const ln = ch.localName || ch.tagName.split(':').pop() || '';
+          if (ln === 'rPh') return;
+          if (ln === 't') parts.push(ch.textContent || '');
+          else if (ln === 'r') {
+            Array.from(ch.children).forEach((sub) => {
+              if ((sub.localName || sub.tagName.split(':').pop()) === 't') {
+                parts.push(sub.textContent || '');
+              }
+            });
+          }
+        });
+        return parts.join('');
+      };
+
+      const sharedStrings: string[] = [];
+      if (entries.has('xl/sharedStrings.xml')) {
+        const ssXml = await readZipText('xl/sharedStrings.xml');
+        const ssDoc = new DOMParser().parseFromString(ssXml, 'application/xml');
+        Array.from(ssDoc.documentElement?.children || []).forEach((si) => {
+          if ((si.localName || si.tagName.split(':').pop()) === 'si') {
+            sharedStrings.push(extractSiText(si));
+          }
+        });
+      }
+
+      let sheetPath = '';
+      if (entries.has('xl/workbook.xml') && entries.has('xl/_rels/workbook.xml.rels')) {
+        try {
+          const wbDoc = new DOMParser().parseFromString(await readZipText('xl/workbook.xml'), 'application/xml');
+          const relDoc = new DOMParser().parseFromString(await readZipText('xl/_rels/workbook.xml.rels'), 'application/xml');
+          const relMap = new Map<string, string>();
+          Array.from(relDoc.documentElement?.children || []).forEach((rel) => {
+            const rid = rel.getAttribute('Id') || '';
+            const tgt = (rel.getAttribute('Target') || '').replace(/^\/+/, '');
+            if (rid && tgt) relMap.set(rid, tgt.startsWith('xl/') ? tgt : `xl/${tgt}`);
+          });
+          const firstSheetEl = Array.from(wbDoc.getElementsByTagName('*')).find(
+            (el) => (el.localName || el.tagName.split(':').pop()) === 'sheet'
+          );
+          if (firstSheetEl) {
+            for (const attr of Array.from(firstSheetEl.attributes)) {
+              if (attr.name.endsWith('id') && relMap.has(attr.value)) {
+                const candidate = relMap.get(attr.value)!;
+                if (entries.has(candidate)) {
+                  sheetPath = candidate;
+                  break;
+                }
+              }
+            }
+          }
+        } catch {
+          sheetPath = '';
+        }
+      }
+
+      if (!sheetPath) {
+        const sheetCandidates = Array.from(entries.keys())
+          .filter((k) => k.startsWith('xl/worksheets/sheet') && k.endsWith('.xml'))
+          .sort();
+        if (!sheetCandidates.length) throw new Error('表格中未找到有效的工作表数据');
+        sheetPath = sheetCandidates[0];
+      }
+      const wsXml = await readZipText(sheetPath);
+      const wsDoc = new DOMParser().parseFromString(wsXml, 'application/xml');
+      const colToIdx = (ref: string): number | null => {
+        const m = ref.match(/^([A-Za-z]+)/);
+        if (!m) return null;
+        let idx = 0;
+        for (const ch of m[1].toUpperCase()) idx = idx * 26 + (ch.charCodeAt(0) - 64);
+        return idx - 1;
+      };
+
+      const rowsOut: string[][] = [];
+      let maxCols = 0;
+      Array.from(wsDoc.getElementsByTagName('*')).forEach((el) => {
+        if ((el.localName || el.tagName.split(':').pop()) !== 'row') return;
+        const map = new Map<number, string>();
+        let cursor = 0;
+        Array.from(el.children).forEach((cEl) => {
+          if ((cEl.localName || cEl.tagName.split(':').pop()) !== 'c') return;
+          const refIdx = colToIdx(cEl.getAttribute('r') || '');
+          const colIdx = refIdx !== null ? refIdx : cursor;
+          cursor = colIdx + 1;
+          const cType = cEl.getAttribute('t') || '';
+          let val = '';
+          if (cType === 'inlineStr') {
+            const isEl = Array.from(cEl.children).find((x) => (x.localName || x.tagName.split(':').pop()) === 'is');
+            if (isEl) val = extractSiText(isEl);
+          } else {
+            const vEl = Array.from(cEl.children).find((x) => (x.localName || x.tagName.split(':').pop()) === 'v');
+            const vTxt = (vEl?.textContent || '').trim();
+            if (cType === 's') {
+              const sIdx = Number(vTxt);
+              if (Number.isInteger(sIdx) && sIdx >= 0 && sIdx < sharedStrings.length) val = sharedStrings[sIdx];
+            } else if (cType === 'b') {
+              val = vTxt === '1' ? 'TRUE' : 'FALSE';
+            } else if (cType !== 'e') {
+              val = /^-?\d+\.0+$/.test(vTxt) ? vTxt.split('.')[0] : vTxt;
+            }
+          }
+          map.set(colIdx, val.replace(/\r?\n/g, ' ').trim());
+        });
+        if (!map.size) return;
+        const last = Math.max(...Array.from(map.keys()));
+        const dense = Array.from({ length: last + 1 }, (_, i) => map.get(i) || '');
+        while (dense.length && !dense[dense.length - 1]) dense.pop();
+        if (dense.some((x) => x !== '')) {
+          rowsOut.push(dense);
+          maxCols = Math.max(maxCols, dense.length);
+        }
+      });
+
+      if (rowsOut.length < 2 || maxCols < 2) {
+        throw new Error('成绩表格中未检测到有效的表头与学生得分行');
+      }
+      const csvEscape = (cell: string) =>
+        /[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+      const csvLines = rowsOut.map((r) => {
+        const padded = [...r, ...Array.from({ length: maxCols - r.length }, () => '')];
+        return padded.map(csvEscape).join(',');
+      });
+      return {
+        ok: true,
+        dataset_name: datasetStem,
+        csv_text: csvLines.join('\n'),
+        row_count: rowsOut.length - 1,
+      } as T;
+    }
+
+    let decodedText = '';
+    try {
+      decodedText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      try {
+        decodedText = new TextDecoder('gb18030').decode(bytes);
+      } catch {
+        decodedText = new TextDecoder('utf-8').decode(bytes);
+      }
+    }
+    if (/[\x00-\x08\x0E-\x1F]/.test(decodedText.slice(0, 256))) {
+      throw new Error('无法读取该二进制文件，请上传标准电子表格或逗号/制表符分隔文本表格');
+    }
+    const text = decodedText.replace(/^\uFEFF/, '').trim();
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length < 2) throw new Error('成绩表格中未检测到有效的表头与学生得分行');
+    const normalized =
+      lines[0].includes('\t') && !lines[0].includes(',')
+        ? lines.map((l) => l.split('\t').map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c.trim())).join(',')).join('\n')
+        : lines.join('\n');
+    return {
+      ok: true,
+      dataset_name: datasetStem,
+      csv_text: normalized,
+      row_count: lines.length - 1,
+    } as T;
+  }
   if (path === '/api/analytics/desensitize-preview' && method === 'POST') {
     return desensitizeCsvInBrowser(String(body.csv_text || '')) as T;
   }
@@ -4494,7 +4965,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   if (
     anaDelMatch &&
     method === 'DELETE' &&
-    !['reports', 'sample-csv', 'analyze', 'desensitize-preview'].includes(anaDelMatch[1])
+    !['reports', 'sample-csv', 'analyze', 'desensitize-preview', 'parse-sheet'].includes(anaDelMatch[1])
   ) {
     const rid = decodeURIComponent(anaDelMatch[1]);
     const target = state.analytics_reports.find((r) => r.id === rid);
@@ -5847,7 +6318,36 @@ export async function demoSseStream(
         final_answer: '单调递增区间为 $(-\\infty, 0)$ 和 $(2, +\\infty)$，单调递减区间为 $(0, 2)$；极大值 $2$，极小值 $-2$。',
         uncertainty_note: '无歧义',
         knowledge_graph: { prerequisites: ['二次不等式求解'], core_concept: '导数符号决定升降，左右变号决定极值', common_traps: ['单调区间误写并集符号', '驻点未验变号直接当极值点'], extensions: ['含参三次函数单调性分类讨论'], interdisciplinary_bridges: [] },
-        variants: [],
+        teaching_bridge: {
+          suggested_lesson_title: '利用导数研究函数的单调性与极值（易错边界辨析）',
+          pedagogical_focus: '重点通过正反例对比突破“驻点不一定是极值点”与“多段单调区间禁止用并集连接”两大高频误区。',
+        },
+        variants: [
+          {
+            tier: '基础巩固',
+            question: '已知函数 $g(x) = x^3 - 3x$，则该函数的单调递减区间与极小值分别为（ ）',
+            options: [
+              'A. $(-1, 1)$，极小值为 $-2$',
+              'B. $(-\\infty, -1) \\cup (1, +\\infty)$，极小值为 $-2$',
+              'C. $(-1, 1)$，极小值为 $2$',
+              'D. $(0, 1)$，极小值为 $-2$',
+            ],
+            answer: 'A',
+            explanation: '求导得 $g\'(x) = 3x^2 - 3 = 3(x+1)(x-1)$。当 $x \\in (-1, 1)$ 时 $g\'(x) < 0$ 单调递减；在 $x = 1$ 处导数由负变正，取得极小值 $g(1) = 1 - 3 = -2$。',
+          },
+          {
+            tier: '易错辨析',
+            question: '关于可导函数 $h(x) = x^3$ 在 $x = 0$ 处的性质，下列说法正确的是（ ）',
+            options: [
+              'A. $h\'(0) = 0$，因此 $x = 0$ 是极值点',
+              'B. $h\'(0) = 0$，但两侧导数均为正不发生变号，故无极值且在 $\\mathbb{R}$ 上单调递增',
+              'C. 在 $(-\\infty, 0)$ 与 $(0, +\\infty)$ 上分别递增，但在原点处不单调',
+              'D. $x = 0$ 是函数的极小值点',
+            ],
+            answer: 'B',
+            explanation: '$h\'(x) = 3x^2 \\ge 0$ 且仅在离散点 $x = 0$ 处为零，原点两侧导数同为正号未发生变号，故 $x = 0$ 是驻点但不是极值点，函数在 $\\mathbb{R}$ 上严格递增。',
+          },
+        ],
       },
       verification: { status: 'verified', badge: '推导与计算已自动核对', checks: [], auto_repaired: false, repair_rounds: 0, repair_notes: [] },
       duration_ms: 350,
@@ -5922,16 +6422,60 @@ export async function demoSseStream(
   }
 
   const reportTpl = state.analytics_reports[0] || snap.analytics_reports[0];
-  if (path === '/api/analytics/analyze' && reportTpl) {
-    const created = cloneJson(reportTpl);
-    created.id = makeId('ana');
-    if (body.title) created.title = String(body.title);
-    if (body.dataset_name) created.dataset_name = String(body.dataset_name);
-    if (body.teacher_note !== undefined) created.teacher_note = String(body.teacher_note);
-    state.analytics_reports.unshift(created);
-    persistState();
-    callbacks.onResult({ report: cloneJson(created), duration_ms: 300 });
-    return;
+  if (path === '/api/analytics/analyze') {
+    const repId = makeId('ana');
+    const repTitle = String(body.title || reportTpl?.title || '单元测验学情诊断分析报告').trim();
+    const dsName = String(body.dataset_name || reportTpl?.dataset_name || '成绩单').trim();
+    const rawCsv = String(body.csv_text || '').trim();
+    let created: Record<string, unknown>;
+    if (rawCsv) {
+      const computed = computeAnalyticsInBrowser(rawCsv, repTitle);
+      const artId = makeId('art');
+      const nowSec = Date.now() / 1000;
+      const art = {
+        id: artId,
+        title: `学情报告：${repTitle}`,
+        category: 'docx_analytics',
+        module: 'analytics',
+        filename: `${repTitle}.docx`,
+        file_path: '',
+        mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size_bytes: 38400,
+        verified_status: 'needs_review',
+        revision_count: 0,
+        download_url: `/api/artifacts/${artId}/download`,
+        created_at: nowSec,
+        updated_at: nowSec,
+        meta: { report_id: repId },
+      };
+      state.artifacts.unshift(art);
+      created = {
+        id: repId,
+        title: repTitle,
+        dataset_name: dsName,
+        stats: computed.stats,
+        ai_narrative: computed.ai_narrative,
+        desensitize_summary: computed.desensitize_summary,
+        teacher_reviewed: false,
+        teacher_note: String(body.teacher_note || ''),
+        artifact_id: artId,
+      };
+      state.analytics_reports.unshift(created);
+      persistState();
+      callbacks.onResult({ report: cloneJson(created), artifact: cloneJson(art), duration_ms: 300 });
+      return;
+    }
+    if (reportTpl) {
+      created = cloneJson(reportTpl);
+      created.id = repId;
+      created.title = repTitle;
+      created.dataset_name = dsName;
+      if (body.teacher_note !== undefined) created.teacher_note = String(body.teacher_note);
+      state.analytics_reports.unshift(created);
+      persistState();
+      callbacks.onResult({ report: cloneJson(created), duration_ms: 300 });
+      return;
+    }
   }
 
   if (path === '/api/mindmap/generate') {
@@ -6145,7 +6689,13 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
             | { title?: string; subject?: string; grade_level?: string; content?: Record<string, unknown> }
             | undefined;
           const c = (les?.content || {}) as Record<string, unknown>;
-          const stages = Array.isArray(c.teaching_stages) ? (c.teaching_stages as Record<string, unknown>[]) : [];
+          const steps = Array.isArray(c.teaching_steps)
+            ? (c.teaching_steps as Record<string, unknown>[])
+            : Array.isArray(c.teaching_stages)
+            ? (c.teaching_stages as Record<string, unknown>[])
+            : [];
+          const exList = Array.isArray(c.exercises) ? (c.exercises as Record<string, unknown>[]) : [];
+          const bbText = String(c.blackboard_design || c.board_layout || '').trim();
           const lines = [
             `# ${String(c.title || les?.title || art.title || '标准教案')}`,
             '',
@@ -6154,13 +6704,19 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
             c.difficult_points ? `- **教学难点**：${String(c.difficult_points)}` : '',
             '',
             '## 教学过程',
-            ...stages.map(
+            ...steps.map(
               (st, idx) =>
-                `### ${idx + 1}. ${String(st.stage || '环节')}（${String(st.duration_min || '')} 分钟）\n- 教师活动：${String(st.teacher_activity || '')}\n- 学生活动：${String(st.student_activity || '')}\n- 设计意图：${String(st.design_intent || '')}`
+                `### ${idx + 1}. ${String(st.phase || st.stage || '环节')}（${String(st.duration || st.duration_min || '')}）\n- 教师活动：${String(st.teacher_activity || '')}\n- 学生活动：${String(st.student_activity || '')}\n- 设计意图：${String(st.design_intent || '')}`
             ),
             '',
-            c.board_layout ? `## 板书设计\n${String(c.board_layout)}\n` : '',
-            c.homework ? `## 分层作业\n${String(c.homework)}\n` : '',
+            bbText ? `## 板书设计\n${bbText}\n` : '',
+            exList.length
+              ? `## 随堂分层练习\n${exList
+                  .map((ex, idx) => `${idx + 1}. 【${String(ex.tier || '练习')}】${String(ex.question || '')}\n   - 解析：${String(ex.solution || '')}`)
+                  .join('\n')}\n`
+              : c.homework
+              ? `## 分层作业\n${String(c.homework)}\n`
+              : '',
           ].filter(Boolean);
           content = lines.join('\n');
         } else if (art.category === 'docx_analytics') {
@@ -6175,15 +6731,19 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
               }
             | undefined;
           const st = (rep?.stats || {}) as Record<string, unknown>;
+          const sumObj = (st.summary || {}) as Record<string, unknown>;
           const nar = (rep?.ai_narrative || {}) as Record<string, unknown>;
+          const interventions = Array.isArray(nar.teaching_interventions) ? (nar.teaching_interventions as string[]) : [];
           content = [
             `# ${rep?.title || art.title || '学情诊断报告'}`,
             '',
             `- **教师复核状态**：${rep?.teacher_reviewed ? '已人工复核签章' : '待教师复核'}`,
             rep?.teacher_note ? `- **教师复核批注**：${rep.teacher_note}` : '',
-            `- **核心指标**：人数 ${String(st.student_count ?? '-')}｜均分 ${String(st.mean ?? '-')}｜中位数 ${String(st.median ?? '-')}｜标准差 ${String(st.std_dev ?? '-')}`,
+            `- **核心指标**：人数 ${String(st.student_count ?? '-')}｜均分 ${String(sumObj.mean ?? st.mean ?? '-')}｜中位数 ${String(sumObj.median ?? st.median ?? '-')}｜标准差 ${String(sumObj.std ?? st.std_dev ?? '-')}｜及格率 ${String(sumObj.pass_rate ?? '-')}%`,
             '',
-            `## 整体学情综述\n${String(nar.executive_summary || '')}`,
+            `## 整体学情判断\n${String(nar.overall_diagnosis || nar.executive_summary || '')}`,
+            nar.weakness_attribution ? `\n## 薄弱环节归因\n${String(nar.weakness_attribution)}` : '',
+            interventions.length ? `\n## 分层干预建议\n${interventions.map((t, i) => `${i + 1}. ${t}`).join('\n')}` : '',
             '',
           ]
             .filter(Boolean)

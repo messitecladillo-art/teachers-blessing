@@ -11,6 +11,7 @@ import {
   IconDownloadBox,
   IconExamPaper,
   IconEyePreview,
+  IconLessonDoc,
   IconShieldLock,
   IconSlideDeck,
   IconTeacherSign,
@@ -23,6 +24,14 @@ interface AnalyticsWorkspaceProps {
   onConsumeExternalReport?: () => void;
   onArtifactsChanged: () => void;
   onExportAnalyticsToPpt: (
+    title: string,
+    subject: string,
+    grade: string,
+    material: string,
+    domain?: string,
+    branch?: string
+  ) => void;
+  onExportAnalyticsToLesson?: (
     title: string,
     subject: string,
     grade: string,
@@ -137,6 +146,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   onConsumeExternalReport,
   onArtifactsChanged,
   onExportAnalyticsToPpt,
+  onExportAnalyticsToLesson,
   onCreateRemediationQuiz,
   onOpenLinkedItem,
 }) => {
@@ -279,19 +289,57 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     }
   };
 
+  const [parsingSheet, setParsingSheet] = useState(false);
+
+  const fileToBase64 = async (f: File): Promise<string> => {
+    const buf = await f.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const chunkSize = 8192;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const sub = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
+      binary += String.fromCharCode(...sub);
+    }
+    return window.btoa(binary);
+  };
+
   const ingestCsvFile = async (f: File) => {
     setErrorMsg('');
+    if (/\.xls$/i.test(f.name)) {
+      setErrorMsg('暂不支持旧版 .xls 格式，请在表格软件中另存为 .xlsx 电子表格后重新导入');
+      return;
+    }
+    if (f.size > 8 * 1024 * 1024) {
+      setErrorMsg('单个成绩表格请控制在 8MB 以内');
+      return;
+    }
+    setParsingSheet(true);
     try {
-      const text = await f.text();
-      setDatasetName(f.name);
-      setCsvText(text);
+      const content_b64 = await fileToBase64(f);
+      const parsed = await apiJson<{ dataset_name: string; csv_text: string; row_count: number }>(
+        '/api/analytics/parse-sheet',
+        {
+          method: 'POST',
+          body: JSON.stringify({ filename: f.name, content_b64 }),
+        }
+      );
+      const resolvedName = parsed.dataset_name || f.name;
+      const resolvedCsv = parsed.csv_text;
+      const importedRows = parsed.row_count;
+      setDatasetName(resolvedName);
+      setCsvText(resolvedCsv);
       const pv = await apiJson<DesensPreview>('/api/analytics/desensitize-preview', {
         method: 'POST',
-        body: JSON.stringify({ csv_text: text }),
+        body: JSON.stringify({ csv_text: resolvedCsv }),
       });
       setPreview(pv);
+      if (importedRows > 0) {
+        setToastMsg(`已导入表格《${resolvedName}》（共 ${importedRows} 名学生记录），并自动完成匿名处理。`);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '读取成绩表格并执行脱敏预览失败');
+    } finally {
+      setParsingSheet(false);
     }
   };
 
@@ -657,16 +705,22 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               <button type="button" className="preset-chip" onClick={handleLoadSample}>
                 载入 48 人示范成绩单
               </button>
-              <label className="preset-chip" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <IconUploadCloud size={12} /> 上传成绩表格
+              <label
+                className="preset-chip"
+                style={{ cursor: parsingSheet ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                data-testid="analytics-sheet-dropzone"
+              >
+                <IconUploadCloud size={12} /> {parsingSheet ? '正在解析表格…' : '上传成绩表格 (.xlsx)'}
                 <input
                   type="file"
                   hidden
-                  accept=".csv,.txt"
+                  disabled={parsingSheet}
+                  accept=".xlsx,.csv,.tsv,.txt"
                   onClick={(e) => {
                     (e.currentTarget as HTMLInputElement).value = '';
                   }}
                   onChange={handleCsvUpload}
+                  data-testid="analytics-sheet-file-input"
                 />
               </label>
             </div>
@@ -728,8 +782,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               }}
               placeholder={
                 draggingCsv
-                  ? '松开鼠标即可导入成绩表并自动执行匿名处理…'
-                  : '可直接从表格软件复制粘贴或拖入成绩单文件（系统会自动隐去姓名、学号与手机号）…'
+                  ? '松开鼠标即可导入电子表格并自动执行匿名处理…'
+                  : '可直接从表格软件复制粘贴，或拖入 .xlsx 电子表格文件（系统会自动隐去姓名、学号与手机号）…'
               }
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
@@ -1027,6 +1081,35 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                       ? '正在生成讲评与巩固包…'
                       : '一键生成讲评与巩固包（巩固卷 + 讲评课件 + 复习计划）'}
                   </button>
+                  {onExportAnalyticsToLesson && (
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      disabled={savingReview}
+                      onClick={async () => {
+                        if (isReviewDirty) {
+                          if (savingReview) return;
+                          const ok = await handleSaveReview();
+                          if (!ok) return;
+                        }
+                        const inferred = inferReportSubjectAndGrade(
+                          activeReport.title,
+                          activeReport.dataset_name || datasetName
+                        );
+                        onExportAnalyticsToLesson(
+                          `${activeReport.title}·讲评教案`,
+                          inferred.subject,
+                          inferred.gradeLevel,
+                          formatAnalyticsForPpt(activeReport),
+                          inferred.domain,
+                          inferred.branch
+                        );
+                      }}
+                      data-testid="btn-analytics-to-lesson"
+                    >
+                      <IconLessonDoc size={13} color="var(--accent)" /> 生成讲评教案
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-surface btn-sm"

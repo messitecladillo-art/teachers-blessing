@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import csv
+import io
 import json
+import re
 import time
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -47,6 +54,11 @@ class DesensitizePreviewReq(BaseModel):
     csv_text: str
 
 
+class ParseSheetReq(BaseModel):
+    filename: str = "成绩表格.xlsx"
+    content_b64: str
+
+
 class AnalyzeReq(BaseModel):
     title: str = "单元测验学情诊断分析报告"
     dataset_name: str = "成绩单"
@@ -81,6 +93,215 @@ async def list_analytics_reports() -> dict[str, Any]:
         d["teacher_reviewed"] = bool(d["teacher_reviewed"])
         reports.append(d)
     return {"ok": True, "reports": reports}
+
+
+def _col_letters_to_index(cell_ref: str) -> int | None:
+    m = re.match(r"^([A-Za-z]+)", (cell_ref or "").strip())
+    if not m:
+        return None
+    idx = 0
+    for ch in m.group(1).upper():
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _extract_si_text(elem: ET.Element) -> str:
+    parts: list[str] = []
+    for child in elem:
+        local = child.tag.rsplit("}", 1)[-1]
+        if local == "rPh":
+            continue
+        if local == "t":
+            parts.append(child.text or "")
+        elif local == "r":
+            for sub in child:
+                if sub.tag.rsplit("}", 1)[-1] == "t":
+                    parts.append(sub.text or "")
+    return "".join(parts)
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member_name: str, max_bytes: int) -> bytes:
+    with zf.open(member_name) as fp:
+        chunk = fp.read(max_bytes + 1)
+    if len(chunk) > max_bytes:
+        raise ValueError("表格内容体积超出安全限制")
+    return chunk
+
+
+def _parse_xlsx_bytes_to_csv(raw_bytes: bytes) -> tuple[str, int]:
+    max_uncompressed = 24 * 1024 * 1024
+    if raw_bytes[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise ValueError("该表格已设置打开密码或为旧版格式，请另存为未加密的 .xlsx 电子表格后导入")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw_bytes))
+    except Exception as exc:
+        raise ValueError("无法读取该表格文件，请确认文件未损坏且未设置打开密码") from exc
+
+    with zf:
+        names = set(zf.namelist())
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            ss_root = ET.fromstring(_read_zip_member_bounded(zf, "xl/sharedStrings.xml", max_uncompressed))
+            for si in ss_root:
+                if si.tag.rsplit("}", 1)[-1] == "si":
+                    shared_strings.append(_extract_si_text(si))
+
+        sheet_path = ""
+        if "xl/workbook.xml" in names and "xl/_rels/workbook.xml.rels" in names:
+            try:
+                wb_root = ET.fromstring(_read_zip_member_bounded(zf, "xl/workbook.xml", 2 * 1024 * 1024))
+                rels_root = ET.fromstring(_read_zip_member_bounded(zf, "xl/_rels/workbook.xml.rels", 2 * 1024 * 1024))
+                rel_map: dict[str, str] = {}
+                for rel in rels_root:
+                    rid = rel.attrib.get("Id")
+                    target = rel.attrib.get("Target", "")
+                    if rid and target:
+                        norm = target.lstrip("/")
+                        if not norm.startswith("xl/"):
+                            norm = str(PurePosixPath("xl") / norm)
+                        rel_map[rid] = norm
+                for el in wb_root.iter():
+                    if el.tag.rsplit("}", 1)[-1] == "sheet":
+                        for attr_k, attr_v in el.attrib.items():
+                            if attr_k.endswith("id") and attr_v in rel_map and rel_map[attr_v] in names:
+                                sheet_path = rel_map[attr_v]
+                                break
+                        if sheet_path:
+                            break
+            except Exception:
+                sheet_path = ""
+
+        if not sheet_path:
+            candidates = sorted(n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            if not candidates:
+                raise ValueError("表格中未找到有效的工作表数据")
+            sheet_path = candidates[0]
+
+        ws_root = ET.fromstring(_read_zip_member_bounded(zf, sheet_path, max_uncompressed))
+
+    rows_out: list[list[str]] = []
+    max_cols = 0
+    for row_el in ws_root.iter():
+        if row_el.tag.rsplit("}", 1)[-1] != "row":
+            continue
+        row_cells: dict[int, str] = {}
+        cursor_col = 0
+        for c_el in row_el:
+            if c_el.tag.rsplit("}", 1)[-1] != "c":
+                continue
+            ref_idx = _col_letters_to_index(c_el.attrib.get("r", ""))
+            col_idx = ref_idx if ref_idx is not None else cursor_col
+            cursor_col = col_idx + 1
+            c_type = c_el.attrib.get("t", "")
+            val_str = ""
+            if c_type == "inlineStr":
+                for sub in c_el:
+                    if sub.tag.rsplit("}", 1)[-1] == "is":
+                        val_str = _extract_si_text(sub)
+                        break
+            else:
+                v_text = ""
+                for sub in c_el:
+                    if sub.tag.rsplit("}", 1)[-1] == "v" and sub.text is not None:
+                        v_text = sub.text
+                        break
+                if c_type == "s":
+                    if v_text.strip().isdigit():
+                        s_idx = int(v_text.strip())
+                        if 0 <= s_idx < len(shared_strings):
+                            val_str = shared_strings[s_idx]
+                elif c_type == "b":
+                    val_str = "TRUE" if v_text.strip() == "1" else "FALSE"
+                elif c_type == "e":
+                    val_str = ""
+                else:
+                    raw_v = v_text.strip()
+                    if re.fullmatch(r"-?\d+\.0+", raw_v):
+                        val_str = raw_v.split(".", 1)[0]
+                    else:
+                        val_str = raw_v
+            row_cells[col_idx] = val_str.replace("\r\n", " ").replace("\n", " ").strip()
+
+        if not row_cells:
+            continue
+        last_col = max(row_cells.keys())
+        dense = [row_cells.get(i, "") for i in range(last_col + 1)]
+        while dense and not dense[-1]:
+            dense.pop()
+        if any(cell != "" for cell in dense):
+            rows_out.append(dense)
+            max_cols = max(max_cols, len(dense))
+
+    if len(rows_out) < 2 or max_cols < 2:
+        raise ValueError("成绩表格中未检测到有效的表头与学生得分行")
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    for r in rows_out:
+        padded = r + [""] * (max_cols - len(r))
+        writer.writerow(padded)
+    return buf.getvalue().strip(), len(rows_out) - 1
+
+
+def _decode_text_table_to_csv(raw_bytes: bytes) -> tuple[str, int]:
+    text = ""
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            text = raw_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not text.strip():
+        raise ValueError("表格文件内容为空")
+    first_line = text.strip().splitlines()[0]
+    delimiter = "\t" if ("\t" in first_line and "," not in first_line) else ","
+    reader = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    clean_rows = [[c.strip() for c in row] for row in reader if any(c.strip() for c in row)]
+    if len(clean_rows) < 2:
+        raise ValueError("成绩表格中未检测到有效的表头与学生得分行")
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    for r in clean_rows:
+        writer.writerow(r)
+    return buf.getvalue().strip(), len(clean_rows) - 1
+
+
+@router.post("/parse-sheet")
+async def parse_uploaded_score_sheet(req: ParseSheetReq) -> dict[str, Any]:
+    fname = (req.filename or "成绩表格").strip()
+    if fname.lower().endswith(".xls"):
+        raise HTTPException(status_code=400, detail="暂不支持旧版 .xls 格式，请另存为 .xlsx 电子表格后导入")
+    b64_str = (req.content_b64 or "").strip()
+    if "," in b64_str and b64_str.lower().startswith("data:"):
+        b64_str = b64_str.split(",", 1)[1]
+    try:
+        raw_bytes = base64.b64decode(b64_str, validate=False)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="表格文件内容读取失败") from exc
+
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="上传的表格文件为空")
+    if len(raw_bytes) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="单个成绩表格请控制在 8MB 以内")
+
+    try:
+        is_zip = raw_bytes[:4] == b"PK\x03\x04" or fname.lower().endswith(".xlsx")
+        if is_zip:
+            csv_text, row_count = _parse_xlsx_bytes_to_csv(raw_bytes)
+        else:
+            csv_text, row_count = _decode_text_table_to_csv(raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="无法解析该表格，请确认文件包含完整的表头与成绩数据") from exc
+
+    dataset_stem = re.sub(r"\.[^.]+$", "", fname).strip() or "导入成绩单"
+    return {
+        "ok": True,
+        "dataset_name": dataset_stem,
+        "csv_text": csv_text,
+        "row_count": row_count,
+    }
 
 
 @router.post("/desensitize-preview")

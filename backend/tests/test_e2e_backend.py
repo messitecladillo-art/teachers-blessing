@@ -1544,6 +1544,102 @@ def test_v88_ppt_slide_structure_and_mindmap_delete() -> None:
         assert len(st_restore.json()["slides"]) == orig_len
 
 
+def test_v89_xlsx_sheet_parser() -> None:
+    import base64
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="5" uniqueCount="5">'
+            "<si><t>姓名</t></si>"
+            "<si><t>学号</t></si>"
+            "<si><t>导数定义</t></si>"
+            "<si><t>极值判别</t></si>"
+            "<si><t>林知夏</t><rPh><t>LIN</t></rPh></si>"
+            "</sst>",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<sheetData>"
+            '<row r="1">'
+            '<c r="A1" t="s"><v>0</v></c>'
+            '<c r="B1" t="s"><v>1</v></c>'
+            '<c r="C1" t="s"><v>2</v></c>'
+            '<c r="D1" t="s"><v>3</v></c>'
+            '<c r="E1" t="inlineStr"><is><t>总分</t></is></c>'
+            "</row>"
+            '<row r="2">'
+            '<c r="A2" t="s"><v>4</v></c>'
+            '<c r="B2" t="inlineStr"><is><t>20260101</t></is></c>'
+            '<c r="C2"><v>42.0</v></c>'
+            '<c r="D2"><v>45.5</v></c>'
+            '<c r="E2"><v>87.5</v></c>'
+            "</row>"
+            '<row r="3">'
+            '<c r="A3" t="inlineStr"><is><t>周予安</t></is></c>'
+            '<c r="B3" t="inlineStr"><is><t>20260102</t></is></c>'
+            '<c r="C3"><v>35</v></c>'
+            '<c r="D3"><v>38</v></c>'
+            '<c r="E3"><v>73</v></c>'
+            "</row>"
+            "</sheetData>"
+            "</worksheet>",
+        )
+
+    xlsx_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/analytics/parse-sheet",
+            json={"filename": "高二一班导数小测.xlsx", "content_b64": xlsx_b64},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ok"] is True
+        assert data["dataset_name"] == "高二一班导数小测"
+        assert data["row_count"] == 2
+        lines = data["csv_text"].splitlines()
+        assert lines[0] == "姓名,学号,导数定义,极值判别,总分"
+        assert lines[1] == "林知夏,20260101,42,45.5,87.5"
+        assert lines[2] == "周予安,20260102,35,38,73"
+
+        # Verify parsed CSV flows cleanly into local PII desensitization
+        pv = client.post("/api/analytics/desensitize-preview", json={"csv_text": data["csv_text"]})
+        assert pv.status_code == 200
+        assert pv.json()["student_count"] == 2
+        assert pv.json()["redacted_fields_count"] >= 2
+
+        # Legacy .xls & encrypted OLE2 .xlsx & GB18030 .csv checks
+        xls_bad = client.post(
+            "/api/analytics/parse-sheet",
+            json={"filename": "旧版成绩.xls", "content_b64": xlsx_b64},
+        )
+        assert xls_bad.status_code == 400
+
+        ole2_b64 = base64.b64encode(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64).decode("ascii")
+        enc_bad = client.post(
+            "/api/analytics/parse-sheet",
+            json={"filename": "加密成绩单.xlsx", "content_b64": ole2_b64},
+        )
+        assert enc_bad.status_code == 400
+
+        gbk_bytes = "姓名,学号,总分\r\n陈默,20260109,91\r\n".encode("gb18030")
+        gbk_resp = client.post(
+            "/api/analytics/parse-sheet",
+            json={"filename": "导出的成绩单.csv", "content_b64": base64.b64encode(gbk_bytes).decode("ascii")},
+        )
+        assert gbk_resp.status_code == 200
+        assert gbk_resp.json()["csv_text"].splitlines()[0] == "姓名,学号,总分"
+        assert gbk_resp.json()["row_count"] == 1
+
+
+
 
 
 

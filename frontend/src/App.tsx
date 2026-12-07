@@ -540,7 +540,11 @@ export const App: React.FC = () => {
       exam: 'tool_exam',
       analytics: 'tool_analytics',
     };
-    navigateTo(mapTab[payload.target_tab]);
+    const nextRoute = mapTab[payload.target_tab];
+    if (route !== nextRoute) {
+      setPrevRoute(route);
+    }
+    setRoute(nextRoute);
   };
 
   const handleOpenLinkedItem = async (item: AgentLinkedItem, openMode?: 'take' | 'view') => {
@@ -1215,6 +1219,29 @@ export const App: React.FC = () => {
                 onGeneratePptFromLesson={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
                 }
+                onVerifyExerciseInTutor={(subj, grade, prompt) => {
+                  setExternalTutorPrompt({ subject: subj, grade, question: prompt });
+                  setTutorTab('solve');
+                  setPrevRoute('tool_lesson');
+                  setRoute('tool_tutor');
+                }}
+                onCreateQuizFromExercises={async (topics = []) => {
+                  const res = await apiJson<{ exam_record?: { id: string }; exam_id?: string }>(
+                    '/api/agent/memory/remediation-quiz',
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ weak_topics: topics, topics, count: 4 }),
+                    }
+                  );
+                  const examId = res.exam_record?.id || res.exam_id;
+                  if (examId) {
+                    setExternalExamId(examId);
+                    setExternalExamView('teacher');
+                    setPrevRoute('tool_lesson');
+                    setRoute('tool_exam');
+                    refreshStudioAndCourses();
+                  }
+                }}
               />
             )}
 
@@ -1265,6 +1292,18 @@ export const App: React.FC = () => {
                 onOpenLinkedItem={handleOpenLinkedItem}
                 onExportAnalyticsToPpt={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
+                }
+                onExportAnalyticsToLesson={(title, subject, grade, material, domain, branch) =>
+                  handleTransferToTeach({
+                    title,
+                    subject,
+                    grade_level: grade,
+                    domain,
+                    branch,
+                    lesson_type: '专题复习与讲评课',
+                    context_summary: material,
+                    target_tab: 'lesson',
+                  })
                 }
                 onCreateRemediationQuiz={async (weakTopics = []) => {
                   try {

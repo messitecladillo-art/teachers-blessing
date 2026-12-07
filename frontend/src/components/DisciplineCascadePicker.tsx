@@ -91,6 +91,14 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
   };
 
   const summaryText = `${activeBranchObj?.name || branch || activeDomain?.short_name || subject} · ${gradeLevel || '全学段'}`;
+  const activeBranchName = activeBranchObj?.name || branch || activeDomain?.name || '';
+  const recommendedSubject =
+    activeDomain?.id === 'interdisciplinary'
+      ? activeBranchName && activeBranchName !== activeDomain.name
+        ? `跨学科 · ${activeBranchName}`
+        : '跨学科主题学习'
+      : `${activeDomain?.short_name || ''} · ${activeBranchName}`.replace(/^\s*·\s*|\s*·\s*$/g, '');
+  const isSubjectCustom = Boolean(recommendedSubject && subject.trim() && subject.trim() !== recommendedSubject);
 
   return (
     <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -186,29 +194,100 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
               </div>
             </div>
 
-            {activeDomain?.default_grades && activeDomain.default_grades.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>常用学段：</span>
-                {activeDomain.default_grades.map((g) => (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                <label className="field-label" style={{ margin: 0 }}>学科显示名称</label>
+                {isSubjectCustom && (
                   <button
-                    key={g}
                     type="button"
-                    className={`hk-chip-btn ${gradeLevel === g ? 'active' : ''}`}
-                    style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                    className="btn btn-ghost btn-sm"
+                    style={{ height: 20, padding: '0 6px', fontSize: 11, color: 'var(--accent)' }}
                     onClick={() =>
                       onChange({
                         domainId: activeDomain.id,
                         domainName: activeDomain.name,
                         branch: activeBranchObj?.name || branch,
-                        subject,
-                        gradeLevel: g,
+                        subject: recommendedSubject,
+                        gradeLevel,
                       })
                     }
-                    data-testid={`cascade-grade-chip-${g}`}
+                    data-testid="cascade-reset-subject-btn"
                   >
-                    {g}
+                    恢复推荐名称
                   </button>
-                ))}
+                )}
+              </div>
+              <input
+                className="input"
+                value={subject}
+                onChange={(e) =>
+                  onChange({
+                    domainId: activeDomain.id,
+                    domainName: activeDomain.name,
+                    branch: activeBranchObj?.name || branch,
+                    subject: e.target.value,
+                    gradeLevel,
+                  })
+                }
+                placeholder={recommendedSubject || '输入学科名称…'}
+                data-testid="cascade-subject-input"
+              />
+            </div>
+
+            {activeDomain?.default_grades && activeDomain.default_grades.length > 0 && (
+              <div
+                role="radiogroup"
+                aria-label="常用学段"
+                style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                  const grades = activeDomain.default_grades;
+                  if (!grades.length) return;
+                  e.preventDefault();
+                  const curIdx = Math.max(0, grades.indexOf(gradeLevel));
+                  const nextG = grades[(curIdx + (e.key === 'ArrowRight' ? 1 : grades.length - 1)) % grades.length];
+                  onChange({
+                    domainId: activeDomain.id,
+                    domainName: activeDomain.name,
+                    branch: activeBranchObj?.name || branch,
+                    subject,
+                    gradeLevel: nextG,
+                  });
+                  const container = e.currentTarget;
+                  window.requestAnimationFrame(() => {
+                    container.querySelector<HTMLButtonElement>(`[data-grade-chip="${nextG}"]`)?.focus();
+                  });
+                }}
+              >
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>常用学段：</span>
+                {activeDomain.default_grades.map((g, gIdx) => {
+                  const isActiveGrade = gradeLevel === g;
+                  const isTabStop = isActiveGrade || (!activeDomain.default_grades.includes(gradeLevel) && gIdx === 0);
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      role="radio"
+                      aria-checked={isActiveGrade}
+                      tabIndex={isTabStop ? 0 : -1}
+                      data-grade-chip={g}
+                      className={`hk-chip-btn ${isActiveGrade ? 'active' : ''}`}
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      onClick={() =>
+                        onChange({
+                          domainId: activeDomain.id,
+                          domainName: activeDomain.name,
+                          branch: activeBranchObj?.name || branch,
+                          subject,
+                          gradeLevel: g,
+                        })
+                      }
+                      data-testid={`cascade-grade-chip-${g}`}
+                    >
+                      {g}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

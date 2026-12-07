@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BoardBlock } from '../types';
 import { useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 import { IconCloseX } from './EduIcons';
 import { MathText } from './MathText';
 
@@ -208,7 +209,9 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const hasPreviewContent = Boolean(heading.trim() || lines.length > 0 || highlightNote.trim());
+  const hasPreviewContent = Boolean(
+    heading.trim() || lines.length > 0 || highlightNote.trim() || visualExpr.trim()
+  );
   const activeTypeMeta = BLOCK_TYPE_OPTS.find((o) => o.id === blockType) || BLOCK_TYPE_OPTS[0];
 
   const insertMathSnippet = (snippet: string, cursorOffset: number) => {
@@ -431,7 +434,31 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
           </div>
 
           <div>
-            <label className="field-label">口语讲解稿 / 字幕脚本（留空则自动根据板书生成自然汉语）</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 5 }}>
+              <label className="field-label" style={{ margin: 0 }}>
+                口语讲解稿 / 字幕脚本（留空则自动根据板书生成自然汉语）
+              </label>
+              <button
+                type="button"
+                className="hk-chip-btn"
+                style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                disabled={!heading.trim() && lines.length === 0 && !highlightNote.trim()}
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  const draftSource = [
+                    heading.trim(),
+                    ...lines,
+                    highlightNote.trim() ? `特别注意：${highlightNote.trim()}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join('。');
+                  setNarration(latexToSpokenZh(draftSource));
+                }}
+                data-testid="wb-editor-autofill-narration"
+              >
+                一键生成口播初稿
+              </button>
+            </div>
             <textarea
               className="textarea"
               rows={2}
@@ -441,6 +468,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
                 setNarration(e.target.value);
               }}
               placeholder="用于「开始讲课」同步口播与底部字幕…"
+              data-testid="wb-editor-narration"
             />
           </div>
 
@@ -489,6 +517,11 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
               {highlightNote.trim() && (
                 <div style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 600, marginTop: 2 }}>
                   ★ 重点提醒：<MathText inline text={highlightNote.trim()} />
+                </div>
+              )}
+              {visualExpr.trim() && (
+                <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>
+                  📈 关联图像：<span className="mono-num">{visualExpr.trim()}</span>
                 </div>
               )}
             </div>

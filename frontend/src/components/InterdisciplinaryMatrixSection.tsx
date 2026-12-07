@@ -39,6 +39,7 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
   const [activeDomainId, setActiveDomainId] = useState<string>('featured');
   const [activeBranch, setActiveBranch] = useState<string>('全部');
   const [searchQ, setSearchQ] = useState<string>('');
+  const [showAllMatches, setShowAllMatches] = useState<boolean>(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [buildingMapId, setBuildingMapId] = useState<string>('');
   const [errToast, setErrToast] = useState<string>('');
@@ -51,24 +52,28 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
     [domains, activeDomainId]
   );
 
-  const displayedTopics = useMemo(() => {
+  const allSearchMatches = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    if (q) {
-      return topics
-        .filter((t) => {
-          const hay = [
-            t.title,
-            t.subject,
-            t.domain_name || '',
-            t.branch || '',
-            ...(t.keywords || []),
-            ...(t.interdisciplinary_links || []).map((l) => `${l.domain} ${l.title}`),
-          ]
-            .join(' ')
-            .toLowerCase();
-          return hay.includes(q);
-        })
-        .slice(0, 8);
+    if (!q) return [];
+    return topics.filter((t) => {
+      const hay = [
+        t.title,
+        t.subject,
+        t.domain_name || '',
+        t.branch || '',
+        ...(t.intuition_models || []).map((m) => `${m.name} ${m.desc}`),
+        ...(t.keywords || []),
+        ...(t.interdisciplinary_links || []).map((l) => `${l.domain} ${l.title}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [topics, searchQ]);
+
+  const displayedTopics = useMemo(() => {
+    if (searchQ.trim()) {
+      return showAllMatches ? allSearchMatches : allSearchMatches.slice(0, 8);
     }
 
     if (activeDomainId === 'featured') {
@@ -90,7 +95,7 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
       if (activeBranch !== '全部' && t.branch !== activeBranch) return false;
       return true;
     });
-  }, [topics, activeDomainId, activeBranch, searchQ]);
+  }, [topics, activeDomainId, activeBranch, searchQ, showAllMatches, allSearchMatches]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -116,11 +121,15 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
               className="input"
               style={{ width: 200, padding: '5px 28px 5px 10px', fontSize: 12 }}
               value={searchQ}
-              onChange={(e) => setSearchQ(e.target.value)}
+              onChange={(e) => {
+                setSearchQ(e.target.value);
+                setShowAllMatches(false);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' && searchQ && !e.nativeEvent.isComposing) {
                   e.stopPropagation();
                   setSearchQ('');
+                  setShowAllMatches(false);
                 }
               }}
               placeholder="搜索专题、公式或概念…"
@@ -131,7 +140,10 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                 type="button"
                 className="hk-input-clear-btn"
                 aria-label="清空搜索词"
-                onClick={() => setSearchQ('')}
+                onClick={() => {
+                  setSearchQ('');
+                  setShowAllMatches(false);
+                }}
               >
                 ×
               </button>
@@ -282,16 +294,70 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
         </div>
       )}
 
+      {searchQ.trim() && allSearchMatches.length > 0 && (
+        <div
+          className="hk-stage-swap"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 10,
+            fontSize: 12,
+            color: 'var(--ink-secondary)',
+          }}
+          data-testid="matrix-search-summary"
+        >
+          <span className="tabular-nums">
+            找到 <strong>{allSearchMatches.length}</strong> 个与“{searchQ.trim()}”相关的学科专题
+            {!showAllMatches && allSearchMatches.length > 8 ? '（当前展示前 8 个）' : ''}
+          </span>
+          {allSearchMatches.length > 8 && (
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+              onClick={() => setShowAllMatches((v) => !v)}
+              data-testid="matrix-show-all-matches-btn"
+            >
+              {showAllMatches ? '收起至前 8 个' : `展开全部 ${allSearchMatches.length} 个结果`}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Topics Manuscript Grid */}
       {displayedTopics.length === 0 ? (
         <div className="hk-stage-swap" style={{ padding: '26px 12px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
-          <div style={{ marginBottom: 10 }}>
-            当前细分分支暂无示范卡片，可切换查看同分类下的全部专题。
-          </div>
-          {activeBranch !== '全部' && (
-            <button type="button" className="btn btn-surface btn-sm" onClick={() => setActiveBranch('全部')}>
-              查看全部分支专题
-            </button>
+          {searchQ.trim() ? (
+            <>
+              <div style={{ marginBottom: 10 }}>
+                未找到包含“{searchQ.trim()}”的专题，可尝试更换关键词或浏览上方学科分类。
+              </div>
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                onClick={() => {
+                  setSearchQ('');
+                  setShowAllMatches(false);
+                }}
+                data-testid="matrix-clear-empty-search-btn"
+              >
+                清空搜索
+              </button>
+            </>
+          ) : (
+            <>
+              <div style={{ marginBottom: 10 }}>
+                当前细分分支暂无示范卡片，可切换查看同分类下的全部专题。
+              </div>
+              {activeBranch !== '全部' && (
+                <button type="button" className="btn btn-surface btn-sm" onClick={() => setActiveBranch('全部')}>
+                  查看全部分支专题
+                </button>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -320,15 +386,33 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                     <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
                       <span className="stamp-badge stamp-accent">{ft.domain_name || ft.subject}</span>
                       {ft.branch && (
-                        <span className="stamp-badge stamp-neutral" style={{ fontSize: 11 }}>{ft.branch}</span>
+                        <span className="stamp-badge stamp-neutral" style={{ fontSize: 11 }}>
+                          <MathText inline text={ft.branch} highlightQuery={searchQ} />
+                        </span>
                       )}
                     </div>
                     <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{ft.grade_level}</span>
                   </div>
 
-                  <div className="serif-heading" style={{ fontWeight: 600, fontSize: 15, lineHeight: 1.4 }}>
+                  <button
+                    type="button"
+                    onClick={() => toggleExpand(ft.id)}
+                    aria-expanded={isExpanded}
+                    className="serif-heading"
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      padding: 0,
+                      textAlign: 'left',
+                      fontWeight: 600,
+                      fontSize: 15,
+                      lineHeight: 1.4,
+                      cursor: 'pointer',
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
                     <MathText inline text={ft.title} highlightQuery={searchQ} />
-                  </div>
+                  </button>
 
                   {ft.core_formula_latex && (
                     <div style={{ padding: '5px 8px', background: 'var(--bg-subtle)', borderLeft: '2px solid var(--border-strong)', fontSize: 12, color: 'var(--ink-primary)' }}>
@@ -337,9 +421,14 @@ export const InterdisciplinaryMatrixSection: React.FC<InterdisciplinaryMatrixSec
                   )}
 
                   <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.58 }}>
-                    <strong>{ft.intuition_models[0]?.name}：</strong>
-                    {ft.intuition_models[0]?.desc.slice(0, 92)}
-                    {(ft.intuition_models[0]?.desc?.length || 0) > 92 ? '…' : ''}
+                    <strong>
+                      <MathText inline text={ft.intuition_models[0]?.name || ''} highlightQuery={searchQ} />：
+                    </strong>
+                    <MathText
+                      inline
+                      text={`${ft.intuition_models[0]?.desc.slice(0, 92) || ''}${(ft.intuition_models[0]?.desc?.length || 0) > 92 ? '…' : ''}`}
+                      highlightQuery={searchQ}
+                    />
                   </div>
 
                   {links.length > 0 && (
