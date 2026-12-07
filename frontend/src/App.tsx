@@ -1094,6 +1094,10 @@ export const App: React.FC = () => {
                 externalMindmap={externalMindmap}
                 onConsumeExternalMindmap={() => setExternalMindmap(null)}
                 onOpenPedagogyVault={() => setPedagogyOpen(true)}
+                onOpenCalendar={() => {
+                  setPrevRoute('tool_tutor');
+                  setRoute('calendar');
+                }}
                 onStartRemediationExam={(examId) => {
                   setExternalExamId(examId);
                   setExternalExamView('take');

@@ -1,10 +1,39 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useAnimatedPresence } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
 
 export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { mounted, phase } = useAnimatedPresence(open);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const focusedOnOpenRef = useRef(false);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      focusedOnOpenRef.current = false;
+    } else if (!open && wasOpenRef.current) {
+      focusedOnOpenRef.current = false;
+      const returnEl = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !mounted || focusedOnOpenRef.current) return;
+    focusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;
@@ -28,37 +57,37 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v8.2"
+        aria-label="版本更新 · v8.3"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v8.2</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.2 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v8.3</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.3 更新说明</h2>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
+          <button ref={closeBtnRef} type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
           </button>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 四大专项工坊统一编辑体验：教学环节增删调序、就地还原与流转前自动保存</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 白板课堂实时变速换声、单笔橡皮擦与可撤回清空、顶栏上下讲直切</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              教案支持自由新增、上下调序与移除教学环节；教案、课件、试卷、学情四处工坊统一支持未存草稿一键「还原」、档案多时自动浮现搜索框，并在转为课件前自动保存最新修改。
+              讲课途中调节语速或切换讲师音色即刻生效无需重头再来；手写批注新增单笔橡皮擦（快捷键 E）与「撤回清空」防误删保护；逐段模式下点击未展开板书块即可直接揭示，顶栏支持 ‹ / › 一键切换前后讲次。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 课件试讲限时节奏条与提词朗读、在线作答题号跳转与错题聚焦</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 草稿配图点击放大灯箱、变式自测入错题本、掌握星级筛选与日历直达</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              全屏试讲视图新增 10/15/45 分钟课时参考、三档提词字号与讲稿即刻朗读；在线作答新增题号速跳条，交卷后支持一键「仅看错题 (K)」，成绩分析薄弱题支持单点直出专项练习。
+              答疑与白板上传的手写草稿缩略图支持点击高清放大预览；同类梯度变式题作答后支持一键收入错题本，错题本新增「待巩固 / 较熟悉 / 已掌握」星级快筛，7 日复习计划支持一键打开学习日历。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 导图键盘连贯增删节点、画板插入直达查看与 Ctrl+K 讲义章节直开</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 首页建课四阶段实时进度卡、输入框自适应增高与全站深色/触控/打印精修</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              结构导图选中节点即可按 Tab 增子项、Enter 增同级、Del 删除及 Ctrl+滚轮缩放；函数图形插入教案或课件后支持一键「前往查看」，Ctrl+K 点击讲义直接打开章节预览，板书编辑未保存关闭自动提醒防丢。
+              打造课程实时呈现四阶段进度与计时，输入框随行数自然增高并在「+」菜单支持多选个人知识库讲义；全面优化深色模式标签对比度、移动端触控热区、打印讲义纯净排版与减少动态效果适配。
             </div>
           </div>
 

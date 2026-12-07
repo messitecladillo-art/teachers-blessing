@@ -13,6 +13,7 @@ import {
 } from '../types';
 import { MathText } from '../components/MathText';
 import { CopyActionBtn } from '../components/CopyActionBtn';
+import { ImageLightboxModal } from '../components/ImageLightboxModal';
 import { HkIcon, HkMascot } from '../components/HkAssets';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
@@ -125,6 +126,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const foundLecture: CourseLecture | undefined =
     flatLectures.find((l) => l.id === lectureId) || flatLectures[0];
   const currentLectureIdx = foundLecture ? flatLectures.findIndex((l) => l.id === foundLecture.id) : -1;
+  const prevLectureInCourse =
+    currentLectureIdx > 0 ? flatLectures[currentLectureIdx - 1] : null;
   const nextLectureInCourse =
     currentLectureIdx >= 0 && currentLectureIdx + 1 < flatLectures.length
       ? flatLectures[currentLectureIdx + 1]
@@ -190,38 +193,59 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [masteryNoticeSeq, setMasteryNoticeSeq] = useState(0);
   useAutoDismiss(masteryNotice, () => setMasteryNotice(''), 2800, masteryNoticeSeq);
 
-  // Annotations & Laser Pointer
-  const [annotateMode, setAnnotateMode] = useState<'off' | 'draw' | 'laser'>('off');
+  // Annotations, Eraser & Laser Pointer
+  const [annotateMode, setAnnotateMode] = useState<'off' | 'draw' | 'erase' | 'laser'>('off');
   const [penColor, setPenColor] = useState<'#facc15' | '#ef4444' | '#2563eb'>('#facc15');
   const [strokesByPage, setStrokesByPage] = useState<Record<string, SavedStroke[]>>(() => loadSavedStrokes());
-  const [redoStrokesByPage, setRedoStrokesByPage] = useState<Record<string, SavedStroke[]>>({});
+  const [strokeHistoryByPage, setStrokeHistoryByPage] = useState<Record<string, SavedStroke[][]>>({});
+  const [strokeFutureByPage, setStrokeFutureByPage] = useState<Record<string, SavedStroke[][]>>({});
+  const [lastClearedPageKey, setLastClearedPageKey] = useState<string>('');
   const strokesRef = useRef(strokesByPage);
   strokesRef.current = strokesByPage;
-  const redoStrokesRef = useRef(redoStrokesByPage);
-  redoStrokesRef.current = redoStrokesByPage;
+  const historyRef = useRef(strokeHistoryByPage);
+  historyRef.current = strokeHistoryByPage;
+  const futureRef = useRef(strokeFutureByPage);
+  futureRef.current = strokeFutureByPage;
+  const erasingDragSnapshotRef = useRef<SavedStroke[] | null>(null);
+
+  const pushStrokeSnapshot = useCallback((key: string, prevSnapshot: SavedStroke[]) => {
+    const nextHist = [...(historyRef.current[key] || []).slice(-19), prevSnapshot];
+    historyRef.current = { ...historyRef.current, [key]: nextHist };
+    futureRef.current = { ...futureRef.current, [key]: [] };
+    setStrokeHistoryByPage(historyRef.current);
+    setStrokeFutureByPage(futureRef.current);
+  }, []);
 
   const handleUndoStroke = useCallback((key: string) => {
-    const list = strokesRef.current[key] || [];
-    if (!list.length) return;
-    const popped = list[list.length - 1];
-    const nextList = list.slice(0, -1);
-    const nextRedo = [...(redoStrokesRef.current[key] || []), popped];
-    strokesRef.current = { ...strokesRef.current, [key]: nextList };
-    redoStrokesRef.current = { ...redoStrokesRef.current, [key]: nextRedo };
+    const hList = historyRef.current[key] || [];
+    if (!hList.length) return;
+    const prevSnapshot = hList[hList.length - 1];
+    const nextHist = hList.slice(0, -1);
+    const curList = strokesRef.current[key] || [];
+    const nextFut = [...(futureRef.current[key] || []), curList];
+    historyRef.current = { ...historyRef.current, [key]: nextHist };
+    futureRef.current = { ...futureRef.current, [key]: nextFut };
+    strokesRef.current = { ...strokesRef.current, [key]: prevSnapshot };
+    setStrokeHistoryByPage(historyRef.current);
+    setStrokeFutureByPage(futureRef.current);
     setStrokesByPage(strokesRef.current);
-    setRedoStrokesByPage(redoStrokesRef.current);
+    setLastClearedPageKey((cur) => (cur === key ? '' : cur));
   }, []);
 
   const handleRedoStroke = useCallback((key: string) => {
-    const rList = redoStrokesRef.current[key] || [];
-    if (!rList.length) return;
-    const restored = rList[rList.length - 1];
-    const nextRedo = rList.slice(0, -1);
-    const nextList = [...(strokesRef.current[key] || []), restored];
-    redoStrokesRef.current = { ...redoStrokesRef.current, [key]: nextRedo };
-    strokesRef.current = { ...strokesRef.current, [key]: nextList };
-    setRedoStrokesByPage(redoStrokesRef.current);
+    const fList = futureRef.current[key] || [];
+    if (!fList.length) return;
+    const restoredSnapshot = fList[fList.length - 1];
+    const nextFut = fList.slice(0, -1);
+    const curList = strokesRef.current[key] || [];
+    const nextHist = [...(historyRef.current[key] || []).slice(-19), curList];
+    futureRef.current = { ...futureRef.current, [key]: nextFut };
+    historyRef.current = { ...historyRef.current, [key]: nextHist };
+    strokesRef.current = { ...strokesRef.current, [key]: restoredSnapshot };
+    setStrokeFutureByPage(futureRef.current);
+    setStrokeHistoryByPage(historyRef.current);
     setStrokesByPage(strokesRef.current);
+    setLastClearedPageKey((cur) => (cur === key ? '' : cur));
   }, []);
   const [activeStroke, setActiveStroke] = useState<{
     id: string;
@@ -242,6 +266,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     }
   });
   const [wbImages, setWbImages] = useState<string[]>([]);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [isChatImgDrag, setIsChatImgDrag] = useState(false);
   const wbImgInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
@@ -258,6 +283,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const wbAbortRef = useRef<AbortController | null>(null);
   const [confirmDeleteBlockId, setConfirmDeleteBlockId] = useState<string | null>(null);
   const [confirmClearStrokes, setConfirmClearStrokes] = useState(false);
+  useAutoDismiss(confirmDeleteBlockId, () => setConfirmDeleteBlockId(null), 4000);
+  useAutoDismiss(confirmClearStrokes, () => setConfirmClearStrokes(false), 4000);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const liveResizeWidthRef = useRef<number>(drawerWidth);
@@ -274,6 +301,13 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const seededLectureIdRef = useRef<string>('');
   const pendingAutoSpeechRef = useRef<string>('');
+  const activeSpeechSpecRef = useRef<{
+    text: string;
+    onDone?: () => void;
+    keepLecturePlaying?: boolean;
+  } | null>(null);
+  const prevVoiceIdRef = useRef<string>(voiceId);
+  const prevSpeechRateRef = useRef<number>(speechRate);
 
   const pages = foundLecture?.board_pages || [];
   const safePageIdx = Math.min(pageIdx, Math.max(0, pages.length - 1));
@@ -306,6 +340,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   const clearTimersAndAudio = useCallback(() => {
     playTokenRef.current += 1;
+    activeSpeechSpecRef.current = null;
     if (ttsFetchTimerRef.current !== null) {
       window.clearTimeout(ttsFetchTimerRef.current);
       ttsFetchTimerRef.current = null;
@@ -351,15 +386,28 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     }
   }, [strokesByPage]);
 
-  // Prune old laser trail points cleanly while in laser mode
+  // Prune old laser trail points cleanly while in laser mode, and clear transient strokes on mode/page exit
   useEffect(() => {
-    if (annotateMode !== 'laser' || laserTrail.length === 0) return;
+    if (annotateMode !== 'laser') {
+      if (laserTrail.length > 0) setLaserTrail([]);
+      return;
+    }
+    if (laserTrail.length === 0) return;
     const t = window.setTimeout(() => {
       const cutoff = Date.now() - 650;
       setLaserTrail((prev) => prev.filter((pt) => pt.ts >= cutoff));
     }, 90);
     return () => window.clearTimeout(t);
   }, [annotateMode, laserTrail]);
+
+  useEffect(() => {
+    if (annotateMode !== 'draw') {
+      setActiveStroke(null);
+    }
+    if (annotateMode !== 'erase') {
+      erasingDragSnapshotRef.current = null;
+    }
+  }, [annotateMode, safePageIdx]);
 
   // Class timer ticks while lecture is actively playing
   useEffect(() => {
@@ -379,6 +427,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     setPageIdx(0);
     setBoardMode('board');
     setAnnotateMode('off');
+    setActiveStroke(null);
+    setLaserTrail([]);
+    erasingDragSnapshotRef.current = null;
+    setConfirmDeleteBlockId(null);
+    setConfirmClearStrokes(false);
+    setLightboxSrc(null);
     setActiveStepIdx(0);
     setElapsedSec(0);
     setLectureCompletedBar(false);
@@ -546,6 +600,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       }
     ) => {
       clearTimersAndAudio();
+      activeSpeechSpecRef.current = {
+        text: rawText,
+        onDone: options?.onDone,
+        keepLecturePlaying: options?.keepLecturePlaying,
+      };
       if (!options?.keepLecturePlaying) {
         setLecturePlaying(false);
       }
@@ -574,6 +633,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
       const finishNow = () => {
         if (playTokenRef.current !== myToken) return;
+        activeSpeechSpecRef.current = null;
         if (safetyTimerRef.current !== null) {
           window.clearTimeout(safetyTimerRef.current);
           safetyTimerRef.current = null;
@@ -659,7 +719,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           const updateWatchdogFromDuration = () => {
             if (playTokenRef.current !== myToken) return;
             if (Number.isFinite(audio.duration) && audio.duration > 0) {
-              const realMs = Math.round((audio.duration * 1000) / Math.max(0.4, rate)) + 1500;
+              const effectiveRate = audio.playbackRate || rate;
+              const realMs = Math.round((audio.duration * 1000) / Math.max(0.4, effectiveRate)) + 1500;
               scheduleTimer(Math.min(120000, Math.max(3000, realMs)));
             }
           };
@@ -690,6 +751,51 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     },
     [clearTimersAndAudio, speechRate, foundLecture, course.id, voiceId]
   );
+
+  // Real-time speechRate & voiceId synchronization during active playback
+  useEffect(() => {
+    const prevRate = prevSpeechRateRef.current;
+    prevSpeechRateRef.current = speechRate;
+    if (prevRate === speechRate || !speaking) return;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = speechRate;
+      const audio = audioRef.current;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        const remSec = Math.max(0.2, audio.duration - audio.currentTime);
+        const myToken = playTokenRef.current;
+        const spec = activeSpeechSpecRef.current;
+        if (safetyTimerRef.current !== null) window.clearTimeout(safetyTimerRef.current);
+        safetyTimerRef.current = window.setTimeout(() => {
+          if (playTokenRef.current !== myToken) return;
+          activeSpeechSpecRef.current = null;
+          setSpeaking(false);
+          spec?.onDone?.();
+        }, Math.min(120000, Math.max(2000, Math.round((remSec * 1000) / Math.max(0.4, speechRate)) + 1500)));
+      }
+      return;
+    }
+    const spec = activeSpeechSpecRef.current;
+    if (spec) {
+      speakPlainText(spec.text, {
+        onDone: spec.onDone,
+        rateOverride: speechRate,
+        keepLecturePlaying: spec.keepLecturePlaying,
+      });
+    }
+  }, [speechRate, speaking, speakPlainText]);
+
+  useEffect(() => {
+    const prevVoice = prevVoiceIdRef.current;
+    prevVoiceIdRef.current = voiceId;
+    if (prevVoice === voiceId || !speaking) return;
+    const spec = activeSpeechSpecRef.current;
+    if (spec) {
+      speakPlainText(spec.text, {
+        onDone: spec.onDone,
+        keepLecturePlaying: spec.keepLecturePlaying,
+      });
+    }
+  }, [voiceId, speaking, speakPlainText]);
 
   const playStepRef = useRef<(idx: number, continueSequence: boolean) => void>(() => {});
 
@@ -862,14 +968,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       const onBoardOrSplit = boardMode === 'board' || boardMode === 'split';
       const strokeKey = `${course.id}:${foundLecture?.id || lectureId}:${safePageIdx}`;
 
-      if (onBoardOrSplit && annotateMode !== 'off' && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (onBoardOrSplit && (e.ctrlKey || e.metaKey) && !e.altKey) {
         const k = e.key.toLowerCase();
-        if (k === 'z' && !e.shiftKey) {
+        if (k === 'z' && !e.shiftKey && (historyRef.current[strokeKey]?.length || 0) > 0) {
           e.preventDefault();
           handleUndoStroke(strokeKey);
           return;
         }
-        if ((k === 'z' && e.shiftKey) || k === 'y') {
+        if (((k === 'z' && e.shiftKey) || k === 'y') && (futureRef.current[strokeKey]?.length || 0) > 0) {
           e.preventDefault();
           handleRedoStroke(strokeKey);
           return;
@@ -907,6 +1013,9 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       } else if (e.code === 'KeyA' && onBoardOrSplit) {
         e.preventDefault();
         setAnnotateMode((m) => (m === 'draw' ? 'off' : 'draw'));
+      } else if (e.code === 'KeyE' && onBoardOrSplit) {
+        e.preventDefault();
+        setAnnotateMode((m) => (m === 'erase' ? 'off' : 'erase'));
       } else if (e.code === 'KeyF' && boardMode !== 'quiz') {
         e.preventDefault();
         setFocusMode((v) => !v);
@@ -1375,9 +1484,48 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   const pageStrokeKey = `${course.id}:${foundLecture.id}:${safePageIdx}`;
   const currentStrokes = strokesByPage[pageStrokeKey] || [];
-  const currentRedoStrokes = redoStrokesByPage[pageStrokeKey] || [];
+  const currentStrokeHistory = strokeHistoryByPage[pageStrokeKey] || [];
+  const currentStrokeFuture = strokeFutureByPage[pageStrokeKey] || [];
   const BOARD_SVG_VIEW_W = 860;
   const BOARD_SVG_VIEW_H = 1100;
+
+  const eraseStrokesAt = (x: number, y: number) => {
+    const cur = strokesRef.current[pageStrokeKey] || [];
+    if (!cur.length) return;
+    const hitStroke = (st: SavedStroke): boolean => {
+      const thresh = Math.max(18, st.width * 1.1 + 10);
+      const pts: [number, number][] = [];
+      const re = /[ML]\s*([-\d.]+)\s+([-\d.]+)/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(st.d)) !== null) {
+        pts.push([Number(m[1]), Number(m[2])]);
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const [px, py] = pts[i];
+        if (Math.hypot(x - px, y - py) <= thresh) return true;
+        if (i > 0) {
+          const [ax, ay] = pts[i - 1];
+          const dx = px - ax;
+          const dy = py - ay;
+          const lenSq = dx * dx + dy * dy;
+          if (lenSq > 0) {
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lenSq));
+            if (Math.hypot(x - (ax + t * dx), y - (ay + t * dy)) <= thresh) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const nextList = cur.filter((st) => !hitStroke(st));
+    if (nextList.length !== cur.length) {
+      if (!erasingDragSnapshotRef.current) {
+        erasingDragSnapshotRef.current = cur;
+        pushStrokeSnapshot(pageStrokeKey, cur);
+      }
+      strokesRef.current = { ...strokesRef.current, [pageStrokeKey]: nextList };
+      setStrokesByPage(strokesRef.current);
+    }
+  };
 
   const getScaledCoords = (e: React.PointerEvent<SVGSVGElement>): [number, number] => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1525,9 +1673,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               className={`hk-wb-block ${handwritingFont ? 'handwriting' : ''} ${
                 isActiveStep ? 'active-step' : ''
               } ${pulsedBlockId === blk.id ? 'pulsed' : ''} ${isFutureStep ? 'dim-future' : ''}`}
+              title={isFutureStep ? '点击展开至此段板书' : undefined}
+              onClick={
+                isFutureStep
+                  ? (e) => {
+                      if ((e.target as HTMLElement | null)?.closest('button, a, input, textarea')) return;
+                      if (lecturePlaying) {
+                        playStep(blkStepIdx, true);
+                      } else {
+                        jumpToStepSilently(blkStepIdx);
+                      }
+                    }
+                  : undefined
+              }
               style={{
                 borderLeft: `3px solid ${isActiveStep ? 'var(--accent)' : 'var(--brush-blue)'}`,
                 background: isActiveStep ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                cursor: isFutureStep ? 'pointer' : undefined,
               }}
             >
               <div
@@ -1775,7 +1937,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             overflow: 'hidden',
             zIndex: 8,
             pointerEvents: annotateMode !== 'off' ? 'auto' : 'none',
-            cursor: annotateMode === 'laser' ? 'none' : annotateMode === 'draw' ? 'crosshair' : 'default',
+            cursor:
+              annotateMode === 'laser'
+                ? 'none'
+                : annotateMode === 'draw'
+                ? 'crosshair'
+                : annotateMode === 'erase'
+                ? 'cell'
+                : 'default',
             touchAction: annotateMode !== 'off' ? 'none' : 'auto',
           }}
           onPointerDown={(e) => {
@@ -1790,6 +1959,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               e.currentTarget.setPointerCapture(e.pointerId);
             } catch {
               /* ignore synthetic pointer */
+            }
+            if (annotateMode === 'erase') {
+              erasingDragSnapshotRef.current = null;
+              eraseStrokesAt(x, y);
+              return;
             }
             setActiveStroke({
               id: `strk_${Date.now()}`,
@@ -1807,6 +1981,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               setLaserTrail((prev) => [...prev.filter((p) => nowTs - p.ts < 650), { x, y, ts: nowTs }]);
               return;
             }
+            if (annotateMode === 'erase') {
+              if (e.buttons === 1 || e.pointerType !== 'mouse') {
+                eraseStrokesAt(x, y);
+              }
+              return;
+            }
             if (!activeStroke) return;
             setActiveStroke((prev) => (prev ? { ...prev, pts: [...prev.pts, [x, y]] } : null));
           }}
@@ -1818,6 +1998,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             } catch {
               /* ignore */
             }
+            if (annotateMode === 'erase') {
+              erasingDragSnapshotRef.current = null;
+              return;
+            }
             if (annotateMode === 'laser' || !activeStroke) return;
             if (activeStroke.pts.length >= 2) {
               const d = activeStroke.pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ');
@@ -1828,19 +2012,22 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 opacity: activeStroke.opacity,
                 d,
               };
-              const nextList = [...(strokesRef.current[pageStrokeKey] || []), nextStroke];
+              const prevList = strokesRef.current[pageStrokeKey] || [];
+              pushStrokeSnapshot(pageStrokeKey, prevList);
+              const nextList = [...prevList, nextStroke];
               strokesRef.current = { ...strokesRef.current, [pageStrokeKey]: nextList };
-              redoStrokesRef.current = { ...redoStrokesRef.current, [pageStrokeKey]: [] };
-              setRedoStrokesByPage(redoStrokesRef.current);
               setStrokesByPage(strokesRef.current);
+              setLastClearedPageKey((cur) => (cur === pageStrokeKey ? '' : cur));
             }
             setActiveStroke(null);
           }}
           onPointerCancel={() => {
+            erasingDragSnapshotRef.current = null;
             setActiveStroke(null);
             if (annotateMode === 'laser') setLaserTrail([]);
           }}
           onLostPointerCapture={() => {
+            erasingDragSnapshotRef.current = null;
             setActiveStroke(null);
           }}
           onPointerLeave={() => {
@@ -1859,7 +2046,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               strokeLinejoin="round"
             />
           ))}
-          {activeStroke && activeStroke.pts.length >= 2 && (
+          {annotateMode === 'draw' && activeStroke && activeStroke.pts.length >= 2 && (
             <path
               d={activeStroke.pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ')}
               fill="none"
@@ -1870,7 +2057,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               strokeLinejoin="round"
             />
           )}
-          {laserTrail.length >= 2 && (
+          {annotateMode === 'laser' && laserTrail.length >= 2 && (
             <polyline
               points={laserTrail.map((p) => `${p.x},${p.y}`).join(' ')}
               fill="none"
@@ -1881,7 +2068,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               strokeLinejoin="round"
             />
           )}
-          {laserTrail.length > 0 && (
+          {annotateMode === 'laser' && laserTrail.length > 0 && (
             <g>
               <circle
                 cx={laserTrail[laserTrail.length - 1].x}
@@ -1926,11 +2113,48 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               <span>返回课程</span>
             </button>
 
-            <div className="hk-wb-pill-bar" style={{ padding: '4px 10px' }}>
+            <div className="hk-wb-pill-bar" style={{ padding: '4px 10px', gap: 5 }}>
+              {flatLectures.length > 1 && (
+                <button
+                  type="button"
+                  className="hk-collapse-btn"
+                  style={{ width: 22, height: 22 }}
+                  disabled={!prevLectureInCourse}
+                  title={prevLectureInCourse ? `上一讲：${prevLectureInCourse.title}` : '已是第一讲'}
+                  aria-label="切换上一讲"
+                  onClick={() => {
+                    if (prevLectureInCourse) onSelectLecture(prevLectureInCourse.id);
+                  }}
+                  data-testid="wb-prev-lecture-btn"
+                >
+                  ‹
+                </button>
+              )}
               <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>{foundLecture.title}</span>
+              {flatLectures.length > 1 && currentLectureIdx >= 0 && (
+                <span className="mono-num tabular-nums" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {currentLectureIdx + 1}/{flatLectures.length}
+                </span>
+              )}
+              {flatLectures.length > 1 && (
+                <button
+                  type="button"
+                  className="hk-collapse-btn"
+                  style={{ width: 22, height: 22 }}
+                  disabled={!nextLectureInCourse}
+                  title={nextLectureInCourse ? `下一讲：${nextLectureInCourse.title}` : '已是最后一讲'}
+                  aria-label="切换下一讲"
+                  onClick={() => {
+                    if (nextLectureInCourse) onSelectLecture(nextLectureInCourse.id);
+                  }}
+                  data-testid="wb-next-lecture-btn"
+                >
+                  ›
+                </button>
+              )}
               <span
                 title="板书与对话已实时同步"
-                style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12, marginLeft: 4 }}
+                style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12, marginLeft: 2 }}
               >
                 <span style={{ width: 2.5, height: 5, background: '#16a34a', borderRadius: 2 }} />
                 <span style={{ width: 2.5, height: 8, background: '#16a34a', borderRadius: 2 }} />
@@ -2256,6 +2480,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             ))}
             <button
               type="button"
+              className={`btn btn-sm ${annotateMode === 'erase' ? 'btn-primary' : 'btn-ghost'}`}
+              style={{ padding: '2px 8px', fontSize: 11.5 }}
+              title="擦除单笔批注 (快捷键 E)"
+              onClick={() => setAnnotateMode((m) => (m === 'erase' ? 'draw' : 'erase'))}
+              data-testid="wb-eraser-btn"
+            >
+              橡皮
+            </button>
+            <button
+              type="button"
               className={`btn btn-sm ${annotateMode === 'laser' ? 'btn-primary' : 'btn-ghost'}`}
               style={{ padding: '2px 8px', fontSize: 11.5 }}
               onClick={() => setAnnotateMode((m) => (m === 'laser' ? 'draw' : 'laser'))}
@@ -2268,7 +2502,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               style={{ padding: '2px 7px', fontSize: 11.5 }}
-              disabled={currentStrokes.length === 0}
+              disabled={currentStrokeHistory.length === 0}
               title="快捷键 Ctrl+Z"
               onClick={() => handleUndoStroke(pageStrokeKey)}
             >
@@ -2278,13 +2512,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               style={{ padding: '2px 7px', fontSize: 11.5 }}
-              disabled={currentRedoStrokes.length === 0}
+              disabled={currentStrokeFuture.length === 0}
               title="快捷键 Ctrl+Shift+Z"
               onClick={() => handleRedoStroke(pageStrokeKey)}
             >
               重做
             </button>
-            {confirmClearStrokes ? (
+            {currentStrokes.length === 0 && lastClearedPageKey === pageStrokeKey && currentStrokeHistory.length > 0 ? (
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                style={{ padding: '2px 8px', fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}
+                onClick={() => handleUndoStroke(pageStrokeKey)}
+                data-testid="wb-undo-clear-strokes-btn"
+              >
+                ↶ 撤回清空
+              </button>
+            ) : confirmClearStrokes ? (
               <span className="hk-inline-confirm">
                 <button
                   type="button"
@@ -2292,9 +2536,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   style={{ padding: '2px 8px', fontSize: 11.5 }}
                   onClick={() => {
                     setConfirmClearStrokes(false);
-                    redoStrokesRef.current = { ...redoStrokesRef.current, [pageStrokeKey]: [] };
+                    if (currentStrokes.length > 0) {
+                      pushStrokeSnapshot(pageStrokeKey, currentStrokes);
+                      setLastClearedPageKey(pageStrokeKey);
+                    }
                     strokesRef.current = { ...strokesRef.current, [pageStrokeKey]: [] };
-                    setRedoStrokesByPage(redoStrokesRef.current);
                     setStrokesByPage(strokesRef.current);
                   }}
                 >
@@ -3124,7 +3370,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                           border: '1px solid var(--border-strong)',
                         }}
                       >
-                        <img src={src} alt="待发送草稿图" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <button
+                          type="button"
+                          title="点击放大查看草稿大图"
+                          aria-label={`放大查看待发送草稿图 ${idx + 1}`}
+                          onClick={() => setLightboxSrc(src)}
+                          style={{
+                            padding: 0,
+                            border: 'none',
+                            background: 'transparent',
+                            width: '100%',
+                            height: '100%',
+                            cursor: 'zoom-in',
+                            display: 'block',
+                          }}
+                        >
+                          <img src={src} alt="待发送草稿图" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        </button>
                         <button
                           type="button"
                           onClick={() => setWbImages((arr) => arr.filter((_, i) => i !== idx))}
@@ -3458,7 +3720,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-hairline)', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.8 }}>
                 <div style={{ fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 4 }}>键盘快捷键</div>
                 <div>
-                  <kbd className="hk-tab-cap">空格</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">A</kbd> 荧光批注 · <kbd className="hk-tab-cap">Ctrl+Z</kbd> 撤销 · <kbd className="hk-tab-cap">Ctrl+Shift+Z</kbd> 重做 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
+                  <kbd className="hk-tab-cap">空格</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">A</kbd> 荧光批注 · <kbd className="hk-tab-cap">E</kbd> 橡皮擦 · <kbd className="hk-tab-cap">Ctrl+Z</kbd> 撤销 · <kbd className="hk-tab-cap">Ctrl+Shift+Z</kbd> 重做 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
                 </div>
               </div>
             </div>
@@ -3466,6 +3728,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         </div>,
         document.body
       )}
+
+      <ImageLightboxModal
+        src={lightboxSrc}
+        alt="手写草稿与配图预览"
+        onClose={() => setLightboxSrc(null)}
+      />
     </div>
   );
 };

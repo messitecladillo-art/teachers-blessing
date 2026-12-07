@@ -107,6 +107,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [craftPlusMenu, setCraftPlusMenu] = useState(false);
   const [crafting, setCrafting] = useState(false);
   const [craftStage, setCraftStage] = useState('');
+  const [craftElapsedSec, setCraftElapsedSec] = useState(0);
   const [craftTipsOpen, setCraftTipsOpen] = useState(false);
   const [suggestIdx, setSuggestIdx] = useState(0);
   const [composerActive, setComposerActive] = useState(false);
@@ -150,6 +151,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const craftAbortRef = useRef<AbortController | null>(null);
   const inFlightThreadRef = useRef<string | null>(null);
   const instantComposerRef = useRef<HTMLTextAreaElement | null>(null);
+  const craftComposerRef = useRef<HTMLTextAreaElement | null>(null);
+  const convComposerRef = useRef<HTMLTextAreaElement | null>(null);
   const threadBottomRef = useRef<HTMLDivElement | null>(null);
   const autoCraftTemplateRef = useRef<string>('');
   const homeTabRef = useRef<HomeTab>(homeTab);
@@ -250,6 +253,30 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [anyPopoverOpen]);
+
+  useEffect(() => {
+    if (!crafting) {
+      setCraftElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCraftElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [crafting]);
+
+  useEffect(() => {
+    const fitTextarea = (el: HTMLTextAreaElement | null, minH: number) => {
+      if (!el) return;
+      el.style.height = 'auto';
+      const nextH = Math.min(210, Math.max(minH, el.scrollHeight));
+      el.style.height = `${nextH}px`;
+      el.style.overflowY = el.scrollHeight > 210 ? 'auto' : 'hidden';
+    };
+    fitTextarea(craftComposerRef.current, 74);
+    fitTextarea(instantComposerRef.current, 74);
+    fitTextarea(convComposerRef.current, 54);
+  }, [craftPrompt, instantPrompt, homeTab, activeThreadId, Boolean(thread)]);
 
   useEffect(() => {
     if (composerActive) return;
@@ -1013,6 +1040,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           >
             <div className="hk-composer-input-row" style={{ padding: '12px 16px' }}>
               <textarea
+                ref={convComposerRef}
                 className="hk-composer-textarea"
                 rows={2}
                 placeholder={draggingFile ? '松开鼠标即可导入参考资料…' : '继续追问，或拖入讲义要求联动调整教案、课件或测验卷…'}
@@ -1033,6 +1061,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 </button>
               </div>
               <div className="hk-composer-tools-right">
+                {instantPrompt.length > 50 && !runningAgent && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ fontSize: 12, padding: '2px 8px' }}
+                    onClick={() => clearInstantDraft()}
+                    data-testid="conv-clear-btn"
+                  >
+                    清空
+                  </button>
+                )}
                 {runningAgent ? (
                   <button
                     type="button"
@@ -1111,6 +1150,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           >
             <div className="hk-composer-input-row">
               <textarea
+                ref={craftComposerRef}
                 className="hk-composer-textarea"
                 rows={3}
                 placeholder={draggingFile ? '松开鼠标即可导入讲义文件并附入课程…' : '输入想学或要备课的主题、课程描述，或直接拖入讲义文件…'}
@@ -1125,6 +1165,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     submitCraftCourse();
                   }
                 }}
+                data-testid="craft-composer-textarea"
               />
               {!craftPrompt.trim() && (
                 <button
@@ -1185,7 +1226,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     +
                   </button>
                   {craftPlusMenu && (
-                    <div className="hk-popover-menu">
+                    <div className="hk-popover-menu" style={{ minWidth: 248 }} data-testid="craft-plus-menu">
                       <button
                         type="button"
                         className="hk-popover-row"
@@ -1194,17 +1235,64 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                           fileInputRef.current?.click();
                         }}
                       >
-                        <span>上传本地讲义文件</span>
+                        <span>+ 上传本地讲义文件</span>
                       </button>
+                      {docs.length > 0 && (
+                        <>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '6px 8px 4px', borderTop: '1px solid var(--border-hairline)', marginTop: 4 }}>
+                            勾选引用已收录讲义（可多选）
+                          </div>
+                          <div style={{ maxHeight: 196, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            {docs.map((d) => {
+                              const checked = craftSourceIds.includes(d.id);
+                              return (
+                                <button
+                                  key={d.id}
+                                  type="button"
+                                  className="hk-popover-row"
+                                  aria-pressed={checked}
+                                  data-testid={`craft-plus-doc-${d.id}`}
+                                  style={checked ? { color: 'var(--accent)', fontWeight: 700, background: 'var(--accent-soft)' } : undefined}
+                                  onClick={() => {
+                                    if (checked) {
+                                      const next = craftSourceIds.filter((x) => x !== d.id);
+                                      setCraftSourceIds(next);
+                                      if (next.length === 0 && craftPrompt === autoCraftTemplateRef.current) {
+                                        autoCraftTemplateRef.current = '';
+                                        setCraftPrompt('');
+                                      }
+                                    } else {
+                                      setCraftSourceIds((arr) => Array.from(new Set([...arr, d.id])));
+                                      if (!craftPrompt.trim() || craftPrompt === autoCraftTemplateRef.current) {
+                                        const tpl = `按《${d.title}》分章构建系统课程，附带板书路线图与巩固自测`;
+                                        autoCraftTemplateRef.current = tpl;
+                                        setCraftPrompt(tpl);
+                                      }
+                                    }
+                                  }}
+                                >
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {d.title}
+                                  </span>
+                                  <span style={{ flexShrink: 0, color: checked ? 'var(--accent)' : 'var(--ink-faint)' }}>
+                                    {checked ? '✓' : '+'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
                       <button
                         type="button"
                         className="hk-popover-row"
+                        style={{ color: 'var(--accent)', fontWeight: 600, borderTop: '1px solid var(--border-hairline)', marginTop: 4 }}
                         onClick={() => {
                           setCraftPlusMenu(false);
                           onNavigate('kb');
                         }}
                       >
-                        <span>打开个人知识库</span>
+                        <span>打开个人知识库 ↗</span>
                       </button>
                     </div>
                   )}
@@ -1234,6 +1322,20 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               </div>
 
               <div className="hk-composer-tools-right">
+                {craftPrompt.length > 50 && !crafting && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ fontSize: 12, padding: '2px 8px' }}
+                    onClick={() => {
+                      autoCraftTemplateRef.current = '';
+                      clearCraftDraft();
+                    }}
+                    data-testid="craft-clear-btn"
+                  >
+                    清空
+                  </button>
+                )}
                 <div style={{ position: 'relative' }} data-hk-popover-root="true">
                   <button
                     type="button"
@@ -1339,11 +1441,89 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
           </div>
 
-          {crafting && (
-            <div className="stream-trace" style={{ maxWidth: 650, width: '100%', marginTop: 14 }}>
-              <strong>正在生成专属课程：</strong> {craftStage}
-            </div>
-          )}
+          {crafting && (() => {
+            const CRAFT_STEPS = [
+              '解析主题与讲义脉络',
+              '编排单元与精讲板书',
+              '提炼速查表与随堂测验',
+              '核对公式并写入课程空间',
+            ];
+            const stageIdxFromMsg = /写入|完成|空间|核对/.test(craftStage)
+              ? 3
+              : /速查|测验|练习|自测/.test(craftStage)
+              ? 2
+              : /单元|板书|讲次|大纲/.test(craftStage)
+              ? 1
+              : 0;
+            const activeStepIdx = Math.max(stageIdxFromMsg, Math.min(3, Math.floor(craftElapsedSec / 4)));
+            const mins = String(Math.floor(craftElapsedSec / 60)).padStart(2, '0');
+            const secs = String(craftElapsedSec % 60).padStart(2, '0');
+            return (
+              <div
+                className="paper-folio hk-stage-swap"
+                data-testid="craft-progress-card"
+                style={{
+                  maxWidth: 650,
+                  width: '100%',
+                  marginTop: 14,
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="hk-wb-wave" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>正在打造专属课程</strong>
+                    <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{craftStage}</span>
+                  </div>
+                  <span className="mono-num tabular-nums badge badge-info" data-testid="craft-elapsed-timer">
+                    {mins}:{secs}
+                  </span>
+                </div>
+                <div style={{ height: 4, borderRadius: 999, background: 'var(--bg-muted)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      background: 'var(--accent)',
+                      transformOrigin: 'left center',
+                      transform: `scaleX(${Math.min(0.95, 0.18 + activeStepIdx * 0.25)})`,
+                      transition: 'transform 360ms var(--ease-out-expo)',
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 6 }}>
+                  {CRAFT_STEPS.map((label, idx) => {
+                    const done = idx < activeStepIdx;
+                    const cur = idx === activeStepIdx;
+                    return (
+                      <div
+                        key={label}
+                        style={{
+                          fontSize: 11.5,
+                          padding: '5px 8px',
+                          borderRadius: 8,
+                          background: cur ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                          border: `1px solid ${cur ? 'var(--accent)' : 'var(--border-hairline)'}`,
+                          color: done ? 'var(--success)' : cur ? 'var(--accent)' : 'var(--ink-muted)',
+                          fontWeight: cur || done ? 700 : 500,
+                        }}
+                      >
+                        {done ? '✓ ' : cur ? '● ' : '○ '}
+                        {label}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           <div style={{ marginTop: 14, position: 'relative' }} data-hk-popover-root="true">
             <button
@@ -1388,6 +1568,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 <button
                   key={item.market_id}
                   type="button"
+                  className="hk-market-preview-card"
                   onClick={() => onOpenMarketplaceCourse(item.market_id)}
                   style={{
                     background: 'var(--bg-elevated)',
@@ -1398,7 +1579,6 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     padding: 0,
                     cursor: 'pointer',
                     boxShadow: 'var(--shadow-paper)',
-                    transition: 'transform 0.18s var(--ease-out-expo), box-shadow 0.18s var(--ease-out-expo)',
                   }}
                 >
                   <div style={{ height: 138, overflow: 'hidden', background: 'var(--bg-subtle)' }}>
@@ -1665,6 +1845,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               </div>
 
               <div className="hk-composer-tools-right">
+                {instantPrompt.length > 50 && !runningAgent && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ fontSize: 12, padding: '2px 8px' }}
+                    onClick={() => clearInstantDraft()}
+                    data-testid="instant-clear-btn"
+                  >
+                    清空
+                  </button>
+                )}
                 {/* Speed Selector with Dark Hover Tooltip */}
                 <div style={{ position: 'relative' }} data-hk-popover-root="true">
                   <button

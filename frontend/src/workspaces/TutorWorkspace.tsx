@@ -19,6 +19,7 @@ import {
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { MathText } from '../components/MathText';
 import { CopyActionBtn } from '../components/CopyActionBtn';
+import { ImageLightboxModal } from '../components/ImageLightboxModal';
 import { TrustBadgeBar } from '../components/TrustBadgeBar';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { InterdisciplinaryMatrixSection } from '../components/InterdisciplinaryMatrixSection';
@@ -68,6 +69,7 @@ interface TutorWorkspaceProps {
   onConsumeExternalMindmap?: () => void;
   onOpenPedagogyVault?: () => void;
   onStartRemediationExam?: (examId: string) => void;
+  onOpenCalendar?: () => void;
   onOpenInsertedTarget?: (
     target: 'lesson' | 'ppt',
     targetId?: string,
@@ -91,6 +93,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   onConsumeExternalMindmap,
   onOpenPedagogyVault,
   onStartRemediationExam,
+  onOpenCalendar,
   onOpenInsertedTarget,
 }) => {
   const [domainId, setDomainId] = useState('math');
@@ -118,6 +121,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [sessionId, setSessionId] = useState<string>('');
   const [studentAttempt, setStudentAttempt, clearAttemptDraft] = usePersistedDraft('eduforge_draft_tutor_att_v1', '');
   const [draftImages, setDraftImages] = useState<string[]>([]);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const draftImgInputRef = useRef<HTMLInputElement | null>(null);
   const [followups, setFollowups] = useState<TutorFollowupMsg[]>([]);
   const [followupInput, setFollowupInput, clearFollowupDraft] = usePersistedDraft('eduforge_draft_tutor_fu_v1', '');
@@ -133,6 +137,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [unlockedHints, setUnlockedHints] = useState<number>(1);
   const [showFullSolution, setShowFullSolution] = useState(false);
   const [variantAnswers, setVariantAnswers] = useState<Record<number, string>>({});
+  const [savingVariantIdx, setSavingVariantIdx] = useState<number | null>(null);
+  const [savedVariantIdxs, setSavedVariantIdxs] = useState<Record<number, boolean>>({});
 
   // Quick standalone expression verifier
   const [quickExpr, setQuickExpr] = useState('x^3 - 3*x^2 + 2');
@@ -150,6 +156,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const didMountSubTabRef = useRef<boolean>(false);
   const errCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [errorSubjectFilter, setErrorSubjectFilter] = useState<string>('ALL');
+  const [errorMasteryFilter, setErrorMasteryFilter] = useState<'ALL' | 1 | 2 | 3>('ALL');
   const [errorKeyword, setErrorKeyword] = useState<string>('');
   const [savingErrorBook, setSavingErrorBook] = useState<boolean>(false);
   const saveErrorBookLockRef = useRef<boolean>(false);
@@ -172,6 +179,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const userTouchedMetaRef = useRef(Boolean(externalPrompt));
   useAutoDismiss(savedToast, () => setSavedToast(''), 3500);
   useAutoDismiss(planNotice, () => setPlanNotice(''), 3800, planNoticeSeq);
+  useAutoDismiss(confirmDeleteErrId, () => setConfirmDeleteErrId(null), 4000);
+  useAutoDismiss(confirmDeletePlanId, () => setConfirmDeletePlanId(null), 4000);
 
   useEffect(() => {
     return () => {
@@ -191,7 +200,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     [errorBook]
   );
 
-  const filteredErrorBook = useMemo(() => {
+  const baseMatchedErrorBook = useMemo(() => {
     const kw = errorKeyword.trim().toLowerCase();
     return errorBook.filter((it) => {
       if (errorSubjectFilter !== 'ALL' && it.subject !== errorSubjectFilter) return false;
@@ -200,6 +209,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       return hay.includes(kw);
     });
   }, [errorBook, errorSubjectFilter, errorKeyword]);
+
+  const filteredErrorBook = useMemo(() => {
+    if (errorMasteryFilter === 'ALL') return baseMatchedErrorBook;
+    return baseMatchedErrorBook.filter(
+      (it) => Math.min(3, Math.max(1, it.mastery_level || 1)) === errorMasteryFilter
+    );
+  }, [baseMatchedErrorBook, errorMasteryFilter]);
 
   useAutoDismiss(highlightedErrId || '', () => setHighlightedErrId(null), 1800, highlightedErrSeq);
 
@@ -222,6 +238,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     const existsInFiltered = filteredErrorBook.some((it) => it.id === externalErrorId);
     if (existsInAll && !existsInFiltered) {
       setErrorSubjectFilter('ALL');
+      setErrorMasteryFilter('ALL');
       setErrorKeyword('');
       return;
     }
@@ -253,6 +270,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     setPedagogyRefs([]);
     setSessionId('');
     setVariantAnswers({});
+    setSavingVariantIdx(null);
+    setSavedVariantIdxs({});
     setUnlockedHints(1);
     setShowFullSolution(false);
     setErrorMsg('');
@@ -583,6 +602,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         }, 50);
       }
     } catch (err) {
+      setFollowups((prev) => prev.filter((m) => m.id !== optimisticUser.id));
       if (!overrideText) setFollowupInput((curr) => (curr.trim() ? curr : qText));
       setErrorMsg(err instanceof Error ? err.message : '追问请求失败');
     } finally {
@@ -923,60 +943,100 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             </div>
 
             {errorBook.length > 0 && (
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-                <select
-                  className="select"
-                  style={{ width: 156, padding: '6px 10px', fontSize: 12.5 }}
-                  value={errorSubjectFilter}
-                  onChange={(e) => setErrorSubjectFilter(e.target.value)}
-                  aria-label="错题学科筛选"
-                  data-testid="errorbook-subject-filter"
-                >
-                  <option value="ALL">全部学科</option>
-                  {errorBookSubjects.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub}
-                    </option>
-                  ))}
-                </select>
-                <div className="hk-input-clear-wrap" style={{ flex: 1, minWidth: 200 }}>
-                  <input
-                    className="input"
-                    style={{ width: '100%', padding: '6px 30px 6px 10px', fontSize: 12.5 }}
-                    value={errorKeyword}
-                    onChange={(e) => setErrorKeyword(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape' && errorKeyword && !e.nativeEvent.isComposing) {
-                        e.stopPropagation();
-                        setErrorKeyword('');
-                      }
-                    }}
-                    placeholder="搜索知识点、题干、错因或要点总结…"
-                    data-testid="errorbook-keyword-input"
-                  />
-                  {errorKeyword && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <select
+                    className="select"
+                    style={{ width: 156, padding: '6px 10px', fontSize: 12.5 }}
+                    value={errorSubjectFilter}
+                    onChange={(e) => setErrorSubjectFilter(e.target.value)}
+                    aria-label="错题学科筛选"
+                    data-testid="errorbook-subject-filter"
+                  >
+                    <option value="ALL">全部学科</option>
+                    {errorBookSubjects.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="hk-input-clear-wrap" style={{ flex: 1, minWidth: 200 }}>
+                    <input
+                      className="input"
+                      style={{ width: '100%', padding: '6px 30px 6px 10px', fontSize: 12.5 }}
+                      value={errorKeyword}
+                      onChange={(e) => setErrorKeyword(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && errorKeyword && !e.nativeEvent.isComposing) {
+                          e.stopPropagation();
+                          setErrorKeyword('');
+                        }
+                      }}
+                      placeholder="搜索知识点、题干、错因或要点总结…"
+                      data-testid="errorbook-keyword-input"
+                    />
+                    {errorKeyword && (
+                      <button
+                        type="button"
+                        className="hk-input-clear-btn"
+                        aria-label="清空搜索词"
+                        onClick={() => setErrorKeyword('')}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {(errorSubjectFilter !== 'ALL' || errorMasteryFilter !== 'ALL' || errorKeyword.trim()) && (
                     <button
                       type="button"
-                      className="hk-input-clear-btn"
-                      aria-label="清空搜索词"
-                      onClick={() => setErrorKeyword('')}
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setErrorSubjectFilter('ALL');
+                        setErrorMasteryFilter('ALL');
+                        setErrorKeyword('');
+                      }}
                     >
-                      ×
+                      清除筛选
                     </button>
                   )}
                 </div>
-                {(errorSubjectFilter !== 'ALL' || errorKeyword.trim()) && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => {
-                      setErrorSubjectFilter('ALL');
-                      setErrorKeyword('');
-                    }}
-                  >
-                    清除筛选
-                  </button>
-                )}
+                <div
+                  style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
+                  data-testid="errorbook-mastery-filter"
+                >
+                  {(
+                    [
+                      { id: 'ALL', label: '全部掌握度', count: baseMatchedErrorBook.length },
+                      {
+                        id: 1,
+                        label: '★ 待巩固',
+                        count: baseMatchedErrorBook.filter((x) => Math.min(3, Math.max(1, x.mastery_level || 1)) === 1).length,
+                      },
+                      {
+                        id: 2,
+                        label: '★★ 较熟悉',
+                        count: baseMatchedErrorBook.filter((x) => Math.min(3, Math.max(1, x.mastery_level || 1)) === 2).length,
+                      },
+                      {
+                        id: 3,
+                        label: '★★★ 已掌握',
+                        count: baseMatchedErrorBook.filter((x) => Math.min(3, Math.max(1, x.mastery_level || 1)) === 3).length,
+                      },
+                    ] as const
+                  ).map((chip) => (
+                    <button
+                      key={String(chip.id)}
+                      type="button"
+                      className={`hk-chip-btn tabular-nums ${errorMasteryFilter === chip.id ? 'active' : ''}`}
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      aria-pressed={errorMasteryFilter === chip.id}
+                      onClick={() => setErrorMasteryFilter(chip.id)}
+                      data-testid={`errorbook-mastery-chip-${chip.id}`}
+                    >
+                      <span>{chip.label} ({chip.count})</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -991,11 +1051,32 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 暂无错题记录，在答疑解析底部点击「收入错题本」即可沉淀。
               </div>
             ) : filteredErrorBook.length === 0 ? (
-              <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
-                未找到匹配的错题记录，请调整学科或关键词筛选条件。
+              <div
+                style={{
+                  padding: 28,
+                  textAlign: 'center',
+                  color: 'var(--ink-muted)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 10,
+                }}
+              >
+                <div>未找到匹配的错题记录，请调整学科、掌握度或关键词筛选条件。</div>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  onClick={() => {
+                    setErrorSubjectFilter('ALL');
+                    setErrorMasteryFilter('ALL');
+                    setErrorKeyword('');
+                  }}
+                >
+                  清除筛选条件
+                </button>
               </div>
             ) : (
-              <div key={`${errorSubjectFilter}-${Boolean(errorKeyword.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div key={`${errorSubjectFilter}-${errorMasteryFilter}-${Boolean(errorKeyword.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {filteredErrorBook.map((item) => (
                   <div
                     key={item.id}
@@ -1267,8 +1348,21 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               </div>
             )}
             {planNotice && (
-              <div className="callout-verified hk-stage-swap" style={{ marginBottom: 12, fontSize: 12.5 }}>
-                {planNotice}
+              <div
+                className="callout-verified hk-stage-swap"
+                style={{ marginBottom: 12, fontSize: 12.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
+              >
+                <span>{planNotice}</span>
+                {onOpenCalendar && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--accent)', fontWeight: 700, padding: '2px 8px', height: 24 }}
+                    onClick={onOpenCalendar}
+                  >
+                    查看学习日历 →
+                  </button>
+                )}
               </div>
             )}
             <div className="paper-folio-sheet">
@@ -1286,6 +1380,16 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>{pl.goal}</div>
                       </div>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        {onOpenCalendar && (
+                          <button
+                            type="button"
+                            className="btn btn-surface btn-sm"
+                            onClick={onOpenCalendar}
+                            data-testid={`btn-plan-open-calendar-${pl.id}`}
+                          >
+                            <IconCalendarPlan size={13} color="var(--accent)" /> 查看学习日历 →
+                          </button>
+                        )}
                         <CopyActionBtn
                           getText={() =>
                             [
@@ -1572,7 +1676,23 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         background: 'var(--bg-subtle)',
                       }}
                     >
-                      <img src={src} alt={`草稿图 ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <button
+                        type="button"
+                        title="点击放大查看草稿大图"
+                        aria-label={`放大查看草稿图 ${idx + 1}`}
+                        onClick={() => setLightboxSrc(src)}
+                        style={{
+                          padding: 0,
+                          border: 'none',
+                          background: 'transparent',
+                          width: '100%',
+                          height: '100%',
+                          cursor: 'zoom-in',
+                          display: 'block',
+                        }}
+                      >
+                        <img src={src} alt={`草稿图 ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      </button>
                       <button
                         type="button"
                         aria-label="移除图片"
@@ -2132,19 +2252,77 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           </button>
                         )}
 
-                        {picked && (
-                          <div className={`${isCorrect || !v.options?.length ? 'callout-verified' : 'callout-danger'} hk-stage-swap`} style={{ marginTop: 10, fontSize: 12.5 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, marginBottom: 3, flexWrap: 'wrap' }}>
-                              {isCorrect || !v.options?.length ? (
-                                <IconVerifyCheck size={14} color="var(--success)" />
-                              ) : (
-                                <IconCrossCircle size={14} color="var(--seal)" />
-                              )}
-                              <span>标准答案：<MathText inline text={v.answer} /></span>
+                        {picked && (() => {
+                          const alreadyInBook =
+                            Boolean(savedVariantIdxs[vIdx]) ||
+                            errorBook.some((it) => it.question_text.trim() === v.question.trim());
+                          return (
+                            <div className={`${isCorrect || !v.options?.length ? 'callout-verified' : 'callout-danger'} hk-stage-swap`} style={{ marginTop: 10, fontSize: 12.5 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, flexWrap: 'wrap' }}>
+                                  {isCorrect || !v.options?.length ? (
+                                    <IconVerifyCheck size={14} color="var(--success)" />
+                                  ) : (
+                                    <IconCrossCircle size={14} color="var(--seal)" />
+                                  )}
+                                  <span>标准答案：<MathText inline text={v.answer} /></span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-surface btn-sm"
+                                  style={{ padding: '2px 9px', fontSize: 11.5 }}
+                                  disabled={savingVariantIdx === vIdx}
+                                  data-testid={`btn-save-variant-err-${vIdx}`}
+                                  onClick={async () => {
+                                    if (alreadyInBook) {
+                                      onChangeSubTab('errorbook');
+                                      return;
+                                    }
+                                    if (savingVariantIdx !== null) return;
+                                    setSavingVariantIdx(vIdx);
+                                    try {
+                                      await apiJson('/api/tutor/error-book', {
+                                        method: 'POST',
+                                        body: JSON.stringify({
+                                          subject,
+                                          grade_level: gradeLevel,
+                                          topic_tag: solution.topic_tag,
+                                          question_text: v.question,
+                                          my_mistake:
+                                            !isCorrect && v.options?.length
+                                              ? `变式题自测误选「${picked}」，标准答案为 ${v.answer}`
+                                              : '同类梯度变式题重点复盘收录',
+                                          key_takeaway: (v.explanation || v.answer).slice(0, 240),
+                                          solution_json: {
+                                            source: 'tutor_variant',
+                                            tier: v.tier,
+                                            options: v.options || [],
+                                            final_answer: v.answer,
+                                            explanation: v.explanation,
+                                          },
+                                        }),
+                                      });
+                                      setSavedVariantIdxs((prev) => ({ ...prev, [vIdx]: true }));
+                                      await refreshErrorBook();
+                                      onArtifactsChanged();
+                                    } catch (err) {
+                                      setErrorMsg(err instanceof Error ? err.message : '收录变式题失败');
+                                    } finally {
+                                      setSavingVariantIdx(null);
+                                    }
+                                  }}
+                                >
+                                  {alreadyInBook
+                                    ? '✓ 已在错题本 · 查看'
+                                    : savingVariantIdx === vIdx
+                                    ? '收录中…'
+                                    : '+ 收入错题本'}
+                                </button>
+                              </div>
+                              <MathText text={v.explanation} />
                             </div>
-                            <MathText text={v.explanation} />
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     );
                   })}
@@ -2172,7 +2350,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   </div>
                 </div>
 
-                {followups.length > 0 && (
+                {(followups.length > 0 || sendingFollowup) && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {followups.map((f) => (
                       <div
@@ -2197,6 +2375,31 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         )}
                       </div>
                     ))}
+                    {sendingFollowup && (
+                      <div
+                        className="hk-stage-swap"
+                        data-testid="tutor-followup-thinking"
+                        style={{
+                          alignSelf: 'flex-start',
+                          padding: '9px 14px',
+                          borderRadius: 8,
+                          background: 'var(--bg-subtle)',
+                          border: '1px solid var(--border-hairline)',
+                          color: 'var(--ink-secondary)',
+                          fontSize: 12.5,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <span className="hk-wb-wave" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span>正在结合上方推导步骤梳理回答…</span>
+                      </div>
+                    )}
                     <div ref={followupEndRef} />
                   </div>
                 )}
@@ -2231,6 +2434,11 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         </div>
       </div>
       </div>
+      <ImageLightboxModal
+        src={lightboxSrc}
+        alt="草稿与题目配图预览"
+        onClose={() => setLightboxSrc(null)}
+      />
     </>
   );
 };

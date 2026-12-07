@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson } from '../services/api';
 import { TelemetrySummary } from '../types';
@@ -39,7 +39,38 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
   const [notice, setNotice] = useState('');
   const [noticeSeq, setNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
+  useAutoDismiss(confirmAction, () => setConfirmAction(null), 4000);
   useAutoDismiss(notice, () => setNotice(''), 4000, noticeSeq);
+
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const focusedOnOpenRef = useRef(false);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      focusedOnOpenRef.current = false;
+    } else if (!open && wasOpenRef.current) {
+      focusedOnOpenRef.current = false;
+      const returnEl = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !mounted || focusedOnOpenRef.current) return;
+    focusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      closeBtnRef.current?.focus();
+    });
+  }, [open, mounted]);
 
   const tel = data?.telemetry;
   const { value: animTotalArts } = useAnimatedNumber(tel?.total_artifacts ?? 0, 280);
@@ -117,7 +148,14 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
               实时汇总学习与备课产出，随时导出或一键清理本机记录
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭统计面板" disabled={purging} onClick={onClose}>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="关闭统计面板"
+            disabled={purging}
+            onClick={onClose}
+          >
             <IconCloseX size={20} />
           </button>
         </div>

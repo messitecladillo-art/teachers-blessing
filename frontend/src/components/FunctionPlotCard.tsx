@@ -465,7 +465,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
 
   // === Dimension 3: High-D Phase Space & Fields State ===
   const [phaseModel, setPhaseModel] = useState<PhaseModelId>('lorenz');
-  const [phasePlaying, setPhasePlaying] = useState(true);
+  const [phasePlaying, setPhasePlaying] = useState(() => !prefersReducedMotion());
   const [lorenzRho, setLorenzRho] = useState(28);
   const [lotkaAlpha, setLotkaAlpha] = useState(1.2);
   const [phaseYaw, setPhaseYaw] = useState(0.6);
