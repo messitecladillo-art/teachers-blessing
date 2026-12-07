@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
-import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
+import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
 import { ArtifactItem, LessonContent, LessonRecord, TeachingTransferPayload } from '../types';
 import { isAbortError, useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
@@ -98,6 +98,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [sourceContext, setSourceContext] = useState('');
   const [fromTutorCtx, setFromTutorCtx] = useState('');
   const [uploadedFilename, setUploadedFilename] = useState('');
+  const [uploadingDoc, setUploadingDoc] = useState(false);
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [stageMsg, setStageMsg] = useState('');
@@ -197,12 +198,16 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg('');
+    setUploadingDoc(true);
     try {
       const res = await uploadSourceFile(file);
       setUploadedFilename(res.filename);
       setSourceContext(res.markdown_full);
+      setSaveToast(`✓ 已解析参考资料《${res.filename}》（${res.char_count} 字符）`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '文档上传失败');
+    } finally {
+      setUploadingDoc(false);
     }
   };
 
@@ -275,8 +280,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     }
   };
 
-  const handleSaveEdits = async () => {
-    if (!activeLesson || !draft) return;
+  const handleSaveEdits = async (): Promise<ArtifactItem | boolean> => {
+    if (!activeLesson || !draft) return false;
     setSaving(true);
     setSaveToast('');
     setErrorMsg('');
@@ -297,7 +302,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       setLatestArtifact(res.artifact);
       setSaveToast(`修改已保存（累计修订 ${res.edit_count} 次，变更 ${res.edited_char_delta} 字）。`);
       onArtifactsChanged();
-      return true;
+      return res.artifact || true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存教案修改失败');
       return false;
@@ -308,7 +313,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 's' || (viewMode === 'edit' && e.key === 'Enter'))) {
         if (activeLesson && draft && isDirty && !saving) {
           e.preventDefault();
           void handleSaveEdits();
@@ -318,7 +324,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeLesson, draft, isDirty, saving]);
+  }, [activeLesson, draft, isDirty, saving, viewMode]);
 
   const handleRewriteSection = async (sectionKey: string, instruction: string) => {
     if (!activeLesson || !instruction.trim()) return;
@@ -499,10 +505,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             </div>
             <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
               <IconUploadCloud size={14} />
-              {uploadedFilename ? `已导入：${uploadedFilename}` : '上传参考资料'}
+              {uploadingDoc ? '正在解析资料…' : uploadedFilename ? `已导入：${uploadedFilename}` : '上传参考资料'}
               <input
                 type="file"
                 hidden
+                disabled={uploadingDoc}
                 accept=".pdf,.docx,.pptx,.tex,.latex,.html,.zip,.md,.txt"
                 onClick={(e) => {
                   (e.currentTarget as HTMLInputElement).value = '';
@@ -671,7 +678,25 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                     <a
                       href={resolveApiUrl(exportDownloadUrl)}
                       download
-                      onClick={(e) => handleSafeDownload(e, exportDownloadUrl, `${activeLesson?.title || '教学设计'}.docx`)}
+                      onClick={async (e) => {
+                        const fname = `${activeLesson?.title || '教学设计'}.docx`;
+                        if (saving) {
+                          e.preventDefault();
+                          return;
+                        }
+                        if (isDirty) {
+                          e.preventDefault();
+                          const saved = await handleSaveEdits();
+                          if (!saved) return;
+                          const nextUrl =
+                            typeof saved === 'object' && saved.download_url
+                              ? saved.download_url
+                              : exportDownloadUrl;
+                          await triggerArtifactDownload(nextUrl, fname);
+                          return;
+                        }
+                        handleSafeDownload(e, exportDownloadUrl, fname);
+                      }}
                       className="btn btn-primary btn-sm"
                       style={{ textDecoration: 'none' }}
                       data-testid="btn-download-lesson-docx"
@@ -752,10 +777,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                           value={rewriteTarget.instruction}
                           onChange={(e) => setRewriteTarget({ ...rewriteTarget, instruction: e.target.value })}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
                             if (e.key === 'Escape') {
                               e.stopPropagation();
                               setRewriteTarget(null);
-                            } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && rewritingKey !== 'objectives') {
+                            } else if (e.key === 'Enter' && rewritingKey !== 'objectives') {
                               e.preventDefault();
                               void handleRewriteSection('objectives', rewriteTarget.instruction);
                             }
@@ -813,10 +839,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                           value={rewriteTarget.instruction}
                           onChange={(e) => setRewriteTarget({ ...rewriteTarget, instruction: e.target.value })}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
                             if (e.key === 'Escape') {
                               e.stopPropagation();
                               setRewriteTarget(null);
-                            } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && rewritingKey !== 'teaching_steps') {
+                            } else if (e.key === 'Enter' && rewritingKey !== 'teaching_steps') {
                               e.preventDefault();
                               void handleRewriteSection('teaching_steps', rewriteTarget.instruction);
                             }

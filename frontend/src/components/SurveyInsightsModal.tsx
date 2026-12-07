@@ -33,7 +33,8 @@ interface TelemetryResp {
 export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, onClose, onPurged }) => {
   const { mounted, phase } = useAnimatedPresence(open);
   const [data, setData] = useState<TelemetryResp | null>(null);
-  const [purging, setPurging] = useState(false);
+  const [purgingKind, setPurgingKind] = useState<'restore' | 'purge' | null>(null);
+  const purging = purgingKind !== null;
   const [confirmAction, setConfirmAction] = useState<'restore' | 'purge' | null>(null);
   const [notice, setNotice] = useState('');
   const [noticeSeq, setNoticeSeq] = useState(0);
@@ -54,20 +55,22 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
     setErrorMsg('');
     apiJson<TelemetryResp>('/api/system/telemetry').then(setData).catch(() => {});
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || purgingKind !== null) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open, purgingKind, onClose]);
 
   if (!mounted || typeof document === 'undefined') return null;
 
   const handlePurge = async (restoreShowcase: boolean) => {
-    setPurging(true);
+    setPurgingKind(restoreShowcase ? 'restore' : 'purge');
     setNotice('');
     setErrorMsg('');
     try {
@@ -84,14 +87,20 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '数据清理操作失败，请稍后重试');
     } finally {
-      setPurging(false);
+      setPurgingKind(null);
     }
   };
 
   const bench = data?.survey_benchmarks;
 
   return createPortal(
-    <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="survey-insights-modal">
+    <div
+      className={`modal-backdrop ${phase}`}
+      onClick={() => {
+        if (!purging) onClose();
+      }}
+      data-testid="survey-insights-modal"
+    >
       <div
         className={`modal-panel ${phase}`}
         role="dialog"
@@ -108,7 +117,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
               实时汇总学习与备课产出，随时导出或一键清理本机记录
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭统计面板" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭统计面板" disabled={purging} onClick={onClose}>
             <IconCloseX size={20} />
           </button>
         </div>
@@ -135,29 +144,29 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
         >
           <div className="card-compact" style={{ background: 'var(--accent-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>已生成文件</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--accent)', marginTop: 4 }} className="mono-num">
-              {animTotalArts}
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--accent)', marginTop: 4 }} className="mono-num tabular-nums">
+              {data ? animTotalArts : '—'}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>课件 / 教案 / 试卷 / 导图</div>
           </div>
           <div className="card-compact" style={{ background: 'var(--success-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>计算与版式核对率</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--success)', marginTop: 4 }} className="mono-num">
-              {animPassRate}%
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--success)', marginTop: 4 }} className="mono-num tabular-nums">
+              {data ? `${animPassRate}%` : '—'}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>自动验算与排版检查</div>
           </div>
           <div className="card-compact" style={{ background: 'var(--warn-soft)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>人工修订比例</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--warn)', marginTop: 4 }} className="mono-num">
-              {animRevRate}%
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--warn)', marginTop: 4 }} className="mono-num tabular-nums">
+              {data ? `${animRevRate}%` : '—'}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>支持逐段与画布修改</div>
           </div>
           <div className="card-compact" style={{ background: 'var(--bg-subtle)' }}>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>平均处理耗时</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }} className="mono-num">
-              {tel?.avg_generation_sec ?? 0}s
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }} className="mono-num tabular-nums">
+              {data ? `${tel?.avg_generation_sec ?? 0}s` : '—'}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>分阶段进度实时展示</div>
           </div>
@@ -266,7 +275,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
                 disabled={purging}
                 onClick={() => setConfirmAction('restore')}
               >
-                重置并恢复示范包
+                {purgingKind === 'restore' ? '正在恢复示范包…' : '重置并恢复示范包'}
               </button>
             )}
             {confirmAction === 'purge' ? (
@@ -300,7 +309,7 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
                 onClick={() => setConfirmAction('purge')}
                 data-testid="btn-purge-all-data"
               >
-                <IconTrashClean size={14} /> 一键彻底清除全部数据
+                <IconTrashClean size={14} /> {purgingKind === 'purge' ? '正在彻底清除…' : '一键彻底清除全部数据'}
               </button>
             )}
           </div>

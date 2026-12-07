@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
+import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
 import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
@@ -574,7 +574,15 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               </button>
               <label className="preset-chip" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <IconUploadCloud size={12} /> 上传成绩表格
-                <input type="file" hidden accept=".csv,.txt" onChange={handleCsvUpload} />
+                <input
+                  type="file"
+                  hidden
+                  accept=".csv,.txt"
+                  onClick={(e) => {
+                    (e.currentTarget as HTMLInputElement).value = '';
+                  }}
+                  onChange={handleCsvUpload}
+                />
               </label>
             </div>
           </div>
@@ -606,7 +614,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           </div>
 
           {preview && (
-            <div className="callout-verified" style={{ fontSize: 12 }}>
+            <div className="callout-verified hk-stage-swap" style={{ fontSize: 12 }}>
               <div className="tabular-nums" style={{ fontWeight: 700, color: 'var(--success)', marginBottom: 6 }}>
                 已自动隐去 {preview.redacted_fields_count} 项个人身份信息（共 {preview.student_count} 人）
               </div>
@@ -773,7 +781,22 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     <a
                       href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download`)}
                       download
-                      onClick={(e) => handleSafeDownload(e, `/api/artifacts/${activeReport.artifact_id}/download`, `${activeReport.title || '成绩分析报告'}.docx`)}
+                      onClick={async (e) => {
+                        const url = `/api/artifacts/${activeReport.artifact_id}/download`;
+                        const fname = `${activeReport.title || '成绩分析报告'}.docx`;
+                        if (savingReview) {
+                          e.preventDefault();
+                          return;
+                        }
+                        if (isReviewDirty) {
+                          e.preventDefault();
+                          const ok = await handleSaveReview();
+                          if (!ok) return;
+                          await triggerArtifactDownload(url, fname);
+                          return;
+                        }
+                        handleSafeDownload(e, url, fname);
+                      }}
                       className="btn btn-primary btn-sm"
                       style={{ textDecoration: 'none' }}
                       data-testid="btn-download-analytics-docx"
@@ -826,13 +849,13 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               </div>
 
               {toastMsg && (
-                <div className="callout-verified" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className="callout-verified hk-stage-swap" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <IconVerifyCheck size={15} color="var(--success)" /> {toastMsg}
                 </div>
               )}
 
               {(runningDiagLoop || diagLoopTraces.length > 0 || diagLoopItems.length > 0 || Boolean(diagLoopStage)) && (
-                <div className="hk-diag-loop-panel" data-testid="analytics-diag-loop-panel">
+                <div className="hk-diag-loop-panel hk-stage-swap" data-testid="analytics-diag-loop-panel">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
                       {cleanUserFacingText(diagLoopStage || '正在生成讲评与巩固资料…')}

@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v78';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v79';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -2664,9 +2664,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.8' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.9' });
     const billing = loadDemoBilling();
-    st.version = 'v7.8';
+    st.version = 'v7.9';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -4362,12 +4362,21 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   if (anaRevMatch && method === 'PUT') {
     const rid = decodeURIComponent(anaRevMatch[1]);
     const rep = state.analytics_reports.find((r) => r.id === rid);
+    const art = rep
+      ? state.artifacts.find(
+          (a) => a.id === rep.artifact_id || (a.meta as Record<string, unknown> | undefined)?.report_id === rid
+        ) || null
+      : null;
     if (rep) {
       rep.teacher_reviewed = Boolean(body.teacher_reviewed);
       rep.teacher_note = String(body.teacher_note || '');
+      if (art) {
+        art.verified_status = rep.teacher_reviewed ? 'verified' : 'needs_review';
+        art.revision_count = Number(art.revision_count || 0) + 1;
+      }
       persistState();
     }
-    return { ok: true } as T;
+    return { ok: true, artifact: cloneJson(art), teacher_reviewed: Boolean(rep?.teacher_reviewed) } as T;
   }
 
   if (path === '/api/mindmap/list' && method === 'GET') return { ok: true, mindmaps: cloneJson(state.mindmaps) } as T;
@@ -5953,6 +5962,139 @@ export async function downloadStaticDemoFile(url: string, fallbackName = 'edufor
             ...pl.days.map((d) => `- [ ] **${d.day}｜${d.focus}**（${d.minutes} 分钟）：${d.task}${d.checkpoint ? `｜验收：${d.checkpoint}` : ''}`),
             '',
           ].join('\n');
+        } else if (art.category === 'pptx') {
+          const deck = (state.ppt_decks.find((d) => d.pptx_artifact_id === aid || d.id === art.meta?.deck_id) ||
+            snap.ppt_decks.find((d) => d.pptx_artifact_id === aid || d.id === art.meta?.deck_id)) as
+            | {
+                title?: string;
+                subject?: string;
+                grade_level?: string;
+                slides?: {
+                  slide_number: number;
+                  title?: string;
+                  subtitle?: string;
+                  takeaway?: string;
+                  speaker_notes?: string;
+                  cards?: { heading?: string; body?: string; bullets?: string[] }[];
+                }[];
+              }
+            | undefined;
+          const lines = [
+            `# ${deck?.title || art.title || '演示课件'}`,
+            '',
+            `- 学科/学段：${deck?.subject || ''} · ${deck?.grade_level || ''}`,
+            '',
+          ];
+          for (const sl of deck?.slides || []) {
+            lines.push(`## 第 ${sl.slide_number} 页：${sl.title || ''}`);
+            if (sl.subtitle) lines.push(`> ${sl.subtitle}`);
+            for (const c of sl.cards || []) {
+              if (c.heading || c.body) lines.push(`- **${c.heading || '要点'}**：${c.body || ''}`);
+              for (const b of c.bullets || []) {
+                if (b) lines.push(`  - ${b}`);
+              }
+            }
+            if (sl.takeaway) lines.push(`- **核心结论**：${sl.takeaway}`);
+            if (sl.speaker_notes) lines.push('', `**试讲逐字稿**：${sl.speaker_notes}`);
+            lines.push('');
+          }
+          content = lines.join('\n');
+        } else if (art.category === 'docx_lesson') {
+          const les = (state.lessons.find((l) => l.artifact_id === aid || l.id === art.meta?.lesson_id) ||
+            snap.lessons.find((l) => l.artifact_id === aid || l.id === art.meta?.lesson_id)) as
+            | { title?: string; subject?: string; grade_level?: string; content?: Record<string, unknown> }
+            | undefined;
+          const c = (les?.content || {}) as Record<string, unknown>;
+          const stages = Array.isArray(c.teaching_stages) ? (c.teaching_stages as Record<string, unknown>[]) : [];
+          const lines = [
+            `# ${String(c.title || les?.title || art.title || '标准教案')}`,
+            '',
+            `- 学科/学段：${String(c.subject || les?.subject || '')} · ${String(c.grade_level || les?.grade_level || '')}`,
+            c.key_points ? `- **教学重点**：${String(c.key_points)}` : '',
+            c.difficult_points ? `- **教学难点**：${String(c.difficult_points)}` : '',
+            '',
+            '## 教学过程',
+            ...stages.map(
+              (st, idx) =>
+                `### ${idx + 1}. ${String(st.stage || '环节')}（${String(st.duration_min || '')} 分钟）\n- 教师活动：${String(st.teacher_activity || '')}\n- 学生活动：${String(st.student_activity || '')}\n- 设计意图：${String(st.design_intent || '')}`
+            ),
+            '',
+            c.board_layout ? `## 板书设计\n${String(c.board_layout)}\n` : '',
+            c.homework ? `## 分层作业\n${String(c.homework)}\n` : '',
+          ].filter(Boolean);
+          content = lines.join('\n');
+        } else if (art.category === 'docx_analytics') {
+          const rep = (state.analytics_reports.find((r) => r.artifact_id === aid || r.id === art.meta?.report_id) ||
+            snap.analytics_reports.find((r) => r.artifact_id === aid || r.id === art.meta?.report_id)) as
+            | {
+                title?: string;
+                teacher_reviewed?: boolean | number;
+                teacher_note?: string;
+                stats?: Record<string, unknown>;
+                ai_narrative?: Record<string, unknown>;
+              }
+            | undefined;
+          const st = (rep?.stats || {}) as Record<string, unknown>;
+          const nar = (rep?.ai_narrative || {}) as Record<string, unknown>;
+          content = [
+            `# ${rep?.title || art.title || '学情诊断报告'}`,
+            '',
+            `- **教师复核状态**：${rep?.teacher_reviewed ? '已人工复核签章' : '待教师复核'}`,
+            rep?.teacher_note ? `- **教师复核批注**：${rep.teacher_note}` : '',
+            `- **核心指标**：人数 ${String(st.student_count ?? '-')}｜均分 ${String(st.mean ?? '-')}｜中位数 ${String(st.median ?? '-')}｜标准差 ${String(st.std_dev ?? '-')}`,
+            '',
+            `## 整体学情综述\n${String(nar.executive_summary || '')}`,
+            '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+        } else if (art.category === 'docx_exam_student' || art.category === 'docx_exam_teacher') {
+          const isTeacher = art.category === 'docx_exam_teacher';
+          const exRec = (state.exams.find(
+            (e) => e.student_artifact_id === aid || e.teacher_artifact_id === aid || e.id === art.meta?.exam_id
+          ) ||
+            snap.exams.find(
+              (e) => e.student_artifact_id === aid || e.teacher_artifact_id === aid || e.id === art.meta?.exam_id
+            )) as
+            | {
+                title?: string;
+                exam?: {
+                  title?: string;
+                  questions?: {
+                    number?: number;
+                    q_type?: string;
+                    score?: number;
+                    stem?: string;
+                    options?: string[];
+                    parts?: { prompt?: string; answer?: string; explanation?: string }[];
+                    answer?: string;
+                    analysis?: string;
+                    explanation?: string;
+                  }[];
+                };
+              }
+            | undefined;
+          const qs = exRec?.exam?.questions || [];
+          const lines = [
+            `# ${exRec?.exam?.title || exRec?.title || art.title || '定制试卷'}（${isTeacher ? '教师解析卷' : '学生练习卷'}）`,
+            '',
+          ];
+          qs.forEach((q, idx) => {
+            lines.push(`### ${q.number || idx + 1}. [${q.q_type || '试题'} · ${q.score || 0} 分] ${q.stem || ''}`);
+            for (const opt of q.options || []) lines.push(`- ${opt}`);
+            for (const pt of q.parts || []) {
+              if (pt.prompt) lines.push(`- ${pt.prompt}`);
+              if (isTeacher && pt.answer) lines.push(`  - 小问答案：${pt.answer}`);
+              if (isTeacher && pt.explanation) lines.push(`  - 小问解析：${pt.explanation}`);
+            }
+            if (isTeacher) {
+              if (q.answer) lines.push(`- **参考答案**：${q.answer}`);
+              const exp = q.analysis || q.explanation;
+              if (exp) lines.push(`- **解析**：${exp}`);
+            }
+            lines.push('');
+          });
+          content = lines.join('\n');
         } else {
           content = `# ${art.title || '导出内容'}\n\n在在线静态演示模式下，系统已为您导出清晰文稿预览版。\n`;
         }

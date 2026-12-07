@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, uploadSourceFile } from '../services/api';
+import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
 import { ArtifactItem, PptDeck, PptTheme, TeachingTransferPayload } from '../types';
 import { isAbortError, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
@@ -94,6 +94,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [slideCount, setSlideCount] = useState(6);
   const [sourceMaterial, setSourceMaterial] = useState('');
   const [uploadedName, setUploadedName] = useState('');
+  const [uploadingSource, setUploadingSource] = useState(false);
   const [focusStage, setFocusStage] = useState(false);
 
   // Stream & edit state
@@ -104,9 +105,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [stopNote, setStopNote] = useState('');
   const streamAbortRef = useRef<AbortController | null>(null);
 
-  // Inline SVG text editing state
+  // Inline SVG text editing state (multi-field map prevents switching elements from discarding unsaved edits)
   const [selectedTextId, setSelectedTextId] = useState<string>('');
-  const [editTextValue, setEditTextValue] = useState<string>('');
+  const [slideEditsMap, setSlideEditsMap] = useState<Record<string, string>>({});
   const [editNotesValue, setEditNotesValue] = useState<string>('');
   const [fontScale, setFontScale] = useState<number>(1.0);
   const [draftSlideKey, setDraftSlideKey] = useState<string>('');
@@ -213,13 +214,16 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   const currentSlide = activeDeck?.slides[activeSlideIdx] || null;
   const currentSlideKey = activeDeck && currentSlide ? `${activeDeck.id}:${currentSlide.slide_number}` : '';
+  const currentEditValue = selectedTextId ? (slideEditsMap[selectedTextId] ?? '') : '';
 
   const isSlideDirty = useMemo(() => {
     if (!currentSlide || !currentSlideKey || draftSlideKey !== currentSlideKey) return false;
-    const origText = currentSlide.editable_texts.find((t) => t.id === selectedTextId)?.text ?? '';
+    const anyTextChanged = currentSlide.editable_texts.some(
+      (t) => (slideEditsMap[t.id] ?? t.text) !== t.text
+    );
     const origNotes = currentSlide.speaker_notes || '';
-    return editTextValue !== origText || editNotesValue !== origNotes || fontScale !== 1.0;
-  }, [currentSlide, currentSlideKey, draftSlideKey, selectedTextId, editTextValue, editNotesValue, fontScale]);
+    return anyTextChanged || editNotesValue !== origNotes || fontScale !== 1.0;
+  }, [currentSlide, currentSlideKey, draftSlideKey, slideEditsMap, editNotesValue, fontScale]);
 
   const requestSwitchSlide = (nextIdx: number) => {
     if (!activeDeck) return;
@@ -254,14 +258,19 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   useEffect(() => {
     if (!currentSlide || !activeDeck) return;
     setEditNotesValue(currentSlide.speaker_notes || '');
-    const firstEditable = currentSlide.editable_texts.find((t) => t.role === 'title') || currentSlide.editable_texts[0];
-    if (firstEditable) {
-      setSelectedTextId(firstEditable.id);
-      setEditTextValue(firstEditable.text);
-    } else {
-      setSelectedTextId('');
-      setEditTextValue('');
+    const initMap: Record<string, string> = {};
+    for (const item of currentSlide.editable_texts) {
+      initMap[item.id] = item.text;
     }
+    setSlideEditsMap(initMap);
+    const firstEditable = currentSlide.editable_texts.find((t) => t.role === 'title') || currentSlide.editable_texts[0];
+    setSelectedTextId((prev) =>
+      prev && currentSlide.editable_texts.some((t) => t.id === prev)
+        ? prev
+        : firstEditable
+        ? firstEditable.id
+        : ''
+    );
     setFontScale(1.0);
     setDraftSlideKey(`${activeDeck.id}:${currentSlide.slide_number}`);
   }, [activeDeck?.id, activeSlideIdx, currentSlide]);
@@ -398,8 +407,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   const handleUploadSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setErrorMsg('');
+    setUploadingSource(true);
     try {
       const res = await uploadSourceFile(file);
       setUploadedName(res.filename);
@@ -407,6 +418,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       setToastMsg(`已解析参考资料《${res.filename}》（${res.char_count} 字符）`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '文档上传失败');
+    } finally {
+      setUploadingSource(false);
     }
   };
 
@@ -489,21 +502,22 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     const found = currentSlide.editable_texts.find((item) => item.id === tid);
     if (found) {
       setSelectedTextId(found.id);
-      setEditTextValue(found.text);
-      setFontScale(1.0);
       setInspectorTab('text');
     }
   };
 
   const handleSaveInlineEdit = async () => {
-    if (!activeDeck || !currentSlide) return;
+    if (!activeDeck || !currentSlide) return false;
     setSavingSlide(true);
     setToastMsg('');
     setErrorMsg('');
     try {
       const edits: Record<string, string> = {};
-      if (selectedTextId) {
-        edits[selectedTextId] = editTextValue;
+      for (const item of currentSlide.editable_texts) {
+        const nextVal = slideEditsMap[item.id] ?? item.text;
+        if (nextVal !== item.text || (fontScale !== 1.0 && item.id === selectedTextId)) {
+          edits[item.id] = nextVal;
+        }
       }
       const res = await apiJson<{ slides: PptDeck['slides']; pptx_audit: PptDeck['pptx_audit']; edit_count: number }>(
         `/api/ppt/decks/${activeDeck.id}/slides/${currentSlide.slide_number}`,
@@ -533,6 +547,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (activeDeck && currentSlide && isSlideDirty && !savingSlide) {
           e.preventDefault();
@@ -543,7 +558,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDeck, currentSlide, isSlideDirty, savingSlide, selectedTextId, editTextValue, editNotesValue, fontScale]);
+  }, [activeDeck, currentSlide, isSlideDirty, savingSlide, selectedTextId, slideEditsMap, editNotesValue, fontScale]);
 
   const handleSwitchTheme = async (themeId: string) => {
     if (!activeDeck || switchingTheme) return;
@@ -613,7 +628,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   };
 
   const handleSynthesizeNarration = async () => {
-    if (!activeDeck || narrating) return;
+    if (!activeDeck || narrating || savingSlide) return;
+    if (isSlideDirty) {
+      const ok = await handleSaveInlineEdit();
+      if (!ok) return;
+    }
     setNarrating(true);
     setToastMsg('');
     setErrorMsg('');
@@ -623,9 +642,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         { method: 'POST', body: JSON.stringify({ voice: selectedVoice }) }
       );
       setAudioArtifact(res.audio_artifact);
-      const updatedDeck = { ...activeDeck, audio_artifact_id: res.audio_artifact.id };
-      setActiveDeck(updatedDeck);
-      setDecks((prev) => prev.map((d) => (d.id === updatedDeck.id ? updatedDeck : d)));
+      setActiveDeck((prev) =>
+        prev ? { ...prev, audio_artifact_id: res.audio_artifact.id } : prev
+      );
+      setDecks((prev) =>
+        prev.map((d) =>
+          d.id === activeDeck.id ? { ...d, audio_artifact_id: res.audio_artifact.id } : d
+        )
+      );
       setToastMsg('试讲示范语音已合成完成。');
       onArtifactsChanged();
     } catch (err) {
@@ -712,8 +736,17 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             <label className="field-label">参考资料（支持 Word、PDF、课件或文稿）</label>
             <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
               <IconUploadCloud size={14} />
-              {uploadedName ? `已导入：${uploadedName}` : '上传参考资料'}
-              <input type="file" hidden accept=".pdf,.docx,.pptx,.tex,.latex,.html,.zip,.md,.txt" onChange={handleUploadSource} />
+              {uploadingSource ? '正在解析资料…' : uploadedName ? `已导入：${uploadedName}` : '上传参考资料'}
+              <input
+                type="file"
+                hidden
+                disabled={uploadingSource}
+                accept=".pdf,.docx,.pptx,.tex,.latex,.html,.zip,.md,.txt"
+                onClick={(e) => {
+                  (e.currentTarget as HTMLInputElement).value = '';
+                }}
+                onChange={handleUploadSource}
+              />
             </label>
             {sourceMaterial && (
               <div className="callout-pedagogy" style={{ fontSize: 11.5, marginTop: 6, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -873,7 +906,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     <button
                       type="button"
                       className="btn btn-surface btn-sm"
-                      onClick={() => {
+                      disabled={savingSlide}
+                      onClick={async () => {
+                        if (isSlideDirty) {
+                          if (savingSlide) return;
+                          const ok = await handleSaveInlineEdit();
+                          if (!ok) return;
+                        }
                         setElapsedSec(0);
                         setTimerPaused(false);
                         setPresenterMode(true);
@@ -886,7 +925,20 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       <a
                         href={resolveApiUrl(downloadPptxUrl)}
                         download
-                        onClick={(e) => handleSafeDownload(e, downloadPptxUrl, `${activeDeck?.title || '演示课件'}.pptx`)}
+                        onClick={async (e) => {
+                          if (savingSlide) {
+                            e.preventDefault();
+                            return;
+                          }
+                          if (isSlideDirty) {
+                            e.preventDefault();
+                            const ok = await handleSaveInlineEdit();
+                            if (!ok) return;
+                            await triggerArtifactDownload(downloadPptxUrl, `${activeDeck?.title || '演示课件'}.pptx`);
+                            return;
+                          }
+                          handleSafeDownload(e, downloadPptxUrl, `${activeDeck?.title || '演示课件'}.pptx`);
+                        }}
                         className="btn btn-primary btn-sm"
                         style={{ textDecoration: 'none' }}
                         data-testid="btn-download-pptx"
@@ -1051,6 +1103,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     </div>
                   </div>
 
+                  {selectedTextId && /^[a-zA-Z0-9_-]+$/.test(selectedTextId) && (
+                    <style>{`[data-testid="ppt-svg-stage"] svg text[id="${selectedTextId}"] { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 4px; }`}</style>
+                  )}
                   <div
                     key={activeSlideIdx}
                     className="slide-stage-frame hk-view-enter"
@@ -1121,18 +1176,19 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         className="select"
                         value={selectedTextId}
                         onChange={(e) => {
-                          const tid = e.target.value;
-                          setSelectedTextId(tid);
-                          const f = currentSlide.editable_texts.find((x) => x.id === tid);
-                          setEditTextValue(f?.text || '');
-                          setFontScale(1.0);
+                          setSelectedTextId(e.target.value);
                         }}
+                        data-testid="ppt-text-item-select"
                       >
-                        {currentSlide.editable_texts.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            [{ELEMENT_ROLE_ZH[item.role] || '文本'}] {item.text.replace(/\n/g, ' ').slice(0, 34)}
-                          </option>
-                        ))}
+                        {currentSlide.editable_texts.map((item) => {
+                          const displayVal = slideEditsMap[item.id] ?? item.text;
+                          const editedMark = displayVal !== item.text ? '● ' : '';
+                          return (
+                            <option key={item.id} value={item.id}>
+                              {editedMark}[{ELEMENT_ROLE_ZH[item.role] || '文本'}] {displayVal.replace(/\n/g, ' ').slice(0, 34)}
+                            </option>
+                          );
+                        })}
                       </select>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, fontSize: 12 }}>
                         字号微调：
@@ -1153,10 +1209,15 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       <textarea
                         className="textarea"
                         rows={3}
-                        value={editTextValue}
-                        onChange={(e) => setEditTextValue(e.target.value)}
+                        value={currentEditValue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (selectedTextId) {
+                            setSlideEditsMap((prev) => ({ ...prev, [selectedTextId]: val }));
+                          }
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !savingSlide) {
+                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !savingSlide) {
                             e.preventDefault();
                             void handleSaveInlineEdit();
                           }
@@ -1175,7 +1236,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       value={editNotesValue}
                       onChange={(e) => setEditNotesValue(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !savingSlide) {
+                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !savingSlide) {
                           e.preventDefault();
                           void handleSaveInlineEdit();
                         }
@@ -1198,14 +1259,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         <IconVoiceWave size={14} color="var(--accent)" />
                         {narrating ? '合成中…' : '生成试讲配音'}
                       </button>
-                      {isStaticDemoMode() && (
+                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
                         <button
                           type="button"
                           className={`btn btn-sm ${browserSpeaking ? 'btn-danger-soft' : 'btn-surface'}`}
                           onClick={handleBrowserSpeak}
                           data-testid="btn-browser-tts-preview"
                         >
-                          {browserSpeaking ? '⏹ 停止朗读' : '试听语音朗读'}
+                          {browserSpeaking ? '⏹ 停止朗读' : '本页即刻试听'}
                         </button>
                       )}
                     </div>
@@ -1302,7 +1363,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 <div key={`pres-notes-${activeSlideIdx}`} className="hk-stage-swap">
                   <div style={{ fontSize: 11.5, color: '#8FD3B8', marginBottom: 8, fontWeight: 700 }}>试讲提词器 / 演讲者备注</div>
                   <div style={{ fontSize: 15.5, lineHeight: 1.82, color: '#F4F1EA', whiteSpace: 'pre-wrap' }}>
-                    <MathText text={currentSlide.speaker_notes} />
+                    <MathText text={draftSlideKey === currentSlideKey ? editNotesValue : currentSlide.speaker_notes} />
                   </div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>

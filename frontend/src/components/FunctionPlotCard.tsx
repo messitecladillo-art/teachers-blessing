@@ -429,10 +429,13 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   const [paramA, setParamA] = useState(3.0);
   const [paramB, setParamB] = useState(2.0);
   const [exprInput, setExprInput] = useState(initialExpr);
+  const [plottedExpr2D, setPlottedExpr2D] = useState(initialExpr.trim());
   const [plot, setPlot] = useState<FunctionPlotData | null>(initialPlotData);
   const [loading2D, setLoading2D] = useState(false);
   const [xCursor, setXCursor] = useState<number>(1.0);
   const [showDeriv, setShowDeriv] = useState(true);
+  const svg2DRef = useRef<SVGSVGElement | null>(null);
+  const dragging2DRef = useRef<boolean>(false);
 
   // === Dimension 2: 3D Surface / Geometry / VSEPR State ===
   const [model3D, setModel3D] = useState<Model3DId>('saddle');
@@ -442,6 +445,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   const [vseprMolecule, setVseprMolecule] = useState<'CH4' | 'NH3' | 'H2O'>('H2O');
   const [showContour3D, setShowContour3D] = useState(true);
   const [expr3DInput, setExpr3DInput] = useState('x^2 - y^2');
+  const [plottedExpr3D, setPlottedExpr3D] = useState('x^2 - y^2');
   const [surfaceData, setSurfaceData] = useState<Surface3DData | null>(null);
   const [loading3D, setLoading3D] = useState(false);
   const [error3D, setError3D] = useState('');
@@ -462,6 +466,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   const dragPhaseRef = useRef<{ down: boolean; lx: number }>({ down: false, lx: 0 });
   const [insertingTarget, setInsertingTarget] = useState<'ppt' | 'lesson' | null>(null);
   const [insertToast, setInsertToast] = useState('');
+  const [insertToastKind, setInsertToastKind] = useState<'ok' | 'err'>('ok');
   const mountedRef = useRef(true);
   const toastTimerRef = useRef<number | null>(null);
   const plotReqRef = useRef(0);
@@ -564,10 +569,12 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         }),
       });
       if (!mountedRef.current) return;
+      setInsertToastKind('ok');
       setInsertToast(`已插入${target === 'lesson' ? '教案' : '课件'}《${res.target_title.slice(0, 14)}》`);
       onArtifactsChanged?.();
     } catch (e) {
       if (!mountedRef.current) return;
+      setInsertToastKind('err');
       setInsertToast(e instanceof Error ? e.message : '插入失败');
     } finally {
       if (mountedRef.current) {
@@ -637,6 +644,9 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       }
 
       setPlot(normalized);
+      if (normalized.ok) {
+        setPlottedExpr2D(cleanExpr);
+      }
       if (normalized.ok && normalized.curve_samples?.length) {
         const mid = normalized.curve_samples[Math.floor(normalized.curve_samples.length * 0.35)];
         setXCursor(mid?.x ?? 0);
@@ -680,6 +690,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         return;
       }
       setSurfaceData(res);
+      setPlottedExpr3D(cleanExpr);
       setModel3D('custom_3d');
     } catch (err) {
       if (!mountedRef.current || reqId !== surfaceReqRef.current) return;
@@ -695,6 +706,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     if (initialPlotData && initialPlotData.ok) {
       setPlot(initialPlotData);
       setExprInput(initialPlotData.expression);
+      setPlottedExpr2D(initialPlotData.expression.trim());
       const mid = initialPlotData.curve_samples?.[Math.floor((initialPlotData.curve_samples?.length || 1) * 0.35)];
       if (mid) setXCursor(mid.x);
     } else {
@@ -1412,7 +1424,11 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       </div>
 
       {insertToast && (
-        <div className="callout-verified" style={{ fontSize: 12, marginBottom: 8, padding: '6px 10px' }} data-testid="plot-insert-toast">
+        <div
+          className={`${insertToastKind === 'err' ? 'callout-danger' : 'callout-verified'} hk-stage-swap`}
+          style={{ fontSize: 12, marginBottom: 8, padding: '6px 10px' }}
+          data-testid="plot-insert-toast"
+        >
           {insertToast}
         </div>
       )}
@@ -1476,7 +1492,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 )}
                 <button
                   type="button"
-                  className="btn btn-surface btn-sm"
+                  className={`btn btn-sm ${exprInput.trim() && exprInput.trim() !== plottedExpr2D ? 'btn-primary' : 'btn-surface'}`}
                   onClick={() => loadPlot(exprInput)}
                   disabled={loading2D || !exprInput.trim()}
                   data-testid="btn-replot-2d"
@@ -1606,7 +1622,55 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           })() : dynamic2D || plot?.ok ? (
             <>
               <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: isDark ? pal.bg : '#FFFFFF', padding: '6px 8px' }}>
-                <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+                <svg
+                  ref={svg2DRef}
+                  data-testid="plot-2d-svg"
+                  viewBox={`0 0 ${W} ${H}`}
+                  style={{
+                    width: '100%',
+                    height: 'auto',
+                    display: 'block',
+                    cursor: 'crosshair',
+                    touchAction: 'none',
+                    userSelect: 'none',
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    const rect = svg2DRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0) return;
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    dragging2DRef.current = true;
+                    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+                    const ratio = Math.max(0, Math.min(1, (svgX - px0) / Math.max(1, pw)));
+                    setXCursor(Number((xLo + ratio * (xHi - xLo)).toFixed(3)));
+                  }}
+                  onPointerMove={(e) => {
+                    if (!dragging2DRef.current) return;
+                    const rect = svg2DRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0) return;
+                    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+                    const ratio = Math.max(0, Math.min(1, (svgX - px0) / Math.max(1, pw)));
+                    setXCursor(Number((xLo + ratio * (xHi - xLo)).toFixed(3)));
+                  }}
+                  onPointerUp={(e) => {
+                    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    dragging2DRef.current = false;
+                  }}
+                  onPointerCancel={(e) => {
+                    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    dragging2DRef.current = false;
+                  }}
+                  onLostPointerCapture={() => {
+                    dragging2DRef.current = false;
+                  }}
+                  onDoubleClick={() => {
+                    setXCursor(Number(((xLo + xHi) * 0.5).toFixed(2)));
+                  }}
+                >
                   <defs>
                     <clipPath id={plotClipId}>
                       <rect x={px0} y={py0} width={pw} height={ph} />
@@ -1759,7 +1823,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               正在采样绘制函数图像…
             </div>
           ) : (
-            <div className="callout-danger" style={{ fontSize: 12.5, padding: '10px 12px' }}>
+            <div className="callout-danger hk-stage-swap" style={{ fontSize: 12.5, padding: '10px 12px' }}>
               {plot?.error || '当前表达式暂未生成实数曲线，请检查上方输入框语法后点击「重绘」。'}
             </div>
           )}
@@ -1812,14 +1876,24 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 placeholder="z = sin(x)*cos(y)"
                 data-testid="input-3d-expr"
               />
-              <button type="button" className="btn btn-surface btn-sm" onClick={() => loadSurface3D(expr3DInput)} disabled={loading3D} data-testid="btn-plot-3d">
+              <button
+                type="button"
+                className={`btn btn-sm ${
+                  expr3DInput.trim() && (model3D !== 'custom_3d' || expr3DInput.trim() !== plottedExpr3D)
+                    ? 'btn-primary'
+                    : 'btn-surface'
+                }`}
+                onClick={() => loadSurface3D(expr3DInput)}
+                disabled={loading3D}
+                data-testid="btn-plot-3d"
+              >
                 {loading3D ? '计算中…' : '绘制曲面'}
               </button>
             </div>
           </div>
 
           {error3D && (
-            <div className="callout-danger" style={{ fontSize: 12, padding: '6px 10px' }} data-testid="plot-3d-error">
+            <div className="callout-danger hk-stage-swap" style={{ fontSize: 12, padding: '6px 10px' }} data-testid="plot-3d-error">
               {error3D}
             </div>
           )}

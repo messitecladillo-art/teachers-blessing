@@ -72,6 +72,26 @@ export function handleSafeDownload(
   }
 }
 
+export async function triggerArtifactDownload(
+  url?: string | null,
+  fallbackFilename?: string
+): Promise<void> {
+  if (!url) return;
+  if (isStaticDemoMode()) {
+    const m = await loadDemoRuntime();
+    await m.downloadStaticDemoFile(url, fallbackFilename);
+    return;
+  }
+  if (typeof document === 'undefined') return;
+  const a = document.createElement('a');
+  a.href = resolveApiUrl(url);
+  if (fallbackFilename) a.download = fallbackFilename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export async function apiJson<T>(url: string, options?: RequestInit): Promise<T> {
   if (isStaticDemoMode()) {
     const m = await loadDemoRuntime();

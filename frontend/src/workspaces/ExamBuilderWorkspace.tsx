@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
-import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl } from '../services/api';
-import { cleanUserFacingText, isAbortError, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
+import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
+import { cleanUserFacingText, isAbortError, smoothScrollBehavior, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import {
   AgentLinkedItem,
   AgentToolTrace,
@@ -235,6 +235,16 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   };
 
   const hasSelectedExamRef = useRef(false);
+  const takeQRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const isAnswerFilled = (val: unknown): boolean => {
+    if (val === undefined || val === null) return false;
+    if (typeof val === 'string') return val.trim().length > 0;
+    if (typeof val === 'object') {
+      return Object.values(val as Record<string, unknown>).some((v) => String(v ?? '').trim().length > 0);
+    }
+    return false;
+  };
 
   const cancelActiveExamStream = () => {
     const prevCtrl = streamAbortRef.current;
@@ -375,6 +385,17 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     if (!activeExam || submittingExam || answeredCount === 0) return;
     if (answeredCount < totalQuestionCount && !confirmUnansweredSubmit) {
       setConfirmUnansweredSubmit(true);
+      const firstUnanswered = activeExam.exam.questions.find((q, idx) => {
+        const qid = q.id || `q${idx + 1}`;
+        return !isAnswerFilled(userAnswers[qid]);
+      });
+      if (firstUnanswered) {
+        const idx = activeExam.exam.questions.indexOf(firstUnanswered);
+        const qid = firstUnanswered.id || `q${idx + 1}`;
+        window.requestAnimationFrame(() => {
+          takeQRefs.current[qid]?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+        });
+      }
       return;
     }
     setConfirmUnansweredSubmit(false);
@@ -402,6 +423,21 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       setSubmittingExam(false);
     }
   };
+
+  useEffect(() => {
+    if (viewMode !== 'take' || submissionResult) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !submittingExam && answeredCount > 0) {
+        e.preventDefault();
+        void handleSubmitOnlineExam();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, submissionResult, submittingExam, answeredCount, totalQuestionCount, confirmUnansweredSubmit, userAnswers, activeExam?.id]);
 
   const handlePracticeWeakTopics = async () => {
     if (remediating) return;
@@ -653,8 +689,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     }
   };
 
-  const handleSaveExam = async () => {
-    if (!activeExam) return;
+  const handleSaveExam = async (): Promise<boolean> => {
+    if (!activeExam) return false;
     setSaving(true);
     setErrorMsg('');
     setToastMsg('');
@@ -1290,7 +1326,22 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   <a
                     href={resolveApiUrl(`/api/artifacts/${activeExam.student_artifact_id}/download`)}
                     download
-                    onClick={(e) => handleSafeDownload(e, `/api/artifacts/${activeExam.student_artifact_id}/download`, `${activeExam.exam.title || '测验试卷'}_学生卷.docx`)}
+                    onClick={async (e) => {
+                      const dlUrl = `/api/artifacts/${activeExam.student_artifact_id}/download`;
+                      const fname = `${activeExam.exam.title || '测验试卷'}_学生卷.docx`;
+                      if (saving) {
+                        e.preventDefault();
+                        return;
+                      }
+                      if (isExamDirty) {
+                        e.preventDefault();
+                        const ok = await handleSaveExam();
+                        if (!ok) return;
+                        await triggerArtifactDownload(dlUrl, fname);
+                        return;
+                      }
+                      handleSafeDownload(e, dlUrl, fname);
+                    }}
                     className={`btn btn-sm ${viewMode === 'student' ? 'btn-primary' : 'btn-surface'}`}
                     style={{ textDecoration: 'none' }}
                     data-testid="btn-download-student-exam"
@@ -1301,7 +1352,22 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     <a
                       href={resolveApiUrl(`/api/artifacts/${activeExam.teacher_artifact_id}/download`)}
                       download
-                      onClick={(e) => handleSafeDownload(e, `/api/artifacts/${activeExam.teacher_artifact_id}/download`, `${activeExam.exam.title || '测验试卷'}_解析卷.docx`)}
+                      onClick={async (e) => {
+                        const dlUrl = `/api/artifacts/${activeExam.teacher_artifact_id}/download`;
+                        const fname = `${activeExam.exam.title || '测验试卷'}_解析卷.docx`;
+                        if (saving) {
+                          e.preventDefault();
+                          return;
+                        }
+                        if (isExamDirty) {
+                          e.preventDefault();
+                          const ok = await handleSaveExam();
+                          if (!ok) return;
+                          await triggerArtifactDownload(dlUrl, fname);
+                          return;
+                        }
+                        handleSafeDownload(e, dlUrl, fname);
+                      }}
                       className={`btn btn-sm ${viewMode === 'teacher' ? 'btn-primary' : 'btn-surface'}`}
                       style={{ textDecoration: 'none' }}
                       data-testid="btn-download-teacher-exam"
@@ -1309,7 +1375,29 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       <IconDownloadBox size={13} /> 下载解析卷
                     </a>
                   )}
-                  <button type="button" className="btn btn-surface btn-sm" onClick={() => window.print()}>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    disabled={saving}
+                    onClick={async () => {
+                      if (isExamDirty) {
+                        if (saving) return;
+                        const ok = await handleSaveExam();
+                        if (!ok) return;
+                      }
+                      if (viewMode === 'edit') {
+                        setViewMode('student');
+                        window.requestAnimationFrame(() => {
+                          window.requestAnimationFrame(() => {
+                            window.print();
+                          });
+                        });
+                        return;
+                      }
+                      window.print();
+                    }}
+                    data-testid="btn-print-exam"
+                  >
                     打印试卷
                   </button>
                   {!(viewMode === 'take' && !submissionResult) && (
@@ -1646,9 +1734,26 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       const qid = q.id || `q${idx + 1}`;
                       const curVal = userAnswers[qid];
                       const itemGrade = submissionResult?.item_results.find((it) => it.question_id === qid);
+                      const highlightUnanswered =
+                        confirmUnansweredSubmit && !submissionResult && !isAnswerFilled(curVal);
 
                       return (
-                        <div key={qid} style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                        <div
+                          key={qid}
+                          ref={(el) => {
+                            takeQRefs.current[qid] = el;
+                          }}
+                          data-unanswered={highlightUnanswered ? 'true' : undefined}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: 8,
+                            background: 'var(--bg-subtle)',
+                            border: highlightUnanswered
+                              ? '1.5px solid var(--warn)'
+                              : '1px solid var(--border-hairline)',
+                            transition: 'border-color 180ms var(--ease-out-expo)',
+                          }}
+                        >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                             <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 13.5 }}>
                               第 {idx + 1} 题 · {q.type} ({q.score} 分)
@@ -1865,10 +1970,11 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                               value={replaceInstruction}
                               onChange={(e) => setReplaceInstruction(e.target.value)}
                               onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing) return;
                                 if (e.key === 'Escape') {
                                   e.stopPropagation();
                                   setReplaceTargetIdx(null);
-                                } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && replacingIdx !== idx) {
+                                } else if (e.key === 'Enter' && replacingIdx !== idx) {
                                   e.preventDefault();
                                   void handleReplaceQuestion(idx);
                                 }

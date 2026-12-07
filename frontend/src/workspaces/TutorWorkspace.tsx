@@ -205,6 +205,11 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     clearAttemptDraft();
   };
 
+  const [verifyingExpr, setVerifyingExpr] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [errBookNotice, setErrBookNotice] = useState('');
+  useAutoDismiss(errBookNotice, () => setErrBookNotice(''), 3400);
+
   const handleSaveErrNote = async (itemId: string) => {
     if (savingErrEdit) return;
     setSavingErrEdit(true);
@@ -222,6 +227,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         )
       );
       setEditingErrId(null);
+      setErrBookNotice('✓ 错题笔记已更新');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存错题笔记失败');
     } finally {
@@ -517,15 +523,20 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   };
 
   const handleQuickVerify = async () => {
-    if (!quickExpr.trim()) return;
+    if (!quickExpr.trim() || verifyingExpr) return;
+    setVerifyingExpr(true);
+    setQuickError('');
     try {
       const res = await apiJson<{ verification: { badge: string; detail: string } }>(
         '/api/tutor/verify-expression',
         { method: 'POST', body: JSON.stringify({ expression: quickExpr }) }
       );
       setQuickResult(res.verification);
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setQuickResult(null);
+      setQuickError(err instanceof Error ? err.message : '算式校验未完成，请检查括号或乘号书写');
+    } finally {
+      setVerifyingExpr(false);
     }
   };
 
@@ -585,13 +596,22 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     setCreatingPlan(true);
     setErrorMsg('');
     try {
-      const weak = errorBook.slice(0, 3).map((e) => e.topic_tag);
+      const rawCustom = planTitle
+        .trim()
+        .replace(/[·\s]*(7日|七日)?(复习|学习)?计划$/g, '')
+        .trim();
+      const errTags = errorBook.slice(0, 3).map((e) => e.topic_tag);
+      const mergedTopics = rawCustom
+        ? [rawCustom, ...errTags.filter((t) => t !== rawCustom)].slice(0, 3)
+        : errTags.length
+        ? errTags
+        : [solution?.topic_tag || planTitle.trim() || '核心专题巩固'];
       const res = await apiJson<{ plan: StudyPlanRecord }>('/api/tutor/study-plans', {
         method: 'POST',
         body: JSON.stringify({
           title: planTitle,
           goal: planGoal,
-          weak_topics: weak.length ? weak : [solution?.topic_tag || planTitle],
+          weak_topics: mergedTopics,
           daily_minutes: 45,
         }),
       });
@@ -629,8 +649,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       onArtifactsChanged();
       setMobilePane('stage');
       stageRef.current?.scrollTo({ top: 0, behavior: smoothScrollBehavior() });
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成思维导图失败，请稍后重试');
     }
   };
 
@@ -890,6 +910,12 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
               </div>
             )}
 
+            {errBookNotice && (
+              <div className="callout-verified hk-stage-swap" style={{ fontSize: 12.5 }}>
+                {errBookNotice}
+              </div>
+            )}
+
             {errorBook.length === 0 ? (
               <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)' }}>
                 暂无错题记录，在答疑解析底部点击「收入错题本」即可沉淀。
@@ -1013,13 +1039,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             value={editMistakeVal}
                             onChange={(e) => setEditMistakeVal(e.target.value)}
                             onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
                               if (e.key === 'Escape') {
                                 e.stopPropagation();
                                 setEditingErrId(null);
                               } else if (
                                 e.key === 'Enter' &&
                                 (e.ctrlKey || e.metaKey) &&
-                                !e.nativeEvent.isComposing &&
                                 !savingErrEdit
                               ) {
                                 e.preventDefault();
@@ -1037,13 +1063,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             value={editTakeawayVal}
                             onChange={(e) => setEditTakeawayVal(e.target.value)}
                             onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
                               if (e.key === 'Escape') {
                                 e.stopPropagation();
                                 setEditingErrId(null);
                               } else if (
                                 e.key === 'Enter' &&
                                 (e.ctrlKey || e.metaKey) &&
-                                !e.nativeEvent.isComposing &&
                                 !savingErrEdit
                               ) {
                                 e.preventDefault();
@@ -1576,18 +1602,24 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     <button
                       type="button"
                       className="btn btn-surface btn-sm"
+                      disabled={verifyingExpr || !quickExpr.trim()}
                       onClick={() => {
-                        handleQuickVerify();
+                        void handleQuickVerify();
                         if (!quickExpr.includes('=')) setActivePlotExpr(quickExpr);
                       }}
                     >
-                      验算
+                      {verifyingExpr ? '验算中…' : '验算'}
                     </button>
                   </div>
+                  {quickError && (
+                    <div className="callout-danger hk-stage-swap" style={{ marginTop: 8, fontSize: 12 }}>
+                      {quickError}
+                    </div>
+                  )}
                   {quickResult && (
-                    <div className="callout-verified" style={{ marginTop: 8, fontSize: 12 }}>
+                    <div className="callout-verified hk-stage-swap" style={{ marginTop: 8, fontSize: 12 }}>
                       <strong>{cleanUserFacingText(quickResult.badge)}：</strong>
-                      <MathText text={quickResult.detail} />
+                      <MathText text={cleanUserFacingText(quickResult.detail)} />
                     </div>
                   )}
                 </div>
@@ -1802,7 +1834,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
                     二、三级渐进式启发提示
                   </h3>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {unlockedHints > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setUnlockedHints(1)}
+                        data-testid="btn-collapse-hints"
+                      >
+                        收起提示
+                      </button>
+                    )}
                     {unlockedHints < (solution.hints || []).length && (
                       <button
                         type="button"
