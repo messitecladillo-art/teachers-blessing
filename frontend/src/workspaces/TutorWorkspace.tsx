@@ -68,6 +68,12 @@ interface TutorWorkspaceProps {
   onConsumeExternalMindmap?: () => void;
   onOpenPedagogyVault?: () => void;
   onStartRemediationExam?: (examId: string) => void;
+  onOpenInsertedTarget?: (
+    target: 'lesson' | 'ppt',
+    targetId?: string,
+    targetTitle?: string,
+    slideNumber?: number
+  ) => void;
 }
 
 export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
@@ -85,6 +91,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   onConsumeExternalMindmap,
   onOpenPedagogyVault,
   onStartRemediationExam,
+  onOpenInsertedTarget,
 }) => {
   const [domainId, setDomainId] = useState('math');
   const [branch, setBranch] = useState('初等与高中数学');
@@ -781,6 +788,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   branch={branch}
                   externalMindmap={inlineMindmap}
                   onArtifactsChanged={onArtifactsChanged}
+                  onOpenInsertedTarget={onOpenInsertedTarget}
                 />
               </div>
             )}
@@ -1767,6 +1775,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   externalMindmap={inlineMindmap}
                   onExpandMindmap={() => onChangeSubTab('mindmap')}
                   onArtifactsChanged={onArtifactsChanged}
+                  onOpenInsertedTarget={onOpenInsertedTarget}
                 />
               </Suspense>
             )}

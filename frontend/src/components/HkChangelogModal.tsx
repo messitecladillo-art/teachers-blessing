@@ -28,14 +28,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v8.1"
+        aria-label="版本更新 · v8.2"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v8.1</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.1 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v8.2</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.2 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -44,21 +44,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 首页即时协助第 0 帧乐观气泡、上翻阅读免打扰与一键回底胶囊</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 四大专项工坊统一编辑体验：教学环节增删调序、就地还原与流转前自动保存</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              提问发出瞬间即呈现清晰气泡（中断自动回填草稿），流式推进期间上翻阅读公式不再强行拉底，偏离底部自动浮现「回到最新回复 / 查看实时进展」轻胶囊，试卷产物卡支持直达解析卷，深色输入框消除聚焦亮边。
+              教案支持自由新增、上下调序与移除教学环节；教案、课件、试卷、学情四处工坊统一支持未存草稿一键「还原」、档案多时自动浮现搜索框，并在转为课件前自动保存最新修改。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 文件库非空分类动态计数漫游、焦点精准归还与侧边栏 Ctrl+\ 快捷收展</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 课件试讲限时节奏条与提词朗读、在线作答题号跳转与错题聚焦</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              文件库实时统计各类别数量并自动隐藏空分类、支持左右方向键切换与关窗焦点归还，窄屏新生成文件提供头像轻提示；全站新增 Ctrl+\ 一键收起/展开侧边栏腾出画布。
+              全屏试讲视图新增 10/15/45 分钟课时参考、三档提词字号与讲稿即刻朗读；在线作答新增题号速跳条，交卷后支持一键「仅看错题 (K)」，成绩分析薄弱题支持单点直出专项练习。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 学习日历「整月 / 本周」聚焦切换、打卡一键撤回、集市整卡预览与速查表单节复制</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 导图键盘连贯增删节点、画板插入直达查看与 Ctrl+K 讲义章节直开</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              学习日历新增整月与本周双视图（手机端默认聚焦本周）及完成待办 4 秒无打断撤回；课程集市支持整卡点击/键盘预览单元看点；学科速查表每节公式卡均可独立一键复制。
+              结构导图选中节点即可按 Tab 增子项、Enter 增同级、Del 删除及 Ctrl+滚轮缩放；函数图形插入教案或课件后支持一键「前往查看」，Ctrl+K 点击讲义直接打开章节预览，板书编辑未保存关闭自动提醒防丢。
             </div>
           </div>
 

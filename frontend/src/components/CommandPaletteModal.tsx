@@ -23,6 +23,7 @@ interface CommandPaletteModalProps {
   courses?: CourseRecord[];
   threads?: AgentThread[];
   onOpenArtifact?: (art: ArtifactItem) => void;
+  onOpenDoc?: (docId: string) => void;
   onOpenThread?: (tid: string) => void;
   onAskInstant?: (prompt: string) => void;
   onNavigateRoute?: (r: HkRoute, tab?: HomeTab) => void;
@@ -113,6 +114,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   courses = [],
   threads = [],
   onOpenArtifact,
+  onOpenDoc,
   onOpenThread,
   onAskInstant,
   onNavigateRoute,
@@ -132,6 +134,39 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const itemRefs = useRef<Record<number, HTMLElement | null>>({});
   const artifactLinkRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const suppressReturnFocusRef = useRef(false);
+  const focusedOnOpenRef = useRef(false);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      suppressReturnFocusRef.current = false;
+      focusedOnOpenRef.current = false;
+    } else if (!open && wasOpenRef.current) {
+      focusedOnOpenRef.current = false;
+      const shouldRestore = !suppressReturnFocusRef.current;
+      suppressReturnFocusRef.current = false;
+      const returnEl = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (shouldRestore && returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !mounted || focusedOnOpenRef.current) return;
+    focusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;
@@ -297,6 +332,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const executeCmd = useCallback(
     (cmd: WorkbenchCmdItem) => {
+      suppressReturnFocusRef.current = true;
       if (cmd.kind === 'route' && cmd.route) {
         if (onNavigateRoute) {
           onNavigateRoute(cmd.route, cmd.homeTab);
@@ -319,6 +355,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const executeCourseItem = useCallback(
     (item: CourseLectureMatch) => {
+      suppressReturnFocusRef.current = true;
       if (item.entryType === 'lecture') {
         onOpenWhiteboard?.(item.courseId, item.lectureId);
       } else {
@@ -341,12 +378,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
     for (const tp of matchedTopics) {
       actions.push(() => {
+        suppressReturnFocusRef.current = true;
         onApplyPedagogyToTutor(tp);
         onClose();
       });
     }
     for (const art of matchedArts) {
       actions.push(() => {
+        suppressReturnFocusRef.current = true;
         if (onOpenArtifact) {
           onOpenArtifact(art);
         } else {
@@ -357,13 +396,19 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
     for (const doc of matchedDocs) {
       actions.push(() => {
-        onNavigateRoute?.('kb');
+        suppressReturnFocusRef.current = true;
+        if (onOpenDoc) {
+          onOpenDoc(doc.id);
+        } else {
+          onNavigateRoute?.('kb');
+        }
         onClose();
       });
     }
     if (onOpenThread) {
       for (const th of matchedThreads) {
         actions.push(() => {
+          suppressReturnFocusRef.current = true;
           onOpenThread(th.id);
           onClose();
         });
@@ -372,6 +417,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     if (hasAskInstantAction && onAskInstant) {
       const promptText = query.trim();
       actions.push(() => {
+        suppressReturnFocusRef.current = true;
         onAskInstant(promptText);
         onClose();
       });
@@ -390,6 +436,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     executeCourseItem,
     onApplyPedagogyToTutor,
     onOpenArtifact,
+    onOpenDoc,
     onNavigateRoute,
     onOpenThread,
     onAskInstant,
@@ -487,6 +534,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         >
           <IconCommandK size={16} color="var(--accent)" />
           <input
+            ref={inputRef}
             autoFocus
             className="input"
             style={{ border: 'none', boxShadow: 'none', padding: '4px 0', fontSize: 14, flex: 1 }}
@@ -723,6 +771,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         <div
                           style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
                           onClick={() => {
+                            suppressReturnFocusRef.current = true;
                             onApplyPedagogyToTutor(t);
                             onClose();
                           }}
@@ -742,6 +791,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                             type="button"
                             className="btn btn-surface btn-sm"
                             onClick={() => {
+                              suppressReturnFocusRef.current = true;
                               onApplyPedagogyToTutor(t);
                               onClose();
                             }}
@@ -752,6 +802,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                             type="button"
                             className="btn btn-primary btn-sm"
                             onClick={() => {
+                              suppressReturnFocusRef.current = true;
                               onApplyPedagogyToPpt(t);
                               onClose();
                             }}
@@ -796,7 +847,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       >
                         <span
                           style={{ fontSize: 12.5, fontWeight: 600, flex: 1, minWidth: 0, cursor: onOpenArtifact ? 'pointer' : 'default', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                          onClick={() => onOpenArtifact?.(a)}
+                          onClick={() => {
+                            if (!onOpenArtifact) return;
+                            suppressReturnFocusRef.current = true;
+                            onOpenArtifact(a);
+                          }}
                         >
                           {a.title}
                         </span>
@@ -805,7 +860,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              onClick={() => onOpenArtifact(a)}
+                              onClick={() => {
+                                suppressReturnFocusRef.current = true;
+                                onOpenArtifact(a);
+                              }}
                             >
                               打开
                             </button>
@@ -861,7 +919,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         <div
                           style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
                           onClick={() => {
-                            onNavigateRoute?.('kb');
+                            suppressReturnFocusRef.current = true;
+                            if (onOpenDoc) {
+                              onOpenDoc(doc.id);
+                            } else {
+                              onNavigateRoute?.('kb');
+                            }
                             onClose();
                           }}
                         >
@@ -878,6 +941,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                               type="button"
                               className="btn btn-surface btn-sm"
                               onClick={() => {
+                                suppressReturnFocusRef.current = true;
                                 onAskInstant(`请查阅讲义《${doc.title}》并梳理核心定理、易错点与典型例题`);
                                 onClose();
                               }}
@@ -888,8 +952,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
+                            data-testid={`cmdk-open-doc-${doc.id}`}
                             onClick={() => {
-                              onNavigateRoute?.('kb');
+                              suppressReturnFocusRef.current = true;
+                              if (onOpenDoc) {
+                                onOpenDoc(doc.id);
+                              } else {
+                                onNavigateRoute?.('kb');
+                              }
                               onClose();
                             }}
                           >
@@ -922,6 +992,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         data-active={active ? 'true' : 'false'}
                         onMouseEnter={() => setActiveIndex(flatIdx)}
                         onClick={() => {
+                          suppressReturnFocusRef.current = true;
                           onOpenThread(th.id);
                           onClose();
                         }}
@@ -969,6 +1040,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                     data-active={active ? 'true' : 'false'}
                     onMouseEnter={() => setActiveIndex(askInstantOffset)}
                     onClick={() => {
+                      suppressReturnFocusRef.current = true;
                       onAskInstant(query.trim());
                       onClose();
                     }}

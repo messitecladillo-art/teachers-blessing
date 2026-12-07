@@ -60,6 +60,38 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   const [billing, setBilling] = useState<BillingSummary | null>(llmStatus?.billing || null);
   const settingsBodyRef = useRef<HTMLDivElement | null>(null);
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const suppressReturnFocusRef = useRef(false);
+  const focusedOnOpenRef = useRef(false);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      suppressReturnFocusRef.current = false;
+      focusedOnOpenRef.current = false;
+    } else if (!open && wasOpenRef.current) {
+      focusedOnOpenRef.current = false;
+      const shouldRestore = !suppressReturnFocusRef.current;
+      suppressReturnFocusRef.current = false;
+      const returnEl = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (shouldRestore && returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !mounted || focusedOnOpenRef.current) return;
+    focusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      tabBtnRefs.current[initialTab]?.focus();
+    });
+  }, [open, mounted, initialTab]);
 
   const { value: animatedBalance, pulsing: balancePulsing } = useAnimatedNumber(billing?.balance ?? 360, 380);
 
@@ -197,6 +229,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
         body: JSON.stringify({ topics: weakTopics.slice(0, 3).map((w) => w.topic_tag), count: 4 }),
       });
       if (res.exam_record?.id) {
+        suppressReturnFocusRef.current = true;
         onClose();
         onStartRemediationExam(res.exam_record.id);
       }

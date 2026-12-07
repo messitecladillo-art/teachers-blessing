@@ -112,6 +112,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   const [latestArtifact, setLatestArtifact] = useState<ArtifactItem | null>(null);
   const [saveToast, setSaveToast] = useState('');
   const [pendingSwitchLesson, setPendingSwitchLesson] = useState<LessonRecord | null>(null);
+  const [archiveQuery, setArchiveQuery] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   const hasSelectedLessonRef = useRef(false);
   useAutoDismiss(saveToast, () => setSaveToast(''), 4000);
@@ -556,8 +557,47 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 </div>
               </div>
             )}
+            {lessons.length >= 5 && (
+              <div className="hk-input-clear-wrap" style={{ marginBottom: 6 }}>
+                <input
+                  className="input"
+                  style={{ height: 30, fontSize: 12, paddingLeft: 10, paddingRight: 26, borderRadius: 8 }}
+                  placeholder="筛选历史教案…"
+                  value={archiveQuery}
+                  onChange={(e) => setArchiveQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && archiveQuery && !e.nativeEvent.isComposing) {
+                      e.stopPropagation();
+                      setArchiveQuery('');
+                    }
+                  }}
+                  data-testid="lesson-archive-filter"
+                />
+                {archiveQuery && (
+                  <button
+                    type="button"
+                    className="hk-input-clear-btn"
+                    aria-label="清空教案筛选"
+                    onClick={() => setArchiveQuery('')}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 190, overflowY: 'auto' }}>
-              {lessons.map((l) => (
+              {(() => {
+                const filteredLessons = lessons.filter(
+                  (l) => !archiveQuery.trim() || `${l.title} ${l.subject}`.toLowerCase().includes(archiveQuery.trim().toLowerCase())
+                );
+                if (archiveQuery.trim() && filteredLessons.length === 0) {
+                  return (
+                    <div style={{ padding: '8px 4px', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                      未匹配到相关归档记录
+                    </div>
+                  );
+                }
+                return filteredLessons.map((l) => (
                 <button
                   key={l.id}
                   type="button"
@@ -575,7 +615,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{l.title}</span>
                   <span className="spine-count">{l.edit_count} 改</span>
                 </button>
-              ))}
+              ));
+              })()}
             </div>
           </div>
         </div>
@@ -633,10 +674,15 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               <div className="folio-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div
                   className="hk-segmented"
+                  role="tablist"
+                  aria-label="教案视图模式"
                   style={{ '--seg-count': 2, '--seg-index': viewMode === 'paper' ? 0 : 1 } as React.CSSProperties}
                 >
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'paper'}
+                    tabIndex={viewMode === 'paper' ? 0 : -1}
                     className={`hk-segmented-btn ${viewMode === 'paper' ? 'active' : ''}`}
                     style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5, padding: '6px 12px' }}
                     onClick={() => setViewMode('paper')}
@@ -646,6 +692,9 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'edit'}
+                    tabIndex={viewMode === 'edit' ? 0 : -1}
                     className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
                     style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5, padding: '6px 12px' }}
                     onClick={() => setViewMode('edit')}
@@ -657,6 +706,21 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
                   {isDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
+                  {isDirty && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm hk-stage-swap"
+                      disabled={saving}
+                      onClick={() => {
+                        if (activeLesson) {
+                          setDraft(JSON.parse(JSON.stringify(activeLesson.content)) as LessonContent);
+                        }
+                      }}
+                      data-testid="btn-revert-lesson"
+                    >
+                      还原
+                    </button>
+                  )}
                   {(viewMode === 'edit' || isDirty) && (
                     <button
                       type="button"
@@ -707,7 +771,13 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   <button
                     type="button"
                     className="btn btn-surface btn-sm"
-                    onClick={() =>
+                    disabled={saving}
+                    onClick={async () => {
+                      if (isDirty) {
+                        if (saving) return;
+                        const saved = await handleSaveEdits();
+                        if (!saved) return;
+                      }
                       onGeneratePptFromLesson(
                         draft.title,
                         draft.subject,
@@ -715,8 +785,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         formatLessonForPpt(draft, domainId, branch),
                         domainId,
                         branch
-                      )
-                    }
+                      );
+                    }}
                     data-testid="btn-lesson-to-ppt"
                   >
                     <IconSlideDeck size={13} color="var(--accent)" /> 转为课件
@@ -895,6 +965,26 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         <div style={{ fontSize: 13, lineHeight: 1.75 }}><MathText text={bbSub} /></div>
                       </div>
                     </div>
+                    {(draft.inserted_visuals || []).length > 0 && (
+                      <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="lesson-inserted-visuals">
+                        {(draft.inserted_visuals || []).map((vis, vIdx) => (
+                          <div
+                            key={`${vis.title}-${vIdx}`}
+                            style={{
+                              padding: '8px 12px',
+                              borderRadius: 8,
+                              background: 'var(--bg-subtle)',
+                              border: '1px solid var(--border-hairline)',
+                              fontSize: 12.5,
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            <strong style={{ color: 'var(--accent)' }}>画板图示 · {vis.title}：</strong>
+                            <MathText inline text={`$f(x) = ${vis.expr}$${vis.caption ? ` — ${vis.caption}` : ''}`} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </section>
 
                   {/* Section 5: Layered Practice & Verification Checklist */}
@@ -955,12 +1045,33 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="field-label">三、教学过程表逐单元格精修</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                      <label className="field-label" style={{ margin: 0 }}>三、教学过程表逐单元格精修</label>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        style={{ padding: '3px 10px', fontSize: 12 }}
+                        onClick={() => {
+                          const steps = [...(draft.teaching_steps || [])];
+                          steps.push({
+                            phase: `环节 ${steps.length + 1}：拓展探究`,
+                            duration: '5 分钟',
+                            teacher_activity: '结合典型变式引导对比辨析',
+                            student_activity: '独立动笔推演并同桌互查边界条件',
+                            design_intent: '强化核心方法迁移与易错点自检',
+                          });
+                          setDraft({ ...draft, teaching_steps: steps });
+                        }}
+                        data-testid="btn-add-lesson-step"
+                      >
+                        + 新增教学环节
+                      </button>
+                    </div>
                     <div style={{ overflowX: 'auto' }}>
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th style={{ width: '20%' }}>环节与时长</th>
+                            <th style={{ width: '21%' }}>环节与时长</th>
                             <th>教师主导活动</th>
                             <th>学生探究响应</th>
                             <th>设计意图</th>
@@ -991,6 +1102,55 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                                     setDraft({ ...draft, teaching_steps: next });
                                   }}
                                 />
+                                <div style={{ display: 'flex', gap: 4, marginTop: 6, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ padding: '1px 6px', fontSize: 11 }}
+                                    disabled={idx === 0}
+                                    title="上移此环节"
+                                    aria-label={`上移第 ${idx + 1} 环节`}
+                                    onClick={() => {
+                                      if (idx === 0) return;
+                                      const next = [...draft.teaching_steps];
+                                      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                      setDraft({ ...draft, teaching_steps: next });
+                                    }}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ padding: '1px 6px', fontSize: 11 }}
+                                    disabled={idx >= (draft.teaching_steps || []).length - 1}
+                                    title="下移此环节"
+                                    aria-label={`下移第 ${idx + 1} 环节`}
+                                    onClick={() => {
+                                      if (idx >= (draft.teaching_steps || []).length - 1) return;
+                                      const next = [...draft.teaching_steps];
+                                      [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                      setDraft({ ...draft, teaching_steps: next });
+                                    }}
+                                  >
+                                    ↓
+                                  </button>
+                                  {(draft.teaching_steps || []).length > 1 && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      style={{ padding: '1px 6px', fontSize: 11, color: 'var(--seal)' }}
+                                      title="删除此环节"
+                                      aria-label={`删除第 ${idx + 1} 环节`}
+                                      onClick={() => {
+                                        const next = draft.teaching_steps.filter((_, si) => si !== idx);
+                                        setDraft({ ...draft, teaching_steps: next });
+                                      }}
+                                    >
+                                      删除
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                               <td>
                                 <textarea

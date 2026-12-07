@@ -283,7 +283,7 @@ export function applyThemePreference(pref: ThemePreference): 'light' | 'dark' {
  * Auto-dismisses transient positive toast/notice messages after `delayMs` so stale banners never linger.
  */
 export function useAutoDismiss(
-  message: string,
+  message: string | boolean | null | undefined,
   onClear: () => void,
   delayMs = 3800,
   triggerKey?: number | string

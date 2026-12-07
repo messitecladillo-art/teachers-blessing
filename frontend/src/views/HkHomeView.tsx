@@ -1810,7 +1810,19 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       </div>
                     }
                   >
-                    <FunctionPlotCard initialExpr="x^3 - 3*x^2 + 2" />
+                    <FunctionPlotCard
+                      initialExpr="x^3 - 3*x^2 + 2"
+                      onArtifactsChanged={onArtifactsChanged}
+                      onOpenInsertedTarget={(target, targetId, targetTitle, slideNumber) =>
+                        onOpenLinkedItem({
+                          kind: target,
+                          id: targetId || '',
+                          title: targetTitle || '',
+                          subtitle: target === 'lesson' ? '教学设计' : '演示课件',
+                          slide_number: slideNumber,
+                        })
+                      }
+                    />
                   </Suspense>
                 </div>
               )}

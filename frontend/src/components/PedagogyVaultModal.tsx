@@ -22,7 +22,7 @@ interface PedagogyVaultModalProps {
   onApplyToTutor: (topic: PedagogyTopic) => void;
   onApplyToLesson: (topic: PedagogyTopic) => void;
   onApplyToPpt: (topic: PedagogyTopic) => void;
-  onCreateMindmap?: (topic: PedagogyTopic) => void;
+  onCreateMindmap?: (topic: PedagogyTopic) => Promise<void> | void;
 }
 
 export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
@@ -41,11 +41,50 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<PedagogyTopic | null>(null);
   const [loadingTopics, setLoadingTopics] = useState(false);
+  const [creatingMapId, setCreatingMapId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState('');
   const detailRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const suppressReturnFocusRef = useRef(false);
+  const focusedOnOpenRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const creatingMapRef = useRef<string | null>(null);
+  creatingMapRef.current = creatingMapId;
   const itemBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stepRef = useRef<(delta: 1 | -1) => void>(() => {});
   const queryRef = useRef(query);
   queryRef.current = query;
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      suppressReturnFocusRef.current = false;
+      focusedOnOpenRef.current = false;
+      setActionError('');
+      setCreatingMapId(null);
+    } else if (!open && wasOpenRef.current) {
+      focusedOnOpenRef.current = false;
+      const shouldRestore = !suppressReturnFocusRef.current;
+      suppressReturnFocusRef.current = false;
+      const returnEl = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (shouldRestore && returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !mounted || focusedOnOpenRef.current) return;
+    focusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;
@@ -60,7 +99,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
       .finally(() => setLoadingTopics(false));
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || creatingMapRef.current) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -112,6 +151,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
 
   useEffect(() => {
     detailRef.current?.scrollTo({ top: 0 });
+    setActionError('');
   }, [selected?.id]);
 
   const handleStepSelection = (delta: 1 | -1) => {
@@ -130,7 +170,13 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   if (!mounted || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="pedagogy-vault-modal">
+    <div
+      className={`modal-backdrop ${phase}`}
+      onClick={() => {
+        if (!creatingMapId) onClose();
+      }}
+      data-testid="pedagogy-vault-modal"
+    >
       <div
         className={`modal-panel ${phase}`}
         role="dialog"
@@ -149,7 +195,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
               {domains.length} 个学科分类 · 共 {topics.length} 个精选专题，提供讲解步骤、引导问题与易错反例
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label="关闭" disabled={Boolean(creatingMapId)} onClick={onClose}>
             <IconCloseX size={18} />
           </button>
         </div>
@@ -158,6 +204,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <div className="hk-input-clear-wrap">
               <input
+                ref={searchInputRef}
                 className="input"
                 style={{ width: 250 }}
                 placeholder="搜索学科、公式、专题关键词…"
@@ -334,18 +381,33 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                       <button
                         type="button"
                         className="btn btn-surface btn-sm"
-                        onClick={() => {
-                          onCreateMindmap(selected);
-                          onClose();
+                        disabled={Boolean(creatingMapId)}
+                        data-testid="pedagogy-create-mindmap-btn"
+                        onClick={async () => {
+                          if (creatingMapId) return;
+                          setActionError('');
+                          setCreatingMapId(selected.id);
+                          try {
+                            await onCreateMindmap(selected);
+                            suppressReturnFocusRef.current = true;
+                            onClose();
+                          } catch (err) {
+                            setActionError(err instanceof Error ? err.message : '生成结构导图失败，请稍后重试');
+                          } finally {
+                            setCreatingMapId(null);
+                          }
                         }}
                       >
-                        <IconMindMap size={14} color="var(--accent)" /> 生成导图
+                        <IconMindMap size={14} color="var(--accent)" />{' '}
+                        {creatingMapId === selected.id ? '生成导图中…' : '生成导图'}
                       </button>
                     )}
                     <button
                       type="button"
                       className="btn btn-surface btn-sm"
+                      disabled={Boolean(creatingMapId)}
                       onClick={() => {
+                        suppressReturnFocusRef.current = true;
                         onApplyToTutor(selected);
                         onClose();
                       }}
@@ -355,7 +417,9 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                     <button
                       type="button"
                       className="btn btn-surface btn-sm"
+                      disabled={Boolean(creatingMapId)}
                       onClick={() => {
+                        suppressReturnFocusRef.current = true;
                         onApplyToLesson(selected);
                         onClose();
                       }}
@@ -365,7 +429,9 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
+                      disabled={Boolean(creatingMapId)}
                       onClick={() => {
+                        suppressReturnFocusRef.current = true;
                         onApplyToPpt(selected);
                         onClose();
                       }}
@@ -374,6 +440,12 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {actionError && (
+                  <div className="callout-danger hk-stage-swap" style={{ fontSize: 12.5 }}>
+                    {actionError}
+                  </div>
+                )}
 
                 {selected.core_formula_latex && (
                   <div style={{ padding: '8px 12px', borderLeft: '3px solid var(--accent)', background: 'var(--bg-paper)', borderRadius: '0 8px 8px 0', fontSize: 13 }}>

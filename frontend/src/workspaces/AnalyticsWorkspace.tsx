@@ -161,6 +161,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const [teacherNote, setTeacherNote] = useState('');
   const [savingReview, setSavingReview] = useState(false);
   const [creatingRemediation, setCreatingRemediation] = useState(false);
+  const [remediatingItemKey, setRemediatingItemKey] = useState<string | null>(null);
+  const [archiveQuery, setArchiveQuery] = useState('');
   const [pendingSwitchReport, setPendingSwitchReport] = useState<AnalyticsReport | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -544,6 +546,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (activeReport && isReviewDirty && !savingReview) {
           e.preventDefault();
@@ -674,8 +677,47 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 </div>
               </div>
             )}
+            {reports.length >= 5 && (
+              <div className="hk-input-clear-wrap" style={{ marginBottom: 6 }}>
+                <input
+                  className="input"
+                  style={{ height: 30, fontSize: 12, paddingLeft: 10, paddingRight: 26, borderRadius: 8 }}
+                  placeholder="筛选历史学情报告…"
+                  value={archiveQuery}
+                  onChange={(e) => setArchiveQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && archiveQuery && !e.nativeEvent.isComposing) {
+                      e.stopPropagation();
+                      setArchiveQuery('');
+                    }
+                  }}
+                  data-testid="analytics-archive-filter"
+                />
+                {archiveQuery && (
+                  <button
+                    type="button"
+                    className="hk-input-clear-btn"
+                    aria-label="清空报告筛选"
+                    onClick={() => setArchiveQuery('')}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {reports.map((rep) => (
+              {(() => {
+                const filteredReports = reports.filter(
+                  (rep) => !archiveQuery.trim() || `${rep.title} ${rep.dataset_name || ''}`.toLowerCase().includes(archiveQuery.trim().toLowerCase())
+                );
+                if (archiveQuery.trim() && filteredReports.length === 0) {
+                  return (
+                    <div style={{ padding: '8px 4px', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                      未匹配到相关归档记录
+                    </div>
+                  );
+                }
+                return filteredReports.map((rep) => (
                 <button
                   key={rep.id}
                   type="button"
@@ -693,7 +735,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{rep.title}</span>
                   <span className="spine-count">{rep.stats.student_count} 人</span>
                 </button>
-              ))}
+              ));
+              })()}
             </div>
           </div>
         </div>
@@ -828,7 +871,13 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   <button
                     type="button"
                     className="btn btn-surface btn-sm"
-                    onClick={() => {
+                    disabled={savingReview}
+                    onClick={async () => {
+                      if (isReviewDirty) {
+                        if (savingReview) return;
+                        const ok = await handleSaveReview();
+                        if (!ok) return;
+                      }
                       const inferred = inferReportSubjectAndGrade(
                         activeReport.title,
                         activeReport.dataset_name || datasetName
@@ -981,12 +1030,37 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>区分度 ≥ 0.30 代表能拉开梯度</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {activeReport.stats.item_metrics.map((m) => (
+                    {activeReport.stats.item_metrics.map((m, mIdx) => (
                       <div key={m.item} style={{ fontSize: 12 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 3 }}>
                           <span style={{ fontWeight: 600 }}><MathText inline text={m.item} /></span>
-                          <span className="mono-num" style={{ fontWeight: 700, color: m.mastery_pct < 70 ? 'var(--seal)' : 'var(--success)' }}>
-                            {m.mastery_pct}% · 区分度 {m.discrimination}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span className="mono-num" style={{ fontWeight: 700, color: m.mastery_pct < 70 ? 'var(--seal)' : 'var(--success)' }}>
+                              {m.mastery_pct}% · 区分度 {m.discrimination}
+                            </span>
+                            {m.mastery_pct < 75 && onCreateRemediationQuiz && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '1px 7px', fontSize: 11, color: 'var(--accent)' }}
+                                disabled={remediatingItemKey !== null || creatingRemediation}
+                                onClick={async () => {
+                                  if (remediatingItemKey !== null || creatingRemediation) return;
+                                  setRemediatingItemKey(m.item);
+                                  setErrorMsg('');
+                                  try {
+                                    await onCreateRemediationQuiz([m.item]);
+                                  } catch (err) {
+                                    setErrorMsg(err instanceof Error ? err.message : '生成单点专项练习失败');
+                                  } finally {
+                                    setRemediatingItemKey(null);
+                                  }
+                                }}
+                                data-testid={`btn-item-remediation-${mIdx}`}
+                              >
+                                {remediatingItemKey === m.item ? '组卷中…' : '专项练习 →'}
+                              </button>
+                            )}
                           </span>
                         </div>
                         <div style={{ height: 7, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden' }}>
@@ -1050,6 +1124,20 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   </label>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {isReviewDirty && <span className="hk-dirty-pill">● 未保存批注</span>}
+                    {isReviewDirty && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm hk-stage-swap"
+                        disabled={savingReview}
+                        onClick={() => {
+                          setReviewChecked(Boolean(activeReport.teacher_reviewed));
+                          setTeacherNote(activeReport.teacher_note || '');
+                        }}
+                        data-testid="btn-revert-analytics-review"
+                      >
+                        还原
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`btn btn-sm ${isReviewDirty ? 'btn-primary' : 'btn-surface'}`}

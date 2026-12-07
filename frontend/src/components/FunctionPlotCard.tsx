@@ -33,6 +33,12 @@ interface FunctionPlotCardProps {
   externalMindmap?: MindMapRecord | null;
   onExpandMindmap?: () => void;
   onArtifactsChanged?: () => void;
+  onOpenInsertedTarget?: (
+    target: 'lesson' | 'ppt',
+    targetId?: string,
+    targetTitle?: string,
+    slideNumber?: number
+  ) => void;
 }
 
 type Sandbox2DId = 'sympy' | 'cubic_extrema' | 'cyclic_group' | 'logistic' | 'damped_wave' | 'michaelis' | 'bayes_ppv' | 'marginal_econ';
@@ -363,6 +369,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   externalMindmap = null,
   onExpandMindmap,
   onArtifactsChanged,
+  onOpenInsertedTarget,
 }) => {
   const [dimension, setDimension] = useState<WorkbenchDimension>('2d');
   const [isDark, setIsDark] = useState<boolean>(
@@ -467,6 +474,12 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   const [insertingTarget, setInsertingTarget] = useState<'ppt' | 'lesson' | null>(null);
   const [insertToast, setInsertToast] = useState('');
   const [insertToastKind, setInsertToastKind] = useState<'ok' | 'err'>('ok');
+  const [insertedJumpInfo, setInsertedJumpInfo] = useState<{
+    target: 'lesson' | 'ppt';
+    targetId?: string;
+    targetTitle?: string;
+    slideNumber?: number;
+  } | null>(null);
   const mountedRef = useRef(true);
   const toastTimerRef = useRef<number | null>(null);
   const plotReqRef = useRef(0);
@@ -490,6 +503,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     }
     setInsertingTarget(target);
     setInsertToast('');
+    setInsertedJumpInfo(null);
     try {
       let activeExpr = exprInput || 'x^3 - 3*x^2 + 2';
       let visualTitle = dynamicTitle || `函数图像 (${activeExpr})`;
@@ -559,7 +573,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
         }
       }
 
-      const res = await apiJson<{ ok: boolean; target_title: string }>('/api/agent/insert-visual', {
+      const res = await apiJson<{ ok: boolean; target_id?: string; target_title: string; slide_number?: number }>('/api/agent/insert-visual', {
         method: 'POST',
         body: JSON.stringify({
           target,
@@ -570,11 +584,18 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       });
       if (!mountedRef.current) return;
       setInsertToastKind('ok');
+      setInsertedJumpInfo({
+        target,
+        targetId: res.target_id,
+        targetTitle: res.target_title,
+        slideNumber: res.slide_number,
+      });
       setInsertToast(`已插入${target === 'lesson' ? '教案' : '课件'}《${res.target_title.slice(0, 14)}》`);
       onArtifactsChanged?.();
     } catch (e) {
       if (!mountedRef.current) return;
       setInsertToastKind('err');
+      setInsertedJumpInfo(null);
       setInsertToast(e instanceof Error ? e.message : '插入失败');
     } finally {
       if (mountedRef.current) {
@@ -586,8 +607,9 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           toastTimerRef.current = null;
           if (mountedRef.current) {
             setInsertToast('');
+            setInsertedJumpInfo(null);
           }
-        }, 4000);
+        }, 5500);
       }
     }
   };
@@ -1426,10 +1448,37 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       {insertToast && (
         <div
           className={`${insertToastKind === 'err' ? 'callout-danger' : 'callout-verified'} hk-stage-swap`}
-          style={{ fontSize: 12, marginBottom: 8, padding: '6px 10px' }}
+          style={{
+            fontSize: 12,
+            marginBottom: 8,
+            padding: '6px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
           data-testid="plot-insert-toast"
         >
-          {insertToast}
+          <span>{insertToast}</span>
+          {insertToastKind === 'ok' && insertedJumpInfo && onOpenInsertedTarget && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '2px 8px', height: 24, fontSize: 11.5, color: 'var(--accent)', fontWeight: 700 }}
+              data-testid="btn-jump-inserted-visual"
+              onClick={() =>
+                onOpenInsertedTarget(
+                  insertedJumpInfo.target,
+                  insertedJumpInfo.targetId,
+                  insertedJumpInfo.targetTitle,
+                  insertedJumpInfo.slideNumber
+                )
+              }
+            >
+              前往查看 →
+            </button>
+          )}
         </div>
       )}
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
 import { CourseLecture, CourseRecord, LectureQuizItem, LectureQuizSubmitResult } from '../types';
-import { useAnimatedNumber } from '../utils/motion';
+import { smoothScrollBehavior, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import { MathText } from './MathText';
 
 interface WhiteboardQuizPaneProps {
@@ -72,11 +72,13 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const [batchSaving, setBatchSaving] = useState(false);
   const [confirmRetake, setConfirmRetake] = useState(false);
   const [confirmIncompleteSubmit, setConfirmIncompleteSubmit] = useState(false);
+  useAutoDismiss(confirmRetake, () => setConfirmRetake(false), 4000);
   const { value: animatedScorePct, pulsing: scorePulsing } = useAnimatedNumber(result ? result.score_pct : 0, 460);
 
   const inFlightErrRef = useRef<Set<string>>(new Set());
   const batchInFlightRef = useRef(false);
   const savedErrRef = useRef<Set<string>>(new Set());
+  const qCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
     inFlightErrRef.current.clear();
@@ -272,10 +274,29 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const answeredCount = quizItems.filter((q) => Boolean(answers[q.id])).length;
   const unansweredCount = Math.max(0, quizItems.length - answeredCount);
 
+  const toggleOptionAnswer = (qid: string, letter: string) => {
+    setConfirmIncompleteSubmit(false);
+    setAnswers((prev) => {
+      const next = { ...prev };
+      if (next[qid] === letter) delete next[qid];
+      else next[qid] = letter;
+      return next;
+    });
+  };
+
   const requestSubmitQuiz = () => {
     if (!quizItems.length || submitting || answeredCount === 0) return;
     if (unansweredCount > 0 && !confirmIncompleteSubmit) {
       setConfirmIncompleteSubmit(true);
+      const firstUnanswered = quizItems.find((q) => !answers[q.id]);
+      if (firstUnanswered) {
+        window.requestAnimationFrame(() => {
+          qCardRefs.current[firstUnanswered.id]?.scrollIntoView({
+            behavior: smoothScrollBehavior(),
+            block: 'center',
+          });
+        });
+      }
       return;
     }
     void handleSubmit();
@@ -290,12 +311,30 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
           e.preventDefault();
           requestSubmitQuiz();
         }
+        return;
+      }
+      if (!result && !submitting && quizItems.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = (target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+        const onlyQ = quizItems[0];
+        const opts = onlyQ?.options || [];
+        const keyUp = e.key.toUpperCase();
+        const numIdx = /^[1-6]$/.test(keyUp) ? Number(keyUp) - 1 : -1;
+        const matchedOptIdx =
+          numIdx >= 0 && numIdx < opts.length
+            ? numIdx
+            : opts.findIndex((opt, oi) => getOptionLetter(opt, oi) === keyUp);
+        if (matchedOptIdx >= 0) {
+          e.preventDefault();
+          toggleOptionAnswer(onlyQ.id, getOptionLetter(opts[matchedOptIdx], matchedOptIdx));
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, submitting, answeredCount, unansweredCount, confirmIncompleteSubmit, answers, lecture?.id]);
+  }, [result, submitting, answeredCount, unansweredCount, confirmIncompleteSubmit, answers, lecture?.id, quizItems]);
 
   return (
     <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -461,17 +500,44 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
           {quizItems.map((q, qi) => {
             const chosen = answers[q.id] || '';
             const graded = gradedItems.find((it) => it.id === q.id);
+            const isUnansweredWarn = !graded && confirmIncompleteSubmit && !chosen;
             return (
               <div
                 key={q.id}
+                ref={(el) => {
+                  qCardRefs.current[q.id] = el;
+                }}
+                tabIndex={!graded ? 0 : undefined}
+                data-testid={`wb-quiz-card-${q.id}`}
+                data-unanswered={isUnansweredWarn ? 'true' : undefined}
+                onKeyDown={(e) => {
+                  if (graded || submitting || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+                  if (quizItems.length === 1) return;
+                  const opts = q.options || [];
+                  const keyUp = e.key.toUpperCase();
+                  const numIdx = /^[1-6]$/.test(keyUp) ? Number(keyUp) - 1 : -1;
+                  const matchedOptIdx =
+                    numIdx >= 0 && numIdx < opts.length
+                      ? numIdx
+                      : opts.findIndex((opt, oi) => getOptionLetter(opt, oi) === keyUp);
+                  if (matchedOptIdx >= 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    toggleOptionAnswer(q.id, getOptionLetter(opts[matchedOptIdx], matchedOptIdx));
+                  }
+                }}
                 style={{
                   background: 'var(--bg-elevated)',
-                  border: `1px solid ${graded ? (graded.correct ? 'var(--success)' : 'var(--danger)') : 'var(--border-hairline)'}`,
+                  border: `${isUnansweredWarn ? '1.5px' : '1px'} solid ${
+                    graded ? (graded.correct ? 'var(--success)' : 'var(--danger)') : isUnansweredWarn ? 'var(--warn)' : 'var(--border-hairline)'
+                  }`,
                   borderRadius: 16,
                   padding: '16px 18px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,
+                  outline: 'none',
+                  transition: 'border-color 180ms var(--ease-out-expo), box-shadow 180ms var(--ease-out-expo)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
@@ -480,6 +546,11 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                       Q{qi + 1}.
                     </span>
                     <MathText text={q.question || ''} />
+                    {isUnansweredWarn && (
+                      <span className="badge badge-warn" style={{ marginLeft: 8, verticalAlign: 'middle' }}>
+                        待作答
+                      </span>
+                    )}
                   </div>
                   {(q.related_block_id || graded?.related_block_id) && (
                     <button
@@ -513,15 +584,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                         key={oi}
                         type="button"
                         disabled={Boolean(graded)}
-                        onClick={() => {
-                          setConfirmIncompleteSubmit(false);
-                          setAnswers((prev) => {
-                            const next = { ...prev };
-                            if (next[q.id] === letter) delete next[q.id];
-                            else next[q.id] = letter;
-                            return next;
-                          });
-                        }}
+                        onClick={() => toggleOptionAnswer(q.id, letter)}
                         style={{
                           textAlign: 'left',
                           padding: '10px 14px',

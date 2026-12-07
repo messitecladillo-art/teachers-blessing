@@ -193,6 +193,11 @@ async def insert_canvas_visual_into_document(req: InsertVisualReq) -> dict[str, 
         visuals = list(content.get("inserted_visuals") or [])
         visuals.append({"title": req.visual_title, "expr": plot_expr, "caption": req.caption})
         content["inserted_visuals"] = visuals
+        bb = str(content.get("blackboard_design") or "")
+        caption_str = (req.caption or "结合图像变化趋势观察临界点与单调区间").strip()
+        vis_line = f"\n• [画板图示] {req.visual_title}（$f(x) = {plot_expr}$）：{caption_str}"
+        if req.visual_title not in bb:
+            content["blackboard_design"] = f"{bb}{vis_line}".strip()
         edit_count = int(row["edit_count"]) + 1
         content["edit_count"] = edit_count
 

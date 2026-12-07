@@ -907,7 +907,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       } else if (e.code === 'KeyA' && onBoardOrSplit) {
         e.preventDefault();
         setAnnotateMode((m) => (m === 'draw' ? 'off' : 'draw'));
-      } else if (e.code === 'KeyF') {
+      } else if (e.code === 'KeyF' && boardMode !== 'quiz') {
         e.preventDefault();
         setFocusMode((v) => !v);
       }
@@ -2346,6 +2346,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     initialExpr={resolvedPlotExpr}
                     activePreset={activePlotPreset}
                     subject={course.subject}
+                    onArtifactsChanged={onArtifactsChanged}
+                    onOpenInsertedTarget={
+                      onOpenLinkedItem
+                        ? (target, targetId, targetTitle, slideNumber) =>
+                            onOpenLinkedItem({
+                              kind: target,
+                              id: targetId || '',
+                              title: targetTitle || '',
+                              subtitle: target === 'lesson' ? '教学设计' : '演示课件',
+                              slide_number: slideNumber,
+                            })
+                        : undefined
+                    }
                   />
                 </Suspense>
               </div>
@@ -2359,6 +2372,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   initialExpr={resolvedPlotExpr}
                   activePreset={activePlotPreset}
                   subject={course.subject}
+                  onArtifactsChanged={onArtifactsChanged}
+                  onOpenInsertedTarget={
+                    onOpenLinkedItem
+                      ? (target, targetId, targetTitle, slideNumber) =>
+                          onOpenLinkedItem({
+                            kind: target,
+                            id: targetId || '',
+                            title: targetTitle || '',
+                            subtitle: target === 'lesson' ? '教学设计' : '演示课件',
+                            slide_number: slideNumber,
+                          })
+                      : undefined
+                  }
                 />
               </Suspense>
             </div>

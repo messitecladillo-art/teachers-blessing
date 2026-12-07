@@ -8,6 +8,8 @@ import { MathText } from '../components/MathText';
 import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 
 interface HkKnowledgeBaseViewProps {
+  externalDocId?: string | null;
+  onConsumeExternalDoc?: () => void;
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
   onAskFromChunk?: (docTitle: string, chapterTitle: string, snippet: string) => void;
 }
@@ -152,10 +154,13 @@ function truncateMathSafe(text: string, maxChars = 260): string {
 }
 
 export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
+  externalDocId = null,
+  onConsumeExternalDoc,
   onBuildCourseFromDoc,
   onAskFromChunk,
 }) => {
   const [docs, setDocs] = useState<SourceDocMeta[]>([]);
+  const [docsLoaded, setDocsLoaded] = useState(false);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SourceChunkHit[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
@@ -226,12 +231,24 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       setDocs(res.documents || []);
     } catch {
       /* ignore */
+    } finally {
+      setDocsLoaded(true);
     }
   };
 
   useEffect(() => {
     void loadDocs();
   }, []);
+
+  useEffect(() => {
+    if (!externalDocId || !docsLoaded) return;
+    const matched = docs.find((d) => d.id === externalDocId);
+    if (matched) {
+      void handleInspectDoc(matched);
+    }
+    onConsumeExternalDoc?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalDocId, docsLoaded, docs]);
 
   const handleDeleteDoc = async (docId: string) => {
     const targetTitle = docs.find((d) => d.id === docId)?.title || '讲义文档';

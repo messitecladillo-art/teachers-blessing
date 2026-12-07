@@ -216,6 +216,7 @@ export interface AgentLinkedItem {
   id: string;
   title: string;
   subtitle: string;
+  slide_number?: number;
   artifact_id?: string;
   download_url?: string;
   question_text?: string;
@@ -373,6 +374,7 @@ export interface LessonContent {
   blackboard_design: string;
   exercises: LessonExercise[];
   verification_checklist: string[];
+  inserted_visuals?: { title: string; expr: string; caption?: string }[];
   edit_count?: number;
 }
 

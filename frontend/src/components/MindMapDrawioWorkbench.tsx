@@ -194,6 +194,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   undoStackRef.current = undoStack;
   redoStackRef.current = redoStack;
   const [confirmDeleteNodeId, setConfirmDeleteNodeId] = useState<string | null>(null);
+  useAutoDismiss(confirmDeleteNodeId, () => setConfirmDeleteNodeId(null), 4000);
 
   const commitDraftGraph = (next: MindMapGraph | null) => {
     draftGraphRef.current = next;
@@ -490,9 +491,28 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   };
 
   useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom((z) => Math.max(0.5, Math.min(1.6, Number((z + delta).toFixed(2)))));
+    };
+    svgEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => svgEl.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop')) return;
+      if (e.key === 'Escape' && confirmDeleteNodeId) {
+        e.preventDefault();
+        e.stopPropagation();
+        setConfirmDeleteNodeId(null);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (activeMap && draftGraph && isDirty && !saving) {
           e.preventDefault();
@@ -500,8 +520,9 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
         }
         return;
       }
-      const tag = (document.activeElement?.tagName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = (activeEl?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
       const keyLower = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && keyLower === 'z') {
         if (undoStackRef.current.length > 0) {
@@ -521,7 +542,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMap, draftGraph, isDirty, saving, undoStack.length, redoStack.length]);
+  }, [activeMap, draftGraph, isDirty, saving, undoStack.length, redoStack.length, confirmDeleteNodeId]);
 
   const mutateNode = (id: string, patch: Partial<MindMapNode>, snapshotKey?: string) => {
     if (!draftGraph) return;
@@ -541,7 +562,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     commitDraftGraph(updated);
   };
 
-  const handleAddChild = (asSibling = false) => {
+  const handleAddChild = (asSibling = false, autoFocusLabel = false) => {
     if (!draftGraph || !selectedNode) return;
     pushUndo(draftGraph);
     editUndoKeyRef.current = '';
@@ -565,6 +586,13 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     });
     commitDraftGraph(nextGraph);
     setSelectedId(nid);
+    setConfirmDeleteNodeId(null);
+    if (autoFocusLabel) {
+      window.requestAnimationFrame(() => {
+        labelInputRef.current?.focus();
+        labelInputRef.current?.select();
+      });
+    }
   };
 
   const handleDeleteNode = (id: string) => {
@@ -881,11 +909,14 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             )}
 
             <div style={{ position: 'absolute', bottom: 8, left: 10, zIndex: 5, fontSize: 11, color: 'var(--ink-muted)', pointerEvents: 'none' }}>
-              提示：拖动节点可调整位置，双击节点改字，双击空白处居中复位
+              提示：拖动节点调位置 · 双击改字 · 选中节点按 Tab 增子项 / Enter 增同级 / Del 删除 · Ctrl+滚轮缩放
             </div>
 
             <svg
               ref={svgRef}
+              tabIndex={0}
+              aria-label="思维导图交互画布"
+              data-testid="mindmap-svg-canvas"
               viewBox="0 0 1120 620"
               style={{
                 width: '100%',
@@ -894,6 +925,30 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 cursor: dragState ? 'grabbing' : 'grab',
                 userSelect: 'none',
                 touchAction: 'none',
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || !draftGraph || !selectedNode || generating) return;
+                if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                  e.preventDefault();
+                  handleAddChild(false, true);
+                } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  if (selectedNode.level > 0) {
+                    handleAddChild(true, true);
+                  } else {
+                    handleAddChild(false, true);
+                  }
+                } else if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                  if (selectedNode.level > 0) {
+                    e.preventDefault();
+                    if ((childCounts.get(selectedNode.id) || 0) > 0 && confirmDeleteNodeId !== selectedNode.id) {
+                      setConfirmDeleteNodeId(selectedNode.id);
+                    } else {
+                      setConfirmDeleteNodeId(null);
+                      handleDeleteNode(selectedNode.id);
+                    }
+                  }
+                }
               }}
               onDoubleClick={(e) => {
                 const tag = (e.target as SVGElement).tagName.toLowerCase();
@@ -1035,6 +1090,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                       onPointerDown={(e) => {
                         if (e.pointerType === 'mouse' && e.button !== 0) return;
                         e.stopPropagation();
+                        svgRef.current?.focus({ preventScroll: true });
                         svgRef.current?.setPointerCapture?.(e.pointerId);
                         setSelectedId(n.id);
                         setConfirmDeleteNodeId(null);
@@ -1172,6 +1228,14 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                   style={{ padding: '5px 9px', fontSize: 12.5 }}
                   value={selectedNode.label}
                   onChange={(e) => mutateNode(selectedNode.id, { label: e.target.value }, 'label')}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      svgRef.current?.focus({ preventScroll: true });
+                    }
+                  }}
                   placeholder="节点标题"
                   data-testid="mindmap-node-label-input"
                 />

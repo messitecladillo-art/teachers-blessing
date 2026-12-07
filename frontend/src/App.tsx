@@ -161,9 +161,11 @@ export const App: React.FC = () => {
   const [externalMindmap, setExternalMindmap] = useState<MindMapRecord | null>(null);
   const [externalLessonId, setExternalLessonId] = useState<string | null>(null);
   const [externalDeckId, setExternalDeckId] = useState<string | null>(null);
+  const [externalDeckSlideNumber, setExternalDeckSlideNumber] = useState<number | null>(null);
   const [externalExamId, setExternalExamId] = useState<string | null>(null);
   const [externalExamView, setExternalExamView] = useState<'student' | 'teacher' | 'take' | 'edit'>('take');
   const [externalReportId, setExternalReportId] = useState<string | null>(null);
+  const [externalKbDocId, setExternalKbDocId] = useState<string | null>(null);
   const [transferPayload, setTransferPayload] = useState<TeachingTransferPayload | null>(null);
 
   // Modals & Drawers
@@ -516,6 +518,7 @@ export const App: React.FC = () => {
       navigateTo('tool_lesson');
     } else if (item.kind === 'ppt') {
       setExternalDeckId(item.id);
+      setExternalDeckSlideNumber(item.slide_number ?? null);
       navigateTo('tool_ppt');
     } else if (item.kind === 'exam') {
       setExternalExamId(item.id);
@@ -1047,6 +1050,8 @@ export const App: React.FC = () => {
 
           {route === 'kb' && (
             <HkKnowledgeBaseView
+              externalDocId={externalKbDocId}
+              onConsumeExternalDoc={() => setExternalKbDocId(null)}
               onBuildCourseFromDoc={(doc) => {
                 setHomeTab('craft');
                 setActiveThreadId(null);
@@ -1095,6 +1100,17 @@ export const App: React.FC = () => {
                   setPrevRoute('tool_tutor');
                   setRoute('tool_exam');
                 }}
+                onOpenInsertedTarget={(target, targetId, _targetTitle, slideNumber) => {
+                  setPrevRoute('tool_tutor');
+                  if (target === 'lesson') {
+                    if (targetId) setExternalLessonId(targetId);
+                    setRoute('tool_lesson');
+                  } else {
+                    if (targetId) setExternalDeckId(targetId);
+                    setExternalDeckSlideNumber(slideNumber ?? null);
+                    setRoute('tool_ppt');
+                  }
+                }}
               />
             )}
 
@@ -1116,7 +1132,11 @@ export const App: React.FC = () => {
                 transferPayload={transferPayload}
                 onConsumeTransfer={() => setTransferPayload(null)}
                 externalDeckId={externalDeckId}
-                onConsumeExternalDeck={() => setExternalDeckId(null)}
+                externalSlideNumber={externalDeckSlideNumber}
+                onConsumeExternalDeck={() => {
+                  setExternalDeckId(null);
+                  setExternalDeckSlideNumber(null);
+                }}
                 onArtifactsChanged={refreshSystemAndArtifacts}
               />
             )}
@@ -1227,18 +1247,13 @@ export const App: React.FC = () => {
         open={pedagogyOpen}
         onClose={() => setPedagogyOpen(false)}
         onCreateMindmap={async (topic) => {
-          try {
-            const res = await apiJson<{ mindmap: MindMapRecord }>('/api/mindmap/from-topic', {
-              method: 'POST',
-              body: JSON.stringify({ topic_id: topic.id }),
-            });
-            setExternalMindmap(res.mindmap);
-            setPedagogyOpen(false);
-            navigateTo('tool_mindmap');
-            refreshSystemAndArtifacts();
-          } catch {
-            /* ignore */
-          }
+          const res = await apiJson<{ mindmap: MindMapRecord }>('/api/mindmap/from-topic', {
+            method: 'POST',
+            body: JSON.stringify({ topic_id: topic.id }),
+          });
+          setExternalMindmap(res.mindmap);
+          navigateTo('tool_mindmap');
+          refreshSystemAndArtifacts();
         }}
         onApplyToTutor={(topic) => {
           setExternalTutorPrompt({
@@ -1285,6 +1300,10 @@ export const App: React.FC = () => {
         threads={threads}
         onOpenArtifact={(art) => {
           void handleOpenArtifact(art);
+        }}
+        onOpenDoc={(docId) => {
+          setExternalKbDocId(docId);
+          navigateTo('kb');
         }}
         onOpenThread={(tid) => {
           setActiveThreadId(tid);

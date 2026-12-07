@@ -28,6 +28,7 @@ interface PptStudioWorkspaceProps {
   transferPayload: TeachingTransferPayload | null;
   onConsumeTransfer: () => void;
   externalDeckId?: string | null;
+  externalSlideNumber?: number | null;
   onConsumeExternalDeck?: () => void;
   onArtifactsChanged: () => void;
 }
@@ -72,6 +73,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   transferPayload,
   onConsumeTransfer,
   externalDeckId,
+  externalSlideNumber = null,
   onConsumeExternalDeck,
   onArtifactsChanged,
 }) => {
@@ -125,10 +127,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [timerPaused, setTimerPaused] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [targetSec, setTargetSec] = useState<number>(900);
+  const [notesFontSize, setNotesFontSize] = useState<15.5 | 18.5 | 22>(18.5);
+  const [archiveQuery, setArchiveQuery] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const [pendingSwitchDeck, setPendingSwitchDeck] = useState<PptDeck | null>(null);
   const [pendingSlideIdx, setPendingSlideIdx] = useState<number | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const presenterBtnRef = useRef<HTMLButtonElement | null>(null);
   const thumbRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const hasSelectedDeckRef = useRef(false);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4000);
@@ -184,7 +190,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           hasSelectedDeckRef.current = true;
           setActiveDeck(found);
           setSelectedTheme(found.theme_id || 'porcelain_daylight');
-          setActiveSlideIdx(0);
+          const targetIdx =
+            externalSlideNumber && externalSlideNumber >= 1
+              ? Math.min(Math.max(0, found.slides.length - 1), externalSlideNumber - 1)
+              : 0;
+          setActiveSlideIdx(targetIdx);
           setAudioArtifact(null);
           setPendingSwitchDeck(null);
           setPendingSlideIdx(null);
@@ -196,7 +206,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         setErrorMsg(err instanceof Error ? err.message : '加载指定课件失败');
       })
       .finally(() => onConsumeExternalDeck?.());
-  }, [externalDeckId, onConsumeExternalDeck]);
+  }, [externalDeckId, externalSlideNumber, onConsumeExternalDeck]);
 
   useEffect(() => {
     if (transferPayload && transferPayload.target_tab === 'ppt') {
@@ -319,6 +329,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         if (e.key === 'Escape') {
           e.preventDefault();
           setPresenterMode(false);
+          window.requestAnimationFrame(() => presenterBtnRef.current?.focus());
         }
         return;
       }
@@ -346,6 +357,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       } else if (e.key === 'Escape') {
         e.preventDefault();
         setPresenterMode(false);
+        window.requestAnimationFrame(() => presenterBtnRef.current?.focus());
       }
     };
     window.addEventListener('keydown', onKey);
@@ -803,8 +815,47 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 </div>
               </div>
             )}
+            {decks.length >= 5 && (
+              <div className="hk-input-clear-wrap" style={{ marginBottom: 6 }}>
+                <input
+                  className="input"
+                  style={{ height: 30, fontSize: 12, paddingLeft: 10, paddingRight: 26, borderRadius: 8 }}
+                  placeholder="筛选历史课件…"
+                  value={archiveQuery}
+                  onChange={(e) => setArchiveQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && archiveQuery && !e.nativeEvent.isComposing) {
+                      e.stopPropagation();
+                      setArchiveQuery('');
+                    }
+                  }}
+                  data-testid="ppt-archive-filter"
+                />
+                {archiveQuery && (
+                  <button
+                    type="button"
+                    className="hk-input-clear-btn"
+                    aria-label="清空课件筛选"
+                    onClick={() => setArchiveQuery('')}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 170, overflowY: 'auto' }}>
-              {decks.map((d) => (
+              {(() => {
+                const filteredDecks = decks.filter(
+                  (d) => !archiveQuery.trim() || `${d.title} ${d.subject}`.toLowerCase().includes(archiveQuery.trim().toLowerCase())
+                );
+                if (archiveQuery.trim() && filteredDecks.length === 0) {
+                  return (
+                    <div style={{ padding: '8px 4px', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                      未匹配到相关归档记录
+                    </div>
+                  );
+                }
+                return filteredDecks.map((d) => (
                 <button
                   key={d.id}
                   type="button"
@@ -822,7 +873,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{d.title}</span>{' '}
                   <span className="spine-count">{d.slides.length} 页</span>
                 </button>
-              ))}
+              ));
+              })()}
             </div>
           </div>
         </div>
@@ -904,6 +956,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       <IconStageExpand size={14} /> {focusStage ? '展开左侧设置' : '收起侧栏'}
                     </button>
                     <button
+                      ref={presenterBtnRef}
                       type="button"
                       className="btn btn-surface btn-sm"
                       disabled={savingSlide}
@@ -913,6 +966,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                           const ok = await handleSaveInlineEdit();
                           if (!ok) return;
                         }
+                        const slideLen = activeDeck?.slides?.length || 6;
+                        setTargetSec(slideLen <= 5 ? 600 : slideLen <= 7 ? 900 : 2700);
                         setElapsedSec(0);
                         setTimerPaused(false);
                         setPresenterMode(true);
@@ -1153,6 +1208,26 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {isSlideDirty && <span className="hk-dirty-pill">● 本页未保存</span>}
+                    {isSlideDirty && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm hk-stage-swap"
+                        disabled={savingSlide}
+                        onClick={() => {
+                          if (!currentSlide) return;
+                          const initMap: Record<string, string> = {};
+                          for (const item of currentSlide.editable_texts) {
+                            initMap[item.id] = item.text;
+                          }
+                          setSlideEditsMap(initMap);
+                          setEditNotesValue(currentSlide.speaker_notes || '');
+                          setFontScale(1.0);
+                        }}
+                        data-testid="btn-revert-slide"
+                      >
+                        还原
+                      </button>
+                    )}
                     {(inspectorTab !== 'regen' || isSlideDirty) && (
                       <button
                         type="button"
@@ -1326,8 +1401,20 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       </div>
 
       {/* Immersive Presenter Mode */}
-      {presenterMounted && activeDeck && currentSlide && typeof document !== 'undefined' && createPortal(
-        <div className={`modal-backdrop ${presenterPhase}`} onClick={() => setPresenterMode(false)} data-testid="presenter-modal">
+      {presenterMounted && activeDeck && currentSlide && typeof document !== 'undefined' && createPortal((() => {
+        const isOvertime = targetSec > 0 && elapsedSec > targetSec;
+        const isNearTarget = targetSec > 0 && !isOvertime && elapsedSec >= targetSec * 0.85;
+        const overSec = isOvertime ? elapsedSec - targetSec : 0;
+        const timerColor = isOvertime ? '#FCA5A5' : isNearTarget ? '#FBBF24' : '#8FD3B8';
+        return (
+        <div
+          className={`modal-backdrop ${presenterPhase}`}
+          onClick={() => {
+            setPresenterMode(false);
+            window.requestAnimationFrame(() => presenterBtnRef.current?.focus());
+          }}
+          data-testid="presenter-modal"
+        >
           <div
             className={`modal-panel ${presenterPhase}`}
             role="dialog"
@@ -1336,33 +1423,148 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             style={{ width: 'min(1380px, 97vw)', background: '#111916', color: '#F4F1EA', borderColor: '#253831' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className="stamp-badge stamp-accent">试讲计时视图</span>
-                <span className="mono-num" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 15, fontWeight: 700 }}>
-                  <IconClockTimer size={16} color="#8FD3B8" /> {String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:{String(elapsedSec % 60).padStart(2, '0')}
+                <span className="mono-num" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 15, fontWeight: 700, color: timerColor }} data-testid="presenter-timer-display">
+                  <IconClockTimer size={16} color={timerColor} /> {String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:{String(elapsedSec % 60).padStart(2, '0')}
+                  {targetSec > 0 && (
+                    <span style={{ fontSize: 12, opacity: 0.82 }}>
+                      / {Math.round(targetSec / 60)}:00
+                    </span>
+                  )}
+                  {isOvertime && (
+                    <span style={{ fontSize: 11.5, padding: '1px 6px', borderRadius: 999, background: 'rgba(248, 113, 113, 0.2)', color: '#FCA5A5' }}>
+                      超时 +{String(Math.floor(overSec / 60)).padStart(2, '0')}:{String(overSec % 60).padStart(2, '0')}
+                    </span>
+                  )}
                 </span>
-                <button type="button" className="btn btn-surface btn-sm" onClick={() => setTimerPaused((p) => !p)}>
+                <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} data-testid="presenter-target-pills">
+                  {(
+                    [
+                      { sec: 600, label: '10分' },
+                      { sec: 900, label: '15分' },
+                      { sec: 2700, label: '45分' },
+                      { sec: 0, label: '不限' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.sec}
+                      type="button"
+                      onClick={() => setTargetSec(opt.sec)}
+                      style={{
+                        border: `1px solid ${targetSec === opt.sec ? '#8FD3B8' : '#2A3F38'}`,
+                        background: targetSec === opt.sec ? 'rgba(143, 211, 184, 0.18)' : 'transparent',
+                        color: targetSec === opt.sec ? '#8FD3B8' : '#CBD5E1',
+                        borderRadius: 999,
+                        padding: '2px 8px',
+                        fontSize: 11.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ background: 'rgba(255,255,255,0.08)', borderColor: '#2A3F38', color: '#F4F1EA' }}
+                  onClick={() => setTimerPaused((p) => !p)}
+                >
                   {timerPaused ? '继续' : '暂停'}
                 </button>
-                <button type="button" className="btn btn-surface btn-sm" onClick={() => setElapsedSec(0)}>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ background: 'rgba(255,255,255,0.08)', borderColor: '#2A3F38', color: '#F4F1EA' }}
+                  onClick={() => setElapsedSec(0)}
+                >
                   归零
                 </button>
                 <span className="mono-num" style={{ fontSize: 12.5, opacity: 0.78 }}>
                   {activeSlideIdx + 1} / {activeDeck.slides.length} · ← / → 键翻页
                 </span>
               </div>
-              <button type="button" className="btn btn-surface btn-sm" aria-label="退出试讲" onClick={() => setPresenterMode(false)}>
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                style={{ background: 'rgba(255,255,255,0.08)', borderColor: '#2A3F38', color: '#F4F1EA' }}
+                aria-label="退出试讲"
+                onClick={() => {
+                  setPresenterMode(false);
+                  window.requestAnimationFrame(() => presenterBtnRef.current?.focus());
+                }}
+              >
                 <IconCloseX size={15} /> 退出试讲
               </button>
+            </div>
+
+            <div style={{ height: 3, background: '#1F302A', borderRadius: 999, overflow: 'hidden', marginBottom: 14 }}>
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  background: '#8FD3B8',
+                  transformOrigin: 'left center',
+                  transform: `scaleX(${Math.min(1, (activeSlideIdx + 1) / Math.max(1, activeDeck.slides.length))})`,
+                  transition: 'transform 220ms var(--ease-out-expo)',
+                }}
+              />
             </div>
 
             <div className="presenter-grid">
               <div key={`pres-slide-${activeSlideIdx}`} className="slide-stage-frame hk-stage-swap" dangerouslySetInnerHTML={{ __html: currentSlide.svg_code }} />
               <div style={{ background: '#192622', padding: 20, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14, border: '1px solid #2A3F38' }}>
                 <div key={`pres-notes-${activeSlideIdx}`} className="hk-stage-swap">
-                  <div style={{ fontSize: 11.5, color: '#8FD3B8', marginBottom: 8, fontWeight: 700 }}>试讲提词器 / 演讲者备注</div>
-                  <div style={{ fontSize: 15.5, lineHeight: 1.82, color: '#F4F1EA', whiteSpace: 'pre-wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                    <span style={{ fontSize: 11.5, color: '#8FD3B8', fontWeight: 700 }}>试讲提词器 / 演讲者备注</span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }} data-testid="presenter-font-size-group">
+                      {(
+                        [
+                          { sz: 15.5, label: '标准' },
+                          { sz: 18.5, label: '大字' },
+                          { sz: 22, label: '特大' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.sz}
+                          type="button"
+                          onClick={() => setNotesFontSize(f.sz)}
+                          style={{
+                            border: `1px solid ${notesFontSize === f.sz ? '#8FD3B8' : '#2A3F38'}`,
+                            background: notesFontSize === f.sz ? 'rgba(143, 211, 184, 0.18)' : 'transparent',
+                            color: notesFontSize === f.sz ? '#8FD3B8' : '#CBD5E1',
+                            borderRadius: 6,
+                            padding: '1px 7px',
+                            fontSize: 11,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                        <button
+                          type="button"
+                          onClick={handleBrowserSpeak}
+                          data-testid="btn-presenter-tts"
+                          style={{
+                            border: `1px solid ${browserSpeaking ? '#FCA5A5' : '#2A3F38'}`,
+                            background: browserSpeaking ? 'rgba(248, 113, 113, 0.2)' : 'transparent',
+                            color: browserSpeaking ? '#FCA5A5' : '#8FD3B8',
+                            borderRadius: 6,
+                            padding: '1px 8px',
+                            fontSize: 11,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {browserSpeaking ? '⏹ 停止' : '🔊 朗读'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: notesFontSize, lineHeight: 1.78, color: '#F4F1EA', whiteSpace: 'pre-wrap' }}>
                     <MathText text={draftSlideKey === currentSlideKey ? editNotesValue : currentSlide.speaker_notes} />
                   </div>
                 </div>
@@ -1370,6 +1572,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   <button
                     type="button"
                     className="btn btn-surface btn-sm"
+                    style={{ background: 'rgba(255,255,255,0.08)', borderColor: '#2A3F38', color: '#F4F1EA' }}
                     disabled={activeSlideIdx === 0}
                     onClick={() => setActiveSlideIdx((i) => Math.max(0, i - 1))}
                   >
@@ -1387,9 +1590,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               </div>
             </div>
           </div>
-        </div>,
-        document.body
-      )}
+        </div>
+        );
+      })(), document.body)}
     </div>
   );
 };

@@ -193,10 +193,13 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [pendingSwitchExam, setPendingSwitchExam] = useState<ExamRecord | null>(null);
   const [confirmUnansweredSubmit, setConfirmUnansweredSubmit] = useState(false);
   const [confirmRetake, setConfirmRetake] = useState(false);
+  const [showWrongOnly, setShowWrongOnly] = useState(false);
+  const [archiveQuery, setArchiveQuery] = useState('');
   const stageRef = useRef<HTMLDivElement | null>(null);
   const { value: animatedExamScore, pulsing: scorePulsing } = useAnimatedNumber(submissionResult?.score ?? 0, 520);
   useAutoDismiss(toastMsg, () => setToastMsg(''), 4200);
   useAutoDismiss(stopNote, () => setStopNote(''), 3600);
+  useAutoDismiss(confirmRetake ? 'retake' : '', () => setConfirmRetake(false), 4000);
 
   useEffect(() => {
     return () => {
@@ -301,6 +304,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       setUserAnswers({});
     }
     setSubmissionResult(null);
+    setShowWrongOnly(false);
     setTakeSeconds(0);
     setReplaceTargetIdx(null);
     setConfirmUnansweredSubmit(false);
@@ -411,9 +415,12 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       );
       setSubmissionResult(res.submission);
       clearSavedExamAnswers(activeExam.id);
+      const wrongCount = (res.submission.item_results || []).filter((it) => !it.correct).length;
       setToastMsg(
-        res.submission.logged_error_count > 0
-          ? `批改完成：${res.submission.score}/${res.submission.total_score} 分，已将 ${res.submission.logged_error_count} 道错题记入错题本并同步学情记忆。`
+        wrongCount > 0
+          ? res.submission.logged_error_count > 0
+            ? `批改完成：${res.submission.score}/${res.submission.total_score} 分，共 ${wrongCount} 题待订正（已将 ${res.submission.logged_error_count} 道新错题记入错题本）。`
+            : `批改完成：${res.submission.score}/${res.submission.total_score} 分，共 ${wrongCount} 题待订正，已同步更新错题本与学情记忆。`
           : `批改完成：${res.submission.score}/${res.submission.total_score} 分，本次作答全部通过！`
       );
       onArtifactsChanged();
@@ -425,13 +432,25 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   };
 
   useEffect(() => {
-    if (viewMode !== 'take' || submissionResult) return;
+    if (viewMode !== 'take') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !submittingExam && answeredCount > 0) {
-        e.preventDefault();
-        void handleSubmitOnlineExam();
+      if (!submissionResult) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !submittingExam && answeredCount > 0) {
+          e.preventDefault();
+          void handleSubmitOnlineExam();
+        }
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        const target = e.target as HTMLElement | null;
+        const tag = (target?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+        if (submissionResult.item_results.some((it) => !it.correct)) {
+          e.preventDefault();
+          setShowWrongOnly((v) => !v);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -689,8 +708,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     }
   };
 
-  const handleSaveExam = async (): Promise<boolean> => {
-    if (!activeExam) return false;
+  const handleSaveExam = async (): Promise<ExamRecord | null> => {
+    if (!activeExam) return null;
     setSaving(true);
     setErrorMsg('');
     setToastMsg('');
@@ -705,10 +724,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       setBatchRecords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       setToastMsg('修改已保存，学生卷与教师卷同步更新。');
       onArtifactsChanged();
-      return true;
+      return updated;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存试卷修改失败');
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
@@ -716,6 +735,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (activeExam && isExamDirty && !saving) {
           e.preventDefault();
@@ -1136,8 +1156,47 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                 </div>
               </div>
             )}
+            {exams.length >= 5 && (
+              <div className="hk-input-clear-wrap" style={{ marginBottom: 6 }}>
+                <input
+                  className="input"
+                  style={{ height: 30, fontSize: 12, paddingLeft: 10, paddingRight: 26, borderRadius: 8 }}
+                  placeholder="筛选历史试卷…"
+                  value={archiveQuery}
+                  onChange={(e) => setArchiveQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && archiveQuery && !e.nativeEvent.isComposing) {
+                      e.stopPropagation();
+                      setArchiveQuery('');
+                    }
+                  }}
+                  data-testid="exam-archive-filter"
+                />
+                {archiveQuery && (
+                  <button
+                    type="button"
+                    className="hk-input-clear-btn"
+                    aria-label="清空试卷筛选"
+                    onClick={() => setArchiveQuery('')}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 165, overflowY: 'auto' }}>
-              {exams.map((ex) => (
+              {(() => {
+                const filteredExams = exams.filter(
+                  (ex) => !archiveQuery.trim() || `${ex.title} ${ex.subject}`.toLowerCase().includes(archiveQuery.trim().toLowerCase())
+                );
+                if (archiveQuery.trim() && filteredExams.length === 0) {
+                  return (
+                    <div style={{ padding: '8px 4px', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                      未匹配到相关归档记录
+                    </div>
+                  );
+                }
+                return filteredExams.map((ex) => (
                 <button
                   key={ex.id}
                   type="button"
@@ -1159,7 +1218,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{ex.title}</span>
                   <span className="spine-count">{ex.exam.questions.length} 题</span>
                 </button>
-              ))}
+              ));
+              })()}
             </div>
           </div>
         </div>
@@ -1312,6 +1372,27 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
                   {isExamDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
+                  {isExamDirty && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm hk-stage-swap"
+                      disabled={saving}
+                      onClick={() => {
+                        if (!activeExam || !savedExamJson) return;
+                        try {
+                          setActiveExam({
+                            ...activeExam,
+                            exam: JSON.parse(savedExamJson) as ExamRecord['exam'],
+                          });
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                      data-testid="btn-revert-exam"
+                    >
+                      还原
+                    </button>
+                  )}
                   {(viewMode === 'edit' || isExamDirty) && (
                     <button
                       type="button"
@@ -1404,16 +1485,25 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     <button
                       type="button"
                       className="btn btn-surface btn-sm"
-                      onClick={() =>
+                      disabled={saving}
+                      onClick={async () => {
+                        let currentRec = activeExam;
+                        if (isExamDirty) {
+                          if (saving) return;
+                          const saved = await handleSaveExam();
+                          if (!saved) return;
+                          currentRec = saved;
+                        }
                         onExportExamToPpt(
-                          `${activeExam.exam.title}·讲评课件`,
-                          activeExam.subject,
-                          activeExam.grade_level,
-                          formatExamForPpt(activeExam),
+                          `${currentRec.exam.title}·讲评课件`,
+                          currentRec.subject,
+                          currentRec.grade_level,
+                          formatExamForPpt(currentRec),
                           domainId,
                           branch
-                        )
-                      }
+                        );
+                      }}
+                      data-testid="btn-exam-to-ppt"
                     >
                       <IconSlideDeck size={13} color="var(--accent)" /> 转讲评课件
                     </button>
@@ -1599,7 +1689,16 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   </div>
 
                   {submissionResult && (
-                    <div className="callout-verified hk-view-enter" style={{ marginBottom: 18, padding: '12px 14px' }} data-testid="exam-grade-summary">
+                    <div
+                      className={`${
+                        submissionResult.item_results.some((it) => !it.correct) &&
+                        submissionResult.score < submissionResult.total_score * 0.6
+                          ? 'callout-warn'
+                          : 'callout-verified'
+                      } hk-view-enter`}
+                      style={{ marginBottom: 18, padding: '12px 14px' }}
+                      data-testid="exam-grade-summary"
+                    >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                         <div>
                           <strong style={{ fontSize: 15, display: 'inline-block' }} className={`mono-num ${scorePulsing ? 'hk-num-pulse' : ''}`}>
@@ -1609,10 +1708,26 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             {submissionResult.coach_summary ||
                               (submissionResult.logged_error_count > 0
                                 ? `已自动收入 ${submissionResult.logged_error_count} 道错题到错题本，并记录薄弱点（${submissionResult.weak_topics.join('、')}）。`
+                                : submissionResult.item_results.some((it) => !it.correct)
+                                ? `共 ${submissionResult.item_results.filter((it) => !it.correct).length} 题待订正，可点击右侧「仅看错题 (K)」逐题核对标准解析。`
                                 : '所有题目均已核对通过，已同步提升对应知识点掌握度。')}
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {submissionResult.item_results.some((it) => !it.correct) && (
+                            <button
+                              type="button"
+                              className={`btn btn-sm tabular-nums ${showWrongOnly ? 'btn-primary' : 'btn-surface'}`}
+                              aria-pressed={showWrongOnly}
+                              title="快捷键 K"
+                              onClick={() => setShowWrongOnly((v) => !v)}
+                              data-testid="btn-toggle-wrong-only"
+                            >
+                              {showWrongOnly
+                                ? `显示全部 (K · ${totalQuestionCount})`
+                                : `仅看错题 (K · ${submissionResult.item_results.filter((it) => !it.correct).length})`}
+                            </button>
+                          )}
                           {submissionResult.weak_topics.length > 0 && (
                             <button
                               type="button"
@@ -1729,11 +1844,66 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </div>
                   )}
 
+                  {activeExam.exam.questions.length > 1 && (
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}
+                      data-testid="exam-question-nav"
+                      aria-label="题号速跳卡"
+                    >
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>题号速跳：</span>
+                      {activeExam.exam.questions.map((q, idx) => {
+                        const qid = q.id || `q${idx + 1}`;
+                        const filled = isAnswerFilled(userAnswers[qid]);
+                        const graded = submissionResult?.item_results.find((it) => it.question_id === qid);
+                        let bg = filled ? 'var(--accent-soft)' : 'var(--bg-subtle)';
+                        let border = filled ? 'var(--accent)' : 'var(--border-hairline)';
+                        let fg = filled ? 'var(--accent)' : 'var(--ink-secondary)';
+                        if (graded) {
+                          bg = graded.correct ? 'var(--success-soft)' : 'var(--danger-soft)';
+                          border = graded.correct ? 'var(--success)' : 'var(--danger)';
+                          fg = graded.correct ? 'var(--success)' : 'var(--danger)';
+                        }
+                        return (
+                          <button
+                            key={qid}
+                            type="button"
+                            className="mono-num"
+                            onClick={() => {
+                              if (showWrongOnly && graded?.correct) setShowWrongOnly(false);
+                              window.requestAnimationFrame(() => {
+                                takeQRefs.current[qid]?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                              });
+                            }}
+                            style={{
+                              minWidth: 28,
+                              height: 26,
+                              padding: '0 7px',
+                              borderRadius: 6,
+                              border: `1px solid ${border}`,
+                              background: bg,
+                              color: fg,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                            title={`跳转至第 ${idx + 1} 题`}
+                            data-testid={`exam-qnav-${idx + 1}`}
+                          >
+                            {idx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                     {activeExam.exam.questions.map((q, idx) => {
                       const qid = q.id || `q${idx + 1}`;
                       const curVal = userAnswers[qid];
                       const itemGrade = submissionResult?.item_results.find((it) => it.question_id === qid);
+                      if (showWrongOnly && submissionResult && itemGrade?.correct) {
+                        return null;
+                      }
                       const highlightUnanswered =
                         confirmUnansweredSubmit && !submissionResult && !isAnswerFilled(curVal);
 
