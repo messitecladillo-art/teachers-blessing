@@ -184,6 +184,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   }>({ open: false, mode: 'add_block', initialBlock: null });
   const [mutatingBoard, setMutatingBoard] = useState(false);
   const [boardMutationError, setBoardMutationError] = useState('');
+  useAutoDismiss(boardMutationError, () => setBoardMutationError(''), 4500);
+  const [togglingMastery, setTogglingMastery] = useState(false);
+  const [masteryNotice, setMasteryNotice] = useState('');
+  const [masteryNoticeSeq, setMasteryNoticeSeq] = useState(0);
+  useAutoDismiss(masteryNotice, () => setMasteryNotice(''), 2800, masteryNoticeSeq);
 
   // Annotations & Laser Pointer
   const [annotateMode, setAnnotateMode] = useState<'off' | 'draw' | 'laser'>('off');
@@ -490,10 +495,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
       if (rafId) window.cancelAnimationFrame(rafId);
       delete document.body.dataset.resizing;
     };
@@ -503,6 +510,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     (blockId?: string) => {
       if (!blockId) return;
       stopAudioPlayback();
+      setMobileDrawerOpen(false);
       setLectureCompletedBar(false);
       setBoardMode((prev) => (prev === 'split' ? 'split' : 'board'));
       const pIndex = pages.findIndex((p) => (p.blocks || []).some((b) => b.id === blockId));
@@ -870,13 +878,17 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      if (e.code === 'Space' && onBoardOrSplit) {
+      const isInteractiveControl = Boolean(
+        target?.closest('button, a, [role="button"], [role="tab"], [role="separator"], [role="slider"]')
+      );
+
+      if (e.code === 'Space' && onBoardOrSplit && !isInteractiveControl) {
         e.preventDefault();
         handleToggleLecturePlay();
-      } else if (e.code === 'ArrowLeft' && onBoardOrSplit) {
+      } else if (e.code === 'ArrowLeft' && onBoardOrSplit && !isInteractiveControl) {
         e.preventDefault();
         handleStepDelta(-1);
-      } else if (e.code === 'ArrowRight' && onBoardOrSplit) {
+      } else if (e.code === 'ArrowRight' && onBoardOrSplit && !isInteractiveControl) {
         e.preventDefault();
         handleStepDelta(1);
       } else if (e.code === 'KeyL' && onBoardOrSplit) {
@@ -1388,6 +1400,27 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const isLectureMastered = foundLecture.mastery === 'mastered';
+
+  const handleToggleLectureMastery = async () => {
+    if (togglingMastery) return;
+    const nextMastery = isLectureMastered ? 'familiar' : 'mastered';
+    setTogglingMastery(true);
+    try {
+      const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
+        method: 'PATCH',
+        body: JSON.stringify({ lecture_id: foundLecture.id, mastery: nextMastery }),
+      });
+      if (res.course) onCourseUpdated(res.course);
+      setMasteryNotice(nextMastery === 'mastered' ? '✓ 本讲已标为已掌握' : '已收回为继续巩固');
+      setMasteryNoticeSeq((n) => n + 1);
+    } catch {
+      setBoardMutationError('同步本讲掌握状态失败，请稍后重试');
+    } finally {
+      setTogglingMastery(false);
+    }
+  };
+
   const handleMarkCompleted = async () => {
     try {
       const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
@@ -1895,6 +1928,26 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </span>
             </div>
 
+            <button
+              type="button"
+              className="hk-pill-control"
+              style={{
+                height: 32,
+                padding: '0 10px',
+                fontSize: 12,
+                borderColor: isLectureMastered ? 'var(--success)' : undefined,
+                color: isLectureMastered ? 'var(--success)' : 'var(--ink-secondary)',
+                background: isLectureMastered ? 'var(--accent-soft)' : undefined,
+              }}
+              disabled={togglingMastery}
+              aria-pressed={isLectureMastered}
+              title={isLectureMastered ? '点击收回为继续巩固' : '标记本讲为已掌握（留在当前课堂）'}
+              onClick={() => void handleToggleLectureMastery()}
+              data-testid="wb-top-mastery-toggle"
+            >
+              <span>{isLectureMastered ? '✓ 已掌握' : '○ 标为已掌握'}</span>
+            </button>
+
             {/* Dual Role Switch */}
             <div
               className="hk-segmented"
@@ -1932,9 +1985,32 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 >
                   −
                 </button>
-                <span className="mono-num" style={{ fontSize: 12, minWidth: 38, textAlign: 'center', fontWeight: 600 }}>
+                <button
+                  type="button"
+                  className="mono-num"
+                  style={{
+                    fontSize: 12,
+                    minWidth: 42,
+                    height: 24,
+                    padding: '0 4px',
+                    textAlign: 'center',
+                    fontWeight: 600,
+                    border: 'none',
+                    borderRadius: 6,
+                    background: zoomPct !== 100 ? 'var(--accent-soft)' : 'transparent',
+                    color: zoomPct !== 100 ? 'var(--accent)' : 'var(--ink-primary)',
+                    cursor: zoomPct !== 100 ? 'pointer' : 'default',
+                    transition: 'background-color 150ms var(--ease-out-expo), color 150ms var(--ease-out-expo)',
+                  }}
+                  title={zoomPct !== 100 ? '点击恢复 100% 原始比例' : '当前画板缩放 100%'}
+                  aria-label={zoomPct !== 100 ? `当前缩放 ${zoomPct}%，点击恢复 100%` : '画板缩放 100%'}
+                  onClick={() => {
+                    if (zoomPct !== 100) setZoomPct(100);
+                  }}
+                  data-testid="wb-zoom-reset-btn"
+                >
                   {zoomPct}%
-                </span>
+                </button>
                 <button
                   type="button"
                   className="hk-collapse-btn"
@@ -2334,11 +2410,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       )}
                       <button
                         type="button"
-                        className="btn btn-surface btn-sm"
+                        className={`btn btn-sm ${isLectureMastered ? 'btn-primary' : 'btn-surface'}`}
                         style={{ padding: '3px 10px', fontSize: 12 }}
-                        onClick={handleMarkCompleted}
+                        disabled={togglingMastery}
+                        aria-pressed={isLectureMastered}
+                        onClick={() => void handleToggleLectureMastery()}
+                        data-testid="wb-banner-mastery-toggle"
                       >
-                        标为已掌握
+                        {isLectureMastered ? '✓ 已掌握' : '○ 标为已掌握'}
                       </button>
                     </div>
                   </div>
@@ -2488,13 +2567,41 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       {!focusMode && (
         <div
           className="hk-wb-resizer"
-          title="拖动调整对话栏宽度"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整板书与互动栏宽度（双击恢复默认宽度，左右方向键微调）"
+          aria-valuemin={290}
+          aria-valuemax={540}
+          aria-valuenow={Math.round(drawerWidth)}
+          tabIndex={0}
+          title="拖动调整对话栏宽度（双击恢复默认宽度）"
           style={{ touchAction: 'none' }}
           onPointerDown={(e) => {
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             dragResizingRef.current = true;
             document.body.dataset.resizing = 'col';
           }}
+          onDoubleClick={() => {
+            liveResizeWidthRef.current = 375;
+            shellRef.current?.style.setProperty('--wb-drawer-w', '375px');
+            setDrawerWidth(375);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              const delta = e.key === 'ArrowLeft' ? 24 : -24;
+              const nextW = Math.min(540, Math.max(290, liveResizeWidthRef.current + delta));
+              liveResizeWidthRef.current = nextW;
+              shellRef.current?.style.setProperty('--wb-drawer-w', `${nextW}px`);
+              setDrawerWidth(nextW);
+            } else if (e.key === 'Home' || e.key === 'Enter') {
+              e.preventDefault();
+              liveResizeWidthRef.current = 375;
+              shellRef.current?.style.setProperty('--wb-drawer-w', '375px');
+              setDrawerWidth(375);
+            }
+          }}
+          data-testid="wb-splitter"
         >
           <div className="hk-wb-resizer-bar" />
         </div>
@@ -2575,7 +2682,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           </div>
 
           {drawerTab === 'outline' ? (
-            <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div key="outline" className="hk-stage-swap" style={{ flex: 1, overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 4 }}>
                 <MathText text={foundLecture.summary || '点击下方步骤卡片即可跳转并点亮对应板书模块'} />
               </div>
@@ -2592,7 +2699,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       background: isCur ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                       padding: '10px 12px',
                     }}
-                    onClick={() => playStep(st.stepIndex, false)}
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
+                      playStep(st.stepIndex, false);
+                    }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                       <span className={`hk-wb-type-badge ${typeMeta.cls}`}>{typeMeta.label}</span>
@@ -2619,7 +2729,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               )}
             </div>
           ) : (
-            <>
+            <div key="chat" className="hk-stage-swap" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
               <div
                 ref={chatScrollRef}
                 style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}
@@ -3114,51 +3224,64 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   </button>
                 </div>
               </div>
-            </>
+            </div>
           )}
         </aside>
       )}
 
-      {/* BOARD MUTATION ERROR TOAST */}
-      {boardMutationError && (
+      {/* BOARD MUTATION ERROR / MASTERY NOTICE TOAST */}
+      {(boardMutationError || masteryNotice) && (
         <div
-          role="alert"
           style={{
             position: 'fixed',
             top: 16,
-            left: '50%',
-            transform: 'translateX(-50%)',
+            left: 0,
+            right: 0,
             zIndex: 90,
-            background: 'var(--seal-soft)',
-            border: '1px solid var(--seal)',
-            color: 'var(--seal)',
-            borderRadius: 12,
-            padding: '8px 14px',
-            fontSize: 13,
-            fontWeight: 600,
             display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            boxShadow: '0 10px 28px rgba(15, 23, 42, 0.16)',
-            maxWidth: '92vw',
+            justifyContent: 'center',
+            pointerEvents: 'none',
           }}
         >
-          <span>{boardMutationError}</span>
-          <button
-            type="button"
+          <div
+            role={boardMutationError ? 'alert' : 'status'}
+            className="hk-stage-swap"
             style={{
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--seal)',
-              fontWeight: 700,
-              cursor: 'pointer',
-              padding: '0 2px',
+              pointerEvents: 'auto',
+              background: boardMutationError ? 'var(--seal-soft)' : 'var(--bg-elevated)',
+              border: `1px solid ${boardMutationError ? 'var(--seal)' : 'var(--success)'}`,
+              color: boardMutationError ? 'var(--seal)' : 'var(--success)',
+              borderRadius: 12,
+              padding: '8px 14px',
+              fontSize: 13,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              boxShadow: '0 10px 28px rgba(15, 23, 42, 0.16)',
+              maxWidth: '92vw',
             }}
-            onClick={() => setBoardMutationError('')}
-            aria-label="关闭错误提示"
+            data-testid="wb-top-status-toast"
           >
-            ✕
-          </button>
+            <span>{boardMutationError || masteryNotice}</span>
+            {boardMutationError && (
+              <button
+                type="button"
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--seal)',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: '0 2px',
+                }}
+                onClick={() => setBoardMutationError('')}
+                aria-label="关闭错误提示"
+              >
+                ✕
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -3299,7 +3422,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               <div style={{ paddingTop: 10, borderTop: '1px solid var(--border-hairline)', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.8 }}>
                 <div style={{ fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 4 }}>键盘快捷键</div>
                 <div>
-                  <kbd className="hk-tab-cap">空格</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">A</kbd> 荧光批注 · <kbd className="hk-tab-cap">Ctrl+Z</kbd> 撤销笔迹 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
+                  <kbd className="hk-tab-cap">空格</kbd> 播放/暂停 · <kbd className="hk-tab-cap">← / →</kbd> 上一步/下一步 · <kbd className="hk-tab-cap">A</kbd> 荧光批注 · <kbd className="hk-tab-cap">Ctrl+Z</kbd> 撤销 · <kbd className="hk-tab-cap">Ctrl+Shift+Z</kbd> 重做 · <kbd className="hk-tab-cap">L</kbd> 激光笔 · <kbd className="hk-tab-cap">F</kbd> 沉浸全屏 · <kbd className="hk-tab-cap">Esc</kbd> 返回/收起
                 </div>
               </div>
             </div>

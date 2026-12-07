@@ -166,6 +166,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   const { mounted: docMounted, phase: docPhase } = useAnimatedPresence(Boolean(activeDoc));
   const [chunks, setChunks] = useState<SourceChunkHit[]>([]);
   const [loadingChunks, setLoadingChunks] = useState(false);
+  const [chunksError, setChunksError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -182,7 +183,6 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
 
   const closeActiveDoc = () => {
     inspectReqRef.current += 1;
-    setLoadingChunks(false);
     setActiveDoc(null);
   };
 
@@ -205,6 +205,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   useEffect(() => {
     if (!activeDoc) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -301,14 +302,16 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     setChunkFilter('');
     setFocusChunkId(targetChunkId);
     setChunks([]);
+    setChunksError('');
     setLoadingChunks(true);
     try {
       const res = await apiJson<{ chunks: SourceChunkHit[] }>(`/api/sources/${doc.id}/chunks`);
       if (reqId !== inspectReqRef.current) return;
       setChunks(res.chunks || []);
-    } catch {
+    } catch (err) {
       if (reqId !== inspectReqRef.current) return;
       setChunks([]);
+      setChunksError(err instanceof Error ? err.message : '读取章节内容失败，请稍后重试');
     } finally {
       if (reqId === inspectReqRef.current) {
         setLoadingChunks(false);
@@ -459,7 +462,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && query) {
+                if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
                   e.stopPropagation();
                   setQuery('');
                 } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -542,11 +545,34 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
 
       {/* Documents List */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 16 }}>
-        {docs.map((d) => (
-          <div key={d.id} className="paper-folio" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
+        {docs.map((d) => {
+          const docHitCount = hits.length > 0 ? hits.filter((h) => h.doc_id === d.id).length : 0;
+          return (
+          <div
+            key={d.id}
+            className="paper-folio"
+            style={{
+              padding: '18px 20px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              gap: 12,
+              borderColor: docHitCount > 0 ? 'var(--accent)' : undefined,
+              boxShadow: docHitCount > 0 ? '0 0 0 1px var(--accent-soft)' : undefined,
+              transition: 'border-color 180ms var(--ease-out-expo), box-shadow 180ms var(--ease-out-expo)',
+            }}
+            data-hit-count={docHitCount > 0 ? docHitCount : undefined}
+          >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <span className="badge badge-info">{d.chunk_count} 个章节段落</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="badge badge-info">{d.chunk_count} 个章节段落</span>
+                  {docHitCount > 0 && (
+                    <span className="badge badge-verified tabular-nums" data-testid={`kb-doc-hit-badge-${d.id}`}>
+                      命中 {docHitCount} 节
+                    </span>
+                  )}
+                </div>
                 <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{d.char_count} 字</span>
               </div>
               <h3 style={{ margin: '10px 0 4px', fontSize: 16.5, color: 'var(--ink-primary)' }}>{d.title}</h3>
@@ -590,7 +616,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Document Chunks Modal */}
@@ -618,6 +645,21 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
             {loadingChunks ? (
               <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
                 正在加载章节内容…
+              </div>
+            ) : chunksError ? (
+              <div className="callout-danger hk-stage-swap" style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <span>{chunksError}</span>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  onClick={() => void handleInspectDoc(cachedDoc, focusChunkId)}
+                >
+                  重试读取
+                </button>
+              </div>
+            ) : chunks.length === 0 ? (
+              <div style={{ padding: '22px 14px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                暂无分章摘录内容。
               </div>
             ) : (
               <>
@@ -675,6 +717,11 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                       className="hk-stage-swap"
                       style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
                     >
+                      {kw && (
+                        <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--ink-muted)' }} data-testid="kb-chunk-match-count">
+                          匹配 {visibleChunks.length} / {chunks.length} 节
+                        </div>
+                      )}
                       {visibleChunks.map((ch) => {
                         const isFocused = focusChunkId === ch.id;
                         const cleanedTitle = cleanSnippet(ch.chapter_title);

@@ -12,7 +12,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v79';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v80';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -2664,9 +2664,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v7.9' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v8.0' });
     const billing = loadDemoBilling();
-    st.version = 'v7.9';
+    st.version = 'v8.0';
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;

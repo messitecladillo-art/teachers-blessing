@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
 import { AgentThread, AnalyticsReport, CourseRecord, ErrorBookEntry, ExamRecord, HkRoute, LessonRecord, PptDeck } from '../types';
 import { MathText } from '../components/MathText';
@@ -12,7 +12,7 @@ interface HkHistoryViewProps {
   onThreadDeleted?: (tid: string) => void;
   onOpenCourseSpace?: (courseId: string) => void;
   onOpenCourseWhiteboard: (courseId: string, lectureId: string) => void;
-  onOpenSpecialist: (route: HkRoute, itemId?: string) => void;
+  onOpenSpecialist: (route: HkRoute, itemId?: string, viewMode?: 'take' | 'teacher' | 'student') => void;
 }
 
 export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
@@ -38,7 +38,20 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
   const [historyNotice, setHistoryNotice] = useState('');
   const [historyNoticeSeq, setHistoryNoticeSeq] = useState(0);
+  const subTabRefs = useRef<Record<'chat' | 'courses' | 'teach' | 'exams', HTMLButtonElement | null>>({
+    chat: null,
+    courses: null,
+    teach: null,
+    exams: null,
+  });
   useAutoDismiss(historyNotice, () => setHistoryNotice(''), 3600, historyNoticeSeq);
+  useAutoDismiss(
+    confirmDeleteThreadId || '',
+    () => {
+      if (!deletingThreadId) setConfirmDeleteThreadId(null);
+    },
+    3800
+  );
 
   const handleDeleteThread = async (tid: string, title: string) => {
     if (deletingThreadId) return;
@@ -220,7 +233,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && q) {
+                if (e.key === 'Escape' && q && !e.nativeEvent.isComposing) {
                   e.stopPropagation();
                   setQ('');
                 }
@@ -244,17 +257,63 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
-        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'chat' ? 'active' : ''}`} onClick={() => setSubTab('chat')}>
+      <div
+        role="tablist"
+        aria-label="历史归档分类"
+        style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault();
+          const order: ('chat' | 'courses' | 'teach' | 'exams')[] = ['chat', 'courses', 'teach', 'exams'];
+          const idx = order.indexOf(subTab);
+          const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+          setSubTab(next);
+          subTabRefs.current[next]?.focus();
+        }}
+      >
+        <button
+          ref={(el) => { subTabRefs.current.chat = el; }}
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'chat'}
+          tabIndex={subTab === 'chat' ? 0 : -1}
+          className={`hk-chip-btn tabular-nums ${subTab === 'chat' ? 'active' : ''}`}
+          onClick={() => setSubTab('chat')}
+        >
           对话 ({filteredThreads.length})
         </button>
-        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'courses' ? 'active' : ''}`} onClick={() => setSubTab('courses')}>
+        <button
+          ref={(el) => { subTabRefs.current.courses = el; }}
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'courses'}
+          tabIndex={subTab === 'courses' ? 0 : -1}
+          className={`hk-chip-btn tabular-nums ${subTab === 'courses' ? 'active' : ''}`}
+          onClick={() => setSubTab('courses')}
+        >
           白板课堂 ({filteredCourses.length})
         </button>
-        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'teach' ? 'active' : ''}`} onClick={() => setSubTab('teach')}>
+        <button
+          ref={(el) => { subTabRefs.current.teach = el; }}
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'teach'}
+          tabIndex={subTab === 'teach' ? 0 : -1}
+          className={`hk-chip-btn tabular-nums ${subTab === 'teach' ? 'active' : ''}`}
+          onClick={() => setSubTab('teach')}
+        >
           教案与课件 ({loadingRecords && decks.length + lessons.length === 0 ? '…' : filteredLessons.length + filteredDecks.length})
         </button>
-        <button type="button" className={`hk-chip-btn tabular-nums ${subTab === 'exams' ? 'active' : ''}`} onClick={() => setSubTab('exams')}>
+        <button
+          ref={(el) => { subTabRefs.current.exams = el; }}
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'exams'}
+          tabIndex={subTab === 'exams' ? 0 : -1}
+          className={`hk-chip-btn tabular-nums ${subTab === 'exams' ? 'active' : ''}`}
+          onClick={() => setSubTab('exams')}
+          data-testid="history-tab-exams"
+        >
           试卷与学情 ({loadingRecords && exams.length + errors.length + reports.length === 0 ? '…' : filteredExams.length + filteredErrors.length + filteredReports.length})
         </button>
       </div>
@@ -445,9 +504,24 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                 <span className="badge badge-info">试卷 · {ex.exam.questions.length} 题</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{ex.title}</div>
                 <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{ex.subject} · 满分 {ex.exam.total_score} 分</div>
-                <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_exam', ex.id)}>
-                  开始在线作答
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onOpenSpecialist('tool_exam', ex.id, 'take')}
+                    data-testid={`history-exam-take-${ex.id}`}
+                  >
+                    开始在线作答
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    onClick={() => onOpenSpecialist('tool_exam', ex.id, 'teacher')}
+                    data-testid={`history-exam-teacher-${ex.id}`}
+                  >
+                    查看解析卷
+                  </button>
+                </div>
               </div>
             ))}
             {filteredReports.map((rp) => (
@@ -487,7 +561,12 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                   </div>
                 </div>
                 <div style={{ marginTop: 12 }}>
-                  <button type="button" className="btn btn-surface btn-sm" onClick={() => onOpenSpecialist('tool_tutor', er.id)}>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    onClick={() => onOpenSpecialist('tool_tutor', er.id)}
+                    data-testid={`history-open-error-${er.id}`}
+                  >
                     打开错题本复盘
                   </button>
                 </div>

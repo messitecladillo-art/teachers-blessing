@@ -157,6 +157,7 @@ export const App: React.FC = () => {
   // Specialist cross-open parameters
   const [tutorTab, setTutorTab] = useState<TutorSubTab>('solve');
   const [externalTutorPrompt, setExternalTutorPrompt] = useState<{ subject: string; grade: string; question: string } | null>(null);
+  const [externalErrorId, setExternalErrorId] = useState<string | null>(null);
   const [externalMindmap, setExternalMindmap] = useState<MindMapRecord | null>(null);
   const [externalLessonId, setExternalLessonId] = useState<string | null>(null);
   const [externalDeckId, setExternalDeckId] = useState<string | null>(null);
@@ -992,18 +993,19 @@ export const App: React.FC = () => {
               }}
               onOpenCourseSpace={openCourseSpace}
               onOpenCourseWhiteboard={openWhiteboard}
-              onOpenSpecialist={(specRoute, itemId) => {
+              onOpenSpecialist={(specRoute, itemId, viewMode) => {
                 if (specRoute === 'tool_ppt' && itemId) setExternalDeckId(itemId);
                 if (specRoute === 'tool_lesson' && itemId) setExternalLessonId(itemId);
                 if (specRoute === 'tool_exam' && itemId) {
                   setExternalExamId(itemId);
-                  setExternalExamView('take');
+                  setExternalExamView(viewMode || 'take');
                 }
                 if (specRoute === 'tool_analytics' && itemId) {
                   setExternalReportId(itemId);
                 }
                 if (specRoute === 'tool_tutor') {
                   setTutorTab(itemId ? 'errorbook' : 'solve');
+                  setExternalErrorId(itemId || null);
                 }
                 setPrevRoute('history');
                 setRoute(specRoute);
@@ -1050,6 +1052,8 @@ export const App: React.FC = () => {
                 onTransferToTeach={handleTransferToTeach}
                 externalPrompt={externalTutorPrompt}
                 onConsumeExternalPrompt={() => setExternalTutorPrompt(null)}
+                externalErrorId={externalErrorId}
+                onConsumeExternalError={() => setExternalErrorId(null)}
                 externalMindmap={externalMindmap}
                 onConsumeExternalMindmap={() => setExternalMindmap(null)}
                 onOpenPedagogyVault={() => setPedagogyOpen(true)}

@@ -845,7 +845,7 @@ body,
   transform: translate3d(0, 0, 0) scale(1);
   transition: opacity 150ms var(--ease-out-expo), transform 150ms var(--ease-spring);
 }
-.hk-popover-menu:not(.enter):not(.leave) {
+.hk-popover-menu:not(.leave) {
   animation: hk-pop 0.15s var(--ease-out-expo);
 }
 .hk-popover-menu.leave {

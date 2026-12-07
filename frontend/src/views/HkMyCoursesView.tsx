@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CourseRecord, WeeklyTracker } from '../types';
 import { HkIcon } from '../components/HkAssets';
-import { useAutoDismiss } from '../utils/motion';
+import { useAnimatedNumber, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 
 interface HkMyCoursesViewProps {
   courses: CourseRecord[];
@@ -34,27 +34,62 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   const [filter, setFilter] = useState<'all' | 'in_progress' | 'completed'>('all');
   const [query, setQuery] = useState('');
   const [menuId, setMenuId] = useState<string | null>(null);
+  const [cachedMenuId, setCachedMenuId] = useState<string | null>(null);
+  const { mounted: menuMounted, phase: menuPhase } = useAnimatedPresence(Boolean(menuId), 140, false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState('');
   const [deleteNotice, setDeleteNotice] = useState('');
   const [deleteNoticeSeq, setDeleteNoticeSeq] = useState(0);
   const menuBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const menuListRef = useRef<HTMLDivElement | null>(null);
+  const filterTabRefs = useRef<Record<'all' | 'in_progress' | 'completed', HTMLButtonElement | null>>({
+    all: null,
+    in_progress: null,
+    completed: null,
+  });
+  const { value: animatedWeeklySessions } = useAnimatedNumber(weeklyTracker?.total_sessions ?? 0, 320);
   useAutoDismiss(deleteError, () => setDeleteError(''), 4500);
   useAutoDismiss(deleteNotice, () => setDeleteNotice(''), 3800, deleteNoticeSeq);
+
+  useEffect(() => {
+    if (menuId) setCachedMenuId(menuId);
+  }, [menuId]);
 
   useEffect(() => {
     if (!menuId) return;
     const currentMenuId = menuId;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
+        if (deletingId) return;
         e.stopPropagation();
+        if (confirmDeleteId) {
+          setConfirmDeleteId(null);
+          return;
+        }
         setMenuId(null);
-        setConfirmDeleteId(null);
         menuBtnRefs.current[currentMenuId]?.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const root = menuListRef.current;
+        if (!root) return;
+        const items = Array.from(root.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+        if (!items.length) return;
+        e.preventDefault();
+        const curIdx = items.indexOf(document.activeElement as HTMLElement);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? curIdx < 0
+              ? 0
+              : (curIdx + 1) % items.length
+            : curIdx <= 0
+              ? items.length - 1
+              : curIdx - 1;
+        items[nextIdx]?.focus();
       }
     };
     const onPointerDown = (e: MouseEvent) => {
+      if (deletingId) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-course-menu-root="true"]')) return;
       setMenuId(null);
@@ -66,7 +101,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [menuId]);
+  }, [menuId, deletingId, confirmDeleteId]);
 
   const handleConfirmDelete = async (courseId: string) => {
     const removedTitle = courses.find((c) => c.id === courseId)?.title || '所选课程';
@@ -118,23 +153,48 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
 
       {/* Filter Pills + Search */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 22 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          role="tablist"
+          aria-label="课程进度筛选"
+          style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const order: ('all' | 'in_progress' | 'completed')[] = ['all', 'in_progress', 'completed'];
+            const idx = order.indexOf(filter);
+            const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+            setFilter(next);
+            filterTabRefs.current[next]?.focus();
+          }}
+        >
           <button
+            ref={(el) => { filterTabRefs.current.all = el; }}
             type="button"
+            role="tab"
+            aria-selected={filter === 'all'}
+            tabIndex={filter === 'all' ? 0 : -1}
             className={`hk-chip-btn tabular-nums ${filter === 'all' ? 'active' : ''}`}
             onClick={() => setFilter('all')}
           >
             全部 ({tabCounts.all})
           </button>
           <button
+            ref={(el) => { filterTabRefs.current.in_progress = el; }}
             type="button"
+            role="tab"
+            aria-selected={filter === 'in_progress'}
+            tabIndex={filter === 'in_progress' ? 0 : -1}
             className={`hk-chip-btn tabular-nums ${filter === 'in_progress' ? 'active' : ''}`}
             onClick={() => setFilter('in_progress')}
           >
             进行中 ({tabCounts.in_progress})
           </button>
           <button
+            ref={(el) => { filterTabRefs.current.completed = el; }}
             type="button"
+            role="tab"
+            aria-selected={filter === 'completed'}
+            tabIndex={filter === 'completed' ? 0 : -1}
             className={`hk-chip-btn tabular-nums ${filter === 'completed' ? 'active' : ''}`}
             onClick={() => setFilter('completed')}
           >
@@ -150,7 +210,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && query) {
+              if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
                 e.stopPropagation();
                 setQuery('');
               }
@@ -227,7 +287,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                 <div
                   key={c.id}
                   className="hk-ticket-card"
-                  style={menuId === c.id ? { zIndex: 30, transform: 'none' } : undefined}
+                  style={menuMounted && cachedMenuId === c.id ? { zIndex: 30, transform: 'none' } : undefined}
                 >
                   {/* Left main ticket body -> Course Space */}
                   <div
@@ -263,17 +323,26 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                           aria-label="更多操作"
                           aria-haspopup="menu"
                           aria-expanded={menuId === c.id}
+                          disabled={deletingId === c.id}
                           onClick={() => {
+                            if (deletingId) return;
                             setConfirmDeleteId(null);
                             setMenuId((id) => (id === c.id ? null : c.id));
                           }}
                         >
                           ···
                         </button>
-                        {menuId === c.id && (
-                          <div className="hk-popover-menu right" style={{ minWidth: 168 }}>
+                        {menuMounted && cachedMenuId === c.id && (
+                          <div
+                            ref={menuId === c.id ? menuListRef : undefined}
+                            role="menu"
+                            aria-label={`${c.title} 操作菜单`}
+                            className={`hk-popover-menu right ${menuId === c.id ? menuPhase : 'leave'}`}
+                            style={{ minWidth: 168 }}
+                          >
                             <button
                               type="button"
+                              role="menuitem"
                               className="hk-popover-row"
                               onClick={() => {
                                 setMenuId(null);
@@ -284,6 +353,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                             </button>
                             <button
                               type="button"
+                              role="menuitem"
                               className="hk-popover-row"
                               onClick={() => {
                                 setMenuId(null);
@@ -293,6 +363,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                               <span>打开本课速查表</span>
                             </button>
                             <a
+                              role="menuitem"
                               className="hk-popover-row"
                               href={resolveApiUrl(`/api/courses/${c.id}/export-zip`)}
                               style={{ textDecoration: 'none', color: 'inherit' }}
@@ -310,6 +381,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                               >
                                 <button
                                   type="button"
+                                  role="menuitem"
                                   className="btn btn-danger-soft btn-sm"
                                   style={{ flex: 1, fontSize: 11.5 }}
                                   disabled={deletingId === c.id}
@@ -319,8 +391,10 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                                 </button>
                                 <button
                                   type="button"
+                                  role="menuitem"
                                   className="btn btn-ghost btn-sm"
                                   style={{ fontSize: 11.5 }}
+                                  disabled={deletingId === c.id}
                                   onClick={() => setConfirmDeleteId(null)}
                                 >
                                   取消
@@ -329,6 +403,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                             ) : (
                               <button
                                 type="button"
+                                role="menuitem"
                                 className="hk-popover-row"
                                 style={{ color: 'var(--seal)', borderTop: '1px solid var(--border-hairline)' }}
                                 onClick={() => setConfirmDeleteId(c.id)}
@@ -428,7 +503,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
               <HkIcon name="calendar" size={16} />
             </div>
             <div className="tabular-nums" style={{ fontSize: 22, fontWeight: 700, color: 'var(--ink-primary)' }}>
-              已学 {weeklyTracker?.total_sessions ?? 0} 个学习单元
+              已学 {animatedWeeklySessions} 个学习单元
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.5 }}>
               完成白板课堂或随堂测验即可累计本周学习节次。
@@ -447,6 +522,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                 <div
                   key={d.date}
                   className={`hk-week-tile ${d.count > 0 ? 'has-activity' : ''} ${d.is_today ? 'today' : ''}`}
+                  title={`周${d.label}${d.is_today ? '（今天）' : ''} · ${d.count > 0 ? `已完成 ${d.count} 个学习单元` : '暂无记录'}`}
                 >
                   <div style={{ fontWeight: 600 }}>{d.label}</div>
                   <div className="mono-num" style={{ marginTop: 3 }}>

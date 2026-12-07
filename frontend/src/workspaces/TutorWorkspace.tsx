@@ -62,6 +62,8 @@ interface TutorWorkspaceProps {
   onTransferToTeach: (payload: TeachingTransferPayload) => void;
   externalPrompt?: { subject: string; grade: string; question: string } | null;
   onConsumeExternalPrompt?: () => void;
+  externalErrorId?: string | null;
+  onConsumeExternalError?: () => void;
   externalMindmap?: MindMapRecord | null;
   onConsumeExternalMindmap?: () => void;
   onOpenPedagogyVault?: () => void;
@@ -77,6 +79,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   onTransferToTeach,
   externalPrompt,
   onConsumeExternalPrompt,
+  externalErrorId,
+  onConsumeExternalError,
   externalMindmap,
   onConsumeExternalMindmap,
   onOpenPedagogyVault,
@@ -131,6 +135,13 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   // Error book & study plans
   const [errorBook, setErrorBook] = useState<ErrorBookEntry[]>([]);
+  const [loadingErrorBook, setLoadingErrorBook] = useState<boolean>(true);
+  const [highlightedErrId, setHighlightedErrId] = useState<string | null>(null);
+  const [highlightedErrSeq, setHighlightedErrSeq] = useState<number>(0);
+  const errBookReqRef = useRef<number>(0);
+  const retriedExternalErrRef = useRef<string | null>(null);
+  const didMountSubTabRef = useRef<boolean>(false);
+  const errCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [errorSubjectFilter, setErrorSubjectFilter] = useState<string>('ALL');
   const [errorKeyword, setErrorKeyword] = useState<string>('');
   const [savingErrorBook, setSavingErrorBook] = useState<boolean>(false);
@@ -182,6 +193,46 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       return hay.includes(kw);
     });
   }, [errorBook, errorSubjectFilter, errorKeyword]);
+
+  useAutoDismiss(highlightedErrId || '', () => setHighlightedErrId(null), 1800, highlightedErrSeq);
+
+  useEffect(() => {
+    if (!externalErrorId) {
+      retriedExternalErrRef.current = null;
+      return;
+    }
+    if (activeSubTab !== 'errorbook') {
+      onChangeSubTab('errorbook');
+      return;
+    }
+    if (loadingErrorBook) return;
+    const existsInAll = errorBook.some((it) => it.id === externalErrorId);
+    if (!existsInAll && retriedExternalErrRef.current !== externalErrorId) {
+      retriedExternalErrRef.current = externalErrorId;
+      void refreshErrorBook();
+      return;
+    }
+    const existsInFiltered = filteredErrorBook.some((it) => it.id === externalErrorId);
+    if (existsInAll && !existsInFiltered) {
+      setErrorSubjectFilter('ALL');
+      setErrorKeyword('');
+      return;
+    }
+    const targetId = externalErrorId;
+    retriedExternalErrRef.current = null;
+    onConsumeExternalError?.();
+    if (existsInAll) {
+      setHighlightedErrId(targetId);
+      setHighlightedErrSeq((n) => n + 1);
+      window.requestAnimationFrame(() => {
+        errCardRefs.current[targetId]?.scrollIntoView({
+          behavior: smoothScrollBehavior(),
+          block: 'center',
+        });
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalErrorId, activeSubTab, loadingErrorBook, errorBook, filteredErrorBook, onChangeSubTab, onConsumeExternalError]);
 
   const clearCurrentSolutionState = () => {
     const activeCtrl = solveAbortRef.current;
@@ -250,12 +301,19 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   };
 
   const refreshErrorBook = async () => {
+    const reqId = ++errBookReqRef.current;
+    setLoadingErrorBook(true);
     try {
       const res = await apiJson<{ items: ErrorBookEntry[] }>('/api/tutor/error-book');
+      if (reqId !== errBookReqRef.current) return;
       setErrorBook(res.items);
       onErrorBookCountChange?.(res.items.length);
     } catch {
       /* ignore */
+    } finally {
+      if (reqId === errBookReqRef.current) {
+        setLoadingErrorBook(false);
+      }
     }
   };
 
@@ -322,6 +380,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!didMountSubTabRef.current) {
+      didMountSubTabRef.current = true;
+      return;
+    }
     if (activeSubTab === 'errorbook') {
       void refreshErrorBook();
     } else if (activeSubTab === 'plan') {
@@ -876,7 +938,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     value={errorKeyword}
                     onChange={(e) => setErrorKeyword(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape' && errorKeyword) {
+                      if (e.key === 'Escape' && errorKeyword && !e.nativeEvent.isComposing) {
                         e.stopPropagation();
                         setErrorKeyword('');
                       }
@@ -927,7 +989,23 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             ) : (
               <div key={`${errorSubjectFilter}-${Boolean(errorKeyword.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {filteredErrorBook.map((item) => (
-                  <div key={item.id} style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div
+                    key={item.id}
+                    ref={(el) => { errCardRefs.current[item.id] = el; }}
+                    data-testid={`err-card-${item.id}`}
+                    data-highlighted={highlightedErrId === item.id ? 'true' : undefined}
+                    style={{
+                      borderTop: highlightedErrId === item.id ? 'none' : '1px solid var(--border-hairline)',
+                      border: highlightedErrId === item.id ? '1.5px solid var(--accent)' : undefined,
+                      borderRadius: highlightedErrId === item.id ? 12 : undefined,
+                      background: highlightedErrId === item.id ? 'var(--accent-soft)' : undefined,
+                      padding: highlightedErrId === item.id ? '14px 14px 12px' : '14px 0 0',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      transition: 'background-color 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo)',
+                    }}
+                  >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                         <span className="stamp-badge stamp-accent">{item.subject}</span>
