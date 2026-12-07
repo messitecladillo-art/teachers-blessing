@@ -75,9 +75,11 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
       return;
     }
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         if (query) {
           setQuery('');
         } else {
@@ -148,8 +150,8 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {artifacts.length > 4 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {(artifacts.length > 2 || catFilter !== 'all' || Boolean(query.trim())) && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="artifact-vault-filter-bar">
               <div className="hk-input-clear-wrap" style={{ width: '100%' }}>
                 <input
                   className="input"
@@ -215,8 +217,9 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                   setQuery('');
                   setCatFilter('all');
                 }}
+                data-testid="vault-clear-filter-btn"
               >
-                清除筛选
+                清除筛选 · 查看全部 ({artifacts.length})
               </button>
             </div>
           ) : (

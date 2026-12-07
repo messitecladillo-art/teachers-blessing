@@ -151,6 +151,7 @@ export const App: React.FC = () => {
   const [externalCheatsheetData, setExternalCheatsheetData] = useState<CheatsheetData | null>(null);
   const [externalCraftDraft, setExternalCraftDraft] = useState<string | null>(null);
   const [externalInstantPrompt, setExternalInstantPrompt] = useState<string | null>(null);
+  const [externalInstantAutoRun, setExternalInstantAutoRun] = useState<boolean>(false);
   const [restoringDeepRoute, setRestoringDeepRoute] = useState<boolean>(Boolean(initialHash.courseId));
 
   // Specialist cross-open parameters
@@ -522,6 +523,7 @@ export const App: React.FC = () => {
     async (art: ArtifactItem) => {
       setVaultOpen(false);
       setCmdkOpen(false);
+      setCmdkShortcutsNonce(0);
       const meta = art.meta || {};
       if (art.category === 'pptx' || art.category === 'mp3' || art.module === 'ppt') {
         if (typeof meta.deck_id === 'string' && meta.deck_id) {
@@ -613,6 +615,7 @@ export const App: React.FC = () => {
       {showSidebarShell && (
         <HkSidebar
           route={route}
+          activeThreadId={activeThreadId}
           collapsed={sidebarCollapsed}
           mobileOpen={mobileMenuOpen}
           weeklyTracker={weeklyTracker}
@@ -678,7 +681,10 @@ export const App: React.FC = () => {
                 : '返回首页'
             }
             onBackFromTool={() => navigateTo(prevRoute === route ? 'home' : prevRoute)}
-            onOpenCommandPalette={() => setCmdkOpen(true)}
+            onOpenCommandPalette={() => {
+              setCmdkShortcutsNonce(0);
+              setCmdkOpen(true);
+            }}
           />
         )}
 
@@ -698,7 +704,11 @@ export const App: React.FC = () => {
               externalCraftDraft={externalCraftDraft}
               onConsumeCraftDraft={() => setExternalCraftDraft(null)}
               externalInstantPrompt={externalInstantPrompt}
-              onConsumeInstantPrompt={() => setExternalInstantPrompt(null)}
+              externalInstantAutoRun={externalInstantAutoRun}
+              onConsumeInstantPrompt={() => {
+                setExternalInstantPrompt(null);
+                setExternalInstantAutoRun(false);
+              }}
               onSelectThread={setActiveThreadId}
               onCourseCrafted={async (course) => {
                 await refreshCourses();
@@ -787,6 +797,7 @@ export const App: React.FC = () => {
               onAskInstantHelp={(prompt) => {
                 setHomeTab('instant');
                 setActiveThreadId(null);
+                setExternalInstantAutoRun(false);
                 setExternalInstantPrompt(prompt);
                 navigateTo('home');
               }}
@@ -1011,6 +1022,7 @@ export const App: React.FC = () => {
               onAskFromChunk={(docTitle, chapterTitle, snippet) => {
                 setHomeTab('instant');
                 setActiveThreadId(null);
+                setExternalInstantAutoRun(false);
                 setExternalInstantPrompt(
                   `请结合知识库讲义《${docTitle}》中的「${chapterTitle}」帮我深入梳理核心要点与易错点：\n${snippet.slice(0, 260)}`
                 );
@@ -1246,6 +1258,7 @@ export const App: React.FC = () => {
         onAskInstant={(prompt) => {
           setHomeTab('instant');
           setActiveThreadId(null);
+          setExternalInstantAutoRun(true);
           setExternalInstantPrompt(prompt);
           navigateTo('home');
         }}

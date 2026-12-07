@@ -132,6 +132,24 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
       .filter((x): x is { sec: CheatsheetData['sections'][number]; origIdx: number } => Boolean(x));
   }, [data.sections, filterQuery]);
 
+  const matchedItemCount = useMemo(
+    () => filteredSections.reduce((sum, entry) => sum + (entry.sec.items?.length || 0), 0),
+    [filteredSections]
+  );
+
+  const handleSafePrint = () => {
+    if (filterQuery.trim() && filteredSections.length === 0) {
+      setFilterQuery('');
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          window.print();
+        });
+      });
+      return;
+    }
+    window.print();
+  };
+
   useEffect(() => {
     reqIdRef.current += 1;
     setGenerating(false);
@@ -329,6 +347,11 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
               </button>
             )}
           </div>
+          {filterQuery.trim() && (
+            <span className="badge badge-neutral tabular-nums" data-testid="cheatsheet-match-count">
+              匹配 {matchedItemCount} 条
+            </span>
+          )}
           <div
             className="hk-segmented"
             style={{ '--seg-count': 2, '--seg-index': cols === 2 ? 0 : 1 } as React.CSSProperties}
@@ -344,7 +367,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             {generating ? '生成中…' : selectedCourse ? '刷新本课速查' : '生成主题速查'}
           </button>
           <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleSafePrint} data-testid="cheatsheet-print-btn">
             打印 / 导出 PDF
           </button>
         </div>

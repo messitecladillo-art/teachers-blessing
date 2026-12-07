@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AgentThread, HkRoute, WeeklyTracker } from '../types';
 import { UI_LABELS } from '../utils/i18n';
 import { useAnimatedPresence } from '../utils/motion';
@@ -6,6 +6,7 @@ import { HkBrandLogo, HkIcon } from './HkAssets';
 
 interface HkSidebarProps {
   route: HkRoute;
+  activeThreadId?: string | null;
   collapsed: boolean;
   mobileOpen: boolean;
   weeklyTracker: WeeklyTracker | null;
@@ -20,6 +21,7 @@ interface HkSidebarProps {
 
 export const HkSidebar: React.FC<HkSidebarProps> = ({
   route,
+  activeThreadId = null,
   collapsed,
   mobileOpen,
   weeklyTracker,
@@ -35,6 +37,20 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
   const [recentExpanded, setRecentExpanded] = useState(true);
   const { mounted: mobileMounted, phase: mobilePhase } = useAnimatedPresence(mobileOpen, 220);
   const t = UI_LABELS.zh;
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseMobile();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen, onCloseMobile]);
 
   const studioItems: { route: HkRoute; icon: 'solve' | 'quiz' | 'whiteboard' | 'lesson' | 'visual' | 'cheatsheet' | 'analytics'; label: string }[] = [
     { route: 'tool_tutor', icon: 'solve', label: t.toolTutor },
@@ -262,20 +278,24 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
                       <div>{t.noActivitySub}</div>
                     </div>
                   ) : (
-                    threads.slice(0, 5).map((th) => (
-                      <button
-                        key={th.id}
-                        type="button"
-                        className="hk-recent-item"
-                        title={th.title}
-                        onClick={() => {
-                          onOpenThread(th.id);
-                          onCloseMobile();
-                        }}
-                      >
-                        {th.title}
-                      </button>
-                    ))
+                    threads.slice(0, 5).map((th) => {
+                      const isCurrentThread = route === 'home' && activeThreadId === th.id;
+                      return (
+                        <button
+                          key={th.id}
+                          type="button"
+                          className={`hk-recent-item ${isCurrentThread ? 'active' : ''}`}
+                          aria-current={isCurrentThread ? 'page' : undefined}
+                          title={th.title}
+                          onClick={() => {
+                            onOpenThread(th.id);
+                            onCloseMobile();
+                          }}
+                        >
+                          {th.title}
+                        </button>
+                      );
+                    })
                   )}
                 </div>
               </div>

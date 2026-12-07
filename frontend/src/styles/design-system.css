@@ -469,6 +469,11 @@ body,
   background: var(--bg-subtle);
   color: var(--ink-primary);
 }
+.hk-recent-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
 
 .hk-sidebar-footer {
   padding-top: 10px;
@@ -2686,6 +2691,10 @@ body,
   background: var(--bg-canvas);
   color: var(--ink-primary);
 }
+:where(:root[data-theme="dark"]) .hk-circle-btn.submit:not(.ready) {
+  background: var(--bg-muted);
+  color: var(--ink-faint);
+}
 .card-compact {
   background: var(--bg-paper);
   border-radius: 12px;
@@ -3089,6 +3098,7 @@ body,
 @media print {
   :root,
   :root[data-theme="dark"] {
+    color-scheme: light;
     --ink-primary: #181a1f;
     --ink-secondary: #374151;
     --ink-muted: #6b7280;
@@ -3101,6 +3111,18 @@ body,
     --bg-muted: #f1f3f6;
     --border-hairline: #e5e7eb;
     --border-strong: #d1d5db;
+    --accent: #3b4f7d;
+    --accent-hover: #2e3f66;
+    --accent-soft: #e8eef9;
+    --seal: #b43b2a;
+    --danger: #b43b2a;
+    --danger-soft: #fef2f2;
+    --success: #166534;
+    --success-soft: #ecfdf5;
+    --warn: #9a5b13;
+    --warn-soft: #fef5e7;
+    --brush-blue: #c8dcfa;
+    --marker-yellow: #fef08a;
   }
   html,
   body,
@@ -3151,7 +3173,9 @@ body,
     overflow: visible !important;
   }
   .hk-brush-blue,
-  .hk-marker-yellow {
+  .hk-marker-yellow,
+  .hk-cs-term-yellow,
+  .badge {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

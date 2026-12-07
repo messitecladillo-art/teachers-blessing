@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson } from '../services/api';
 import { BillingSummary, LLMStatusSummary, LearnerWeakTopic, TeacherPreferences } from '../types';
@@ -56,13 +56,20 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     setNoticeSeq((n) => n + 1);
   };
   const [makingQuiz, setMakingQuiz] = useState(false);
+  const [pendingItemId, setPendingItemId] = useState<string>('');
   const [billing, setBilling] = useState<BillingSummary | null>(llmStatus?.billing || null);
+  const settingsBodyRef = useRef<HTMLDivElement | null>(null);
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const { value: animatedBalance, pulsing: balancePulsing } = useAnimatedNumber(billing?.balance ?? 360, 380);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, open]);
+
+  useEffect(() => {
+    settingsBodyRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
 
   useEffect(() => {
     if (llmStatus?.billing) {
@@ -103,9 +110,11 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
     const syncPref = () => setThemePref(getSavedThemePreference());
     window.addEventListener('eduforge:theme-change', syncPref);
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || saving || makingQuiz) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
@@ -114,7 +123,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
       window.removeEventListener('eduforge:theme-change', syncPref);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [open, onClose]);
+  }, [open, saving, makingQuiz, onClose]);
 
   if (!mounted || typeof document === 'undefined') return null;
 
@@ -160,6 +169,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
 
   const handleSubscribeOrTopup = async (itemId: string) => {
     setSaving(true);
+    setPendingItemId(itemId);
     setNotice('');
     setErrorMsg('');
     try {
@@ -173,6 +183,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
       setErrorMsg(err instanceof Error ? err.message : '操作失败');
     } finally {
       setSaving(false);
+      setPendingItemId('');
     }
   };
 
@@ -197,7 +208,12 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   };
 
   return createPortal(
-    <div className={`modal-backdrop ${phase}`} onClick={onClose}>
+    <div
+      className={`modal-backdrop ${phase}`}
+      onClick={() => {
+        if (!saving && !makingQuiz) onClose();
+      }}
+    >
       <div
         className={`hk-settings-split modal-panel ${phase}`}
         role="dialog"
@@ -205,7 +221,23 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
         aria-labelledby="hk-settings-modal-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="hk-settings-nav">
+        <div
+          className="hk-settings-nav"
+          role="tablist"
+          aria-label="设置分类"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const order: ('model' | 'general' | 'memory')[] = ['model', 'general', 'memory'];
+            if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+              e.preventDefault();
+              const curIdx = Math.max(0, order.indexOf(tab));
+              const delta = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+              const nextTab = order[(curIdx + delta + order.length) % order.length];
+              setTab(nextTab);
+              window.requestAnimationFrame(() => tabBtnRefs.current[nextTab]?.focus());
+            }
+          }}
+        >
           <div className="hk-settings-nav-meta" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', padding: '0 8px 4px' }}>
             账户
           </div>
@@ -226,7 +258,13 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
             中心
           </div>
           <button
+            ref={(el) => {
+              tabBtnRefs.current.model = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={tab === 'model'}
+            tabIndex={tab === 'model' ? 0 : -1}
             className={`hk-nav-item ${tab === 'model' ? 'active' : ''}`}
             onClick={() => setTab('model')}
             data-testid="settings-tab-billing"
@@ -234,14 +272,26 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
             <span>💎 订阅与积分</span>
           </button>
           <button
+            ref={(el) => {
+              tabBtnRefs.current.general = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={tab === 'general'}
+            tabIndex={tab === 'general' ? 0 : -1}
             className={`hk-nav-item ${tab === 'general' ? 'active' : ''}`}
             onClick={() => setTab('general')}
           >
             <span>常规偏好</span>
           </button>
           <button
+            ref={(el) => {
+              tabBtnRefs.current.memory = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={tab === 'memory'}
+            tabIndex={tab === 'memory' ? 0 : -1}
             className={`hk-nav-item ${tab === 'memory' ? 'active' : ''}`}
             onClick={() => setTab('memory')}
           >
@@ -249,12 +299,12 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="hk-settings-body">
+        <div ref={settingsBodyRef} className="hk-settings-body">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-hairline)', paddingBottom: 12, marginBottom: 18 }}>
             <h2 id="hk-settings-modal-title" style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>
               {tab === 'general' ? '常规偏好' : tab === 'memory' ? '学习记忆' : '会员权益与学习积分'}
             </h2>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭设置">
+            <button type="button" className="btn btn-ghost btn-sm" disabled={saving || makingQuiz} onClick={onClose} aria-label="关闭设置">
               <IconCloseX size={18} />
             </button>
           </div>
@@ -321,6 +371,8 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={memoryEnabled}
                   onClick={() => {
                     const nextVal = !memoryEnabled;
                     setMemoryEnabled(nextVal);
@@ -559,7 +611,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                           onClick={() => handleSubscribeOrTopup(pl.id)}
                           data-testid={`btn-subscribe-${pl.id}`}
                         >
-                          {isCurrent ? '当前生效方案' : '立即订阅开通'}
+                          {pendingItemId === pl.id ? '开通中…' : isCurrent ? '当前生效方案' : '立即订阅开通'}
                         </button>
                       </div>
                     );
@@ -580,7 +632,9 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                       onClick={() => handleSubscribeOrTopup(pk.id)}
                       data-testid={`btn-topup-${pk.id}`}
                     >
-                      + {cleanUserFacingText(pk.name)}（+{pk.credits} 积分 · {pk.price_label}）
+                      {pendingItemId === pk.id
+                        ? '充值中…'
+                        : `+ ${cleanUserFacingText(pk.name)}（+${pk.credits} 积分 · ${pk.price_label}）`}
                     </button>
                   ))}
                 </div>

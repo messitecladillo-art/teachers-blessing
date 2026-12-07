@@ -28,14 +28,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v7.7"
+        aria-label="版本更新 · v7.8"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v7.7</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.7 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v7.8</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v7.8 更新说明</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -44,21 +44,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 结构思维导图深色自适应、随时停止与双向撤销重做</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 全局搜索（Ctrl+K）支持自然语言直接提问与快捷键完整索引</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              导图画布节点全面适配深浅双色护眼对比度，支持生成途中点击停止并完好保留原导图，新增重做栈（Ctrl+Shift+Z）与双击空白处一键居中复位。
+              在全局搜索面板输入问题未命中静态菜单时，回车即可一键直达「即时协助」作答，并修复中文输入法选词按 Esc 误关面板的问题。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 白板板书编辑器公式实时排版预览与随堂检验防漏答保护</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 学习日历邻月直达、手填专题优先排期与深色打印防失真</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              编辑板书输入数学算式时自动按需展开实时公式排版预览，中文输入法选词不再误关弹窗；随堂即时检验新增漏答二次轻确认与得分缓动揭晓。
+              生成 7 日学习计划优先围绕手填专题排期，日历支持点击邻月日期格与方向键走格、点击已完成项一键回跳当日；深色外观下直接打印速查表自动切换高对比白底印刷配色并防止空页误打。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 学科专题库键盘翻阅、学段一键点选与集市分类顺滑居中</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 首页双模式上传回执、文件库防锁死与壳层键盘无障碍</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              专题知识库支持上下方向键快速翻阅，四大工作台新增常用学段一键胶囊，课程集市补齐并发切换竞态锁与窄屏分类自动居中。
+              首页讲义快捷选用支持点按附带与再按撤回且保护手写草稿，修复文件库删除后分类筛选锁死问题，侧边栏高亮当前对话，顶栏菜单与设置中心支持全键盘顺滑导航。
             </div>
           </div>
 

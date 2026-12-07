@@ -44,6 +44,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const { mounted: avatarMenuMounted, phase: avatarMenuPhase } = useAnimatedPresence(avatarMenuOpen, 140, false);
   const avatarBtnRef = useRef<HTMLButtonElement | null>(null);
+  const avatarMenuRef = useRef<HTMLDivElement | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof document !== 'undefined' && document.documentElement.dataset.theme) {
       return document.documentElement.dataset.theme === 'dark';
@@ -83,11 +84,27 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   useEffect(() => {
     if (!avatarMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setAvatarMenuOpen(false);
         avatarBtnRef.current?.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = Array.from(
+          avatarMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') || []
+        );
+        if (!items.length) return;
+        e.preventDefault();
+        const curIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+        const nextIdx =
+          curIdx < 0
+            ? e.key === 'ArrowDown'
+              ? 0
+              : items.length - 1
+            : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[nextIdx]?.focus();
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -149,6 +166,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
               type="button"
               role="tab"
               aria-selected={homeTab === 'craft'}
+              tabIndex={homeTab === 'craft' ? 0 : -1}
               className={`hk-segmented-btn ${homeTab === 'craft' ? 'active' : ''}`}
               onClick={() => onChangeHomeTab('craft')}
             >
@@ -158,6 +176,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
               type="button"
               role="tab"
               aria-selected={homeTab === 'instant'}
+              tabIndex={homeTab === 'instant' ? 0 : -1}
               className={`hk-segmented-btn ${homeTab === 'instant' ? 'active' : ''}`}
               onClick={() => onChangeHomeTab('instant')}
             >
@@ -244,7 +263,9 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           onClick={toggleTheme}
           data-testid="topbar-theme-toggle"
         >
-          <span aria-hidden="true" style={{ fontSize: 14 }}>{isDark ? '☀️' : '🌙'}</span>
+          <span key={isDark ? 'sun' : 'moon'} className="hk-stage-swap" aria-hidden="true" style={{ fontSize: 14, display: 'inline-flex' }}>
+            {isDark ? '☀️' : '🌙'}
+          </span>
         </button>
 
         <div style={{ position: 'relative' }}>
@@ -266,15 +287,16 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 style={{ position: 'fixed', inset: 0, zIndex: 55 }}
                 onClick={() => setAvatarMenuOpen(false)}
               />
-              <div role="menu" className={`hk-popover-menu right ${avatarMenuPhase}`} style={{ minWidth: 215 }}>
+              <div ref={avatarMenuRef} role="menu" className={`hk-popover-menu right ${avatarMenuPhase}`} style={{ minWidth: 215 }}>
                 <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-hairline)', marginBottom: 4 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>知学研习者</div>
                   <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {rawBalance} 积分
+                    {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {animatedCredits} 积分
                   </div>
                 </div>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row"
                   style={{ color: 'var(--accent)', fontWeight: 600 }}
                   onClick={() => {
@@ -286,6 +308,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row"
                   onClick={() => {
                     setAvatarMenuOpen(false);
@@ -296,6 +319,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row"
                   onClick={() => {
                     setAvatarMenuOpen(false);
@@ -306,6 +330,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row tabular-nums"
                   onClick={() => {
                     setAvatarMenuOpen(false);
@@ -316,6 +341,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row"
                   onClick={() => {
                     setAvatarMenuOpen(false);
@@ -326,6 +352,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row"
                   onClick={() => {
                     setAvatarMenuOpen(false);
@@ -336,6 +363,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="hk-popover-row"
                   onClick={() => {
                     setAvatarMenuOpen(false);

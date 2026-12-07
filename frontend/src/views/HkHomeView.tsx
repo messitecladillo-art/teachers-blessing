@@ -17,7 +17,7 @@ import { HkIcon, HkMascot } from '../components/HkAssets';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
-import { cleanUserFacingText, usePersistedDraft } from '../utils/motion';
+import { cleanUserFacingText, smoothScrollBehavior, useAutoDismiss, usePersistedDraft } from '../utils/motion';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -29,6 +29,7 @@ interface HkHomeViewProps {
   externalCraftDraft?: string | null;
   onConsumeCraftDraft?: () => void;
   externalInstantPrompt?: string | null;
+  externalInstantAutoRun?: boolean;
   onConsumeInstantPrompt?: () => void;
   onSelectThread: (tid: string | null) => void;
   onCourseCrafted: (course: CourseRecord) => void;
@@ -86,6 +87,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   externalCraftDraft,
   onConsumeCraftDraft,
   externalInstantPrompt,
+  externalInstantAutoRun = false,
   onConsumeInstantPrompt,
   onSelectThread,
   onCourseCrafted,
@@ -146,16 +148,56 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const craftAbortRef = useRef<AbortController | null>(null);
+  const inFlightThreadRef = useRef<string | null>(null);
+  const instantComposerRef = useRef<HTMLTextAreaElement | null>(null);
+  const threadBottomRef = useRef<HTMLDivElement | null>(null);
+  const autoCraftTemplateRef = useRef<string>('');
+  const homeTabRef = useRef<HomeTab>(homeTab);
+  const craftPromptRef = useRef<string>(craftPrompt);
+  const instantPromptRef = useRef<string>(instantPrompt);
+  homeTabRef.current = homeTab;
+  craftPromptRef.current = craftPrompt;
+  instantPromptRef.current = instantPrompt;
   const [draggingFile, setDraggingFile] = useState(false);
+  const [uploadingFileName, setUploadingFileName] = useState('');
+  const [uploadNotice, setUploadNotice] = useState('');
+  useAutoDismiss(uploadNotice, () => setUploadNotice(''), 3400);
+  useAutoDismiss(stopNote, () => setStopNote(''), 4200);
+
+  const resetRunningAgentStream = () => {
+    const active = abortControllerRef.current;
+    if (active) {
+      abortControllerRef.current = null;
+      active.abort();
+    }
+    inFlightThreadRef.current = null;
+    setRunningAgent(false);
+    setLiveStages([]);
+    setLiveThoughts([]);
+    setLiveTraces([]);
+    setLivePlanSteps([]);
+    setLivePlanSummary('');
+  };
 
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       craftAbortRef.current?.abort();
+      craftAbortRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    if (homeTab !== 'instant' && abortControllerRef.current) {
+      resetRunningAgentStream();
+    }
+    if (homeTab !== 'craft' && craftAbortRef.current) {
+      const activeCraft = craftAbortRef.current;
+      craftAbortRef.current = null;
+      activeCraft.abort();
+      setCrafting(false);
+    }
     setErrorMsg('');
     setStopNote('');
     setDraggingFile(false);
@@ -224,6 +266,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (abortControllerRef.current && activeThreadId !== inFlightThreadRef.current) {
+      resetRunningAgentStream();
+    }
     if (!activeThreadId) {
       setThread(null);
       setLoadingThread(false);
@@ -253,11 +298,26 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, [externalCraftDraft, onConsumeCraftDraft]);
 
   useEffect(() => {
-    if (externalInstantPrompt) {
-      setInstantPrompt(externalInstantPrompt);
-      onConsumeInstantPrompt?.();
+    if (!externalInstantPrompt) return;
+    const promptVal = externalInstantPrompt;
+    const shouldAutoRun = Boolean(externalInstantAutoRun);
+    resetRunningAgentStream();
+    setThread(null);
+    onConsumeInstantPrompt?.();
+    if (shouldAutoRun) {
+      void runInstantAssist(promptVal, null);
+    } else {
+      setInstantPrompt(promptVal);
+      window.requestAnimationFrame(() => instantComposerRef.current?.focus());
     }
-  }, [externalInstantPrompt, onConsumeInstantPrompt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalInstantPrompt, externalInstantAutoRun]);
+
+  useEffect(() => {
+    if (homeTab === 'instant' && runningAgent) {
+      threadBottomRef.current?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'end' });
+    }
+  }, [homeTab, runningAgent, liveStages.length, liveTraces.length, thread?.messages?.length]);
 
   const currentCraftHint = CRAFT_SUGGESTIONS[suggestIdx % CRAFT_SUGGESTIONS.length];
   const currentHeadline = INSTANT_HEADLINES[suggestIdx % INSTANT_HEADLINES.length];
@@ -273,19 +333,35 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, [topics, topicOffset]);
 
   const ingestComposerFile = async (f: File) => {
+    const targetTab = homeTabRef.current;
     setErrorMsg('');
+    setUploadNotice('');
+    setUploadingFileName(f.name);
     try {
       const up = await uploadSourceFile(f);
       const list = await apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list');
       setDocs(list.documents || []);
-      setCraftSourceIds((prev) => Array.from(new Set([...prev, up.source_id])));
-      if (homeTab === 'craft' && !craftPrompt.trim()) {
-        setCraftPrompt(`根据上传讲义《${up.filename}》梳理一门结构化课程，包含讲次板书、速查表与巩固练习`);
-      } else if (homeTab === 'instant' && !instantPrompt.trim()) {
-        setInstantPrompt(`结合刚上传的资料《${up.filename}》，帮我梳理重点并出 4 道巩固测试题`);
+      setUploadNotice(`✓ 已附入资料《${up.filename}》`);
+      if (targetTab === 'craft') {
+        setCraftSourceIds((prev) => Array.from(new Set([...prev, up.source_id])));
+        const latestCraft = craftPromptRef.current;
+        if (!latestCraft.trim() || latestCraft === autoCraftTemplateRef.current) {
+          const tpl = `根据上传讲义《${up.filename}》梳理一门结构化课程，包含讲次板书、速查表与巩固练习`;
+          autoCraftTemplateRef.current = tpl;
+          setCraftPrompt(tpl);
+        }
+      } else if (targetTab === 'instant') {
+        const latestInstant = instantPromptRef.current;
+        if (!latestInstant.trim()) {
+          setInstantPrompt(`结合刚上传的资料《${up.filename}》，帮我梳理重点并出 4 道巩固测试题`);
+        } else if (!latestInstant.includes(up.filename)) {
+          setInstantPrompt(`${latestInstant.trim()}（结合刚上传的资料《${up.filename}》）`);
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '文件解析失败');
+    } finally {
+      setUploadingFileName('');
     }
   };
 
@@ -313,7 +389,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const submitCraftCourse = async () => {
     const promptVal = craftPrompt.trim();
     if (!promptVal || crafting) return;
-    craftAbortRef.current?.abort();
+    const prevCraft = craftAbortRef.current;
+    craftAbortRef.current = null;
+    prevCraft?.abort();
     const controller = new AbortController();
     craftAbortRef.current = controller;
     setCrafting(true);
@@ -330,9 +408,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           source_doc_ids: craftSourceIds,
         },
         (evt, data) => {
+          if (craftAbortRef.current !== controller) return;
           if (evt === 'stage') {
             setCraftStage(String(data.message || '正在生成…'));
           } else if (evt === 'result' && data.course) {
+            craftAbortRef.current = null;
+            setCrafting(false);
             clearCraftDraft();
             onArtifactsChanged();
             onCourseCrafted(data.course as unknown as CourseRecord);
@@ -343,6 +424,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         controller.signal
       );
     } catch (err) {
+      if (craftAbortRef.current !== controller) return;
       if (isAbortError(err)) {
         setErrorMsg('');
         setStopNote('已取消本次课程生成，已填写的课程需求仍保留在输入框中。');
@@ -352,17 +434,21 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     } finally {
       if (craftAbortRef.current === controller) {
         craftAbortRef.current = null;
+        setCrafting(false);
       }
-      setCrafting(false);
     }
   };
 
-  const runInstantAssist = async (customText?: string) => {
+  const runInstantAssist = async (customText?: string, explicitThreadId?: string | null) => {
     const textVal = (customText ?? instantPrompt).trim();
-    if (!textVal || runningAgent) return;
-    abortControllerRef.current?.abort();
+    if (!textVal || (runningAgent && explicitThreadId === undefined)) return;
+    const prevCtrl = abortControllerRef.current;
+    abortControllerRef.current = null;
+    prevCtrl?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    const targetThreadId = explicitThreadId !== undefined ? explicitThreadId : (thread?.id || null);
+    inFlightThreadRef.current = targetThreadId || '__new__';
 
     clearInstantDraft();
     setRunningAgent(true);
@@ -376,16 +462,21 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
     let hasResult = false;
 
+    window.requestAnimationFrame(() => {
+      threadBottomRef.current?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'nearest' });
+    });
+
     try {
       await postEventStream(
         '/api/agent/chat',
         {
-          thread_id: thread?.id || null,
+          thread_id: targetThreadId,
           message: textVal,
           require_confirmation: instantSpeed === 'standard' && confirmBeforeRun,
           speed_mode: instantSpeed,
         },
         (evt, data) => {
+          if (abortControllerRef.current !== controller) return;
           if (evt === 'stage') {
             setLiveStages((s) => [...s, String(data.message || '')]);
           } else if (evt === 'thought') {
@@ -397,7 +488,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             );
             setLivePlanSteps((data.steps as AgentPlanStep[]) || []);
           } else if (evt === 'plan') {
-            setLivePlanSummary(String(data.summary || ''));
+            setLivePlanSummary(String(data.summary || '') || '');
             setLivePlanSteps((data.steps as AgentPlanStep[]) || []);
           } else if (evt === 'step_start') {
             setLiveStages((s) => [...s, `正在执行：${String(data.label || '')}`]);
@@ -407,6 +498,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             hasResult = true;
             const th = data.thread as unknown as AgentThread;
             if (th) {
+              inFlightThreadRef.current = th.id;
               setThread(th);
               onSelectThread(th.id);
               onThreadsChanged();
@@ -415,6 +507,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             hasResult = true;
             const th = data.thread as unknown as AgentThread;
             if (th) {
+              inFlightThreadRef.current = th.id;
               setThread(th);
               onSelectThread(th.id);
               onThreadsChanged();
@@ -428,6 +521,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         controller.signal
       );
     } catch (err) {
+      if (abortControllerRef.current !== controller) return;
       if (isAbortError(err)) {
         setErrorMsg('');
         setStopNote('已手动停止当前执行');
@@ -442,15 +536,19 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        inFlightThreadRef.current = null;
+        setRunningAgent(false);
       }
-      setRunningAgent(false);
     }
   };
 
   const handleConfirmPlan = async (tid: string) => {
-    abortControllerRef.current?.abort();
+    const prevCtrl = abortControllerRef.current;
+    abortControllerRef.current = null;
+    prevCtrl?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    inFlightThreadRef.current = tid;
 
     setRunningAgent(true);
     setErrorMsg('');
@@ -463,6 +561,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         `/api/agent/threads/${tid}/execute-plan`,
         {},
         (evt, data) => {
+          if (abortControllerRef.current !== controller) return;
           if (evt === 'stage') {
             setLiveStages((s) => [...s, String(data.message || '')]);
           } else if (evt === 'thought') {
@@ -492,6 +591,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         controller.signal
       );
     } catch (err) {
+      if (abortControllerRef.current !== controller) return;
       if (isAbortError(err)) {
         setErrorMsg('');
         setStopNote('已手动停止当前执行');
@@ -502,8 +602,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        inFlightThreadRef.current = null;
+        setRunningAgent(false);
       }
-      setRunningAgent(false);
     }
   };
 
@@ -604,13 +705,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               type="button"
               className="hk-pill-control"
               onClick={() => {
-                abortControllerRef.current?.abort();
+                resetRunningAgentStream();
                 setThread(null);
                 setLoadingThread(false);
                 onSelectThread(null);
-                setLiveStages([]);
-                setLiveThoughts([]);
-                setLiveTraces([]);
                 setStopNote('');
               }}
             >
@@ -732,7 +830,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             ))}
 
             {runningAgent && (
-              <div className="stream-trace" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="stream-trace hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, minWidth: 0 }}>
                     <HkMascot state="thinking" size={32} />
@@ -765,18 +863,24 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 )}
               </div>
             )}
+            <div ref={threadBottomRef} />
           </div>
 
           {!runningAgent && stopNote && (
             <div
-              className="stream-trace"
+              className="stream-trace hk-stage-swap"
               style={{ color: 'var(--ink-secondary)', borderLeftColor: 'var(--border-strong)', background: 'var(--bg-subtle)' }}
             >
               {stopNote}
             </div>
           )}
 
-          {errorMsg && <div className="callout-danger">{errorMsg}</div>}
+          {errorMsg && <div className="callout-danger hk-stage-swap">{errorMsg}</div>}
+          {(uploadingFileName || uploadNotice) && (
+            <div className="callout-verified hk-stage-swap" style={{ padding: '6px 12px', fontSize: 12.5 }}>
+              {uploadingFileName ? `正在解析资料《${uploadingFileName}》…` : uploadNotice}
+            </div>
+          )}
 
           <div
             className="hk-composer-card"
@@ -919,6 +1023,11 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   <span className="hk-tab-cap">tab</span>
                 </button>
               )}
+              {(uploadingFileName || uploadNotice) && (
+                <div className="hk-stage-swap" style={{ marginTop: 8, fontSize: 12, color: 'var(--success)', fontWeight: 600 }}>
+                  {uploadingFileName ? `正在解析讲义《${uploadingFileName}》…` : uploadNotice}
+                </div>
+              )}
               {craftSourceIds.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                   {craftSourceIds.map((sid) => {
@@ -929,7 +1038,14 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         <button
                           type="button"
                           style={{ border: 'none', background: 'transparent', cursor: 'pointer', marginLeft: 4, color: 'inherit' }}
-                          onClick={() => setCraftSourceIds((arr) => arr.filter((x) => x !== sid))}
+                          onClick={() => {
+                            const next = craftSourceIds.filter((x) => x !== sid);
+                            setCraftSourceIds(next);
+                            if (next.length === 0 && craftPrompt === autoCraftTemplateRef.current) {
+                              autoCraftTemplateRef.current = '';
+                              setCraftPrompt('');
+                            }
+                          }}
                         >
                           ×
                         </button>
@@ -1059,7 +1175,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   <button
                     type="button"
                     className={`hk-circle-btn submit ${craftPrompt.trim() ? 'ready' : ''}`}
-                    disabled={!craftPrompt.trim()}
+                    disabled={!craftPrompt.trim() || Boolean(uploadingFileName)}
+                    title="开始生成课程 (Ctrl+Enter)"
                     aria-label="开始生成课程"
                     onClick={submitCraftCourse}
                   >
@@ -1071,19 +1188,36 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
             <div className="hk-composer-tray">
               <span>或直接选用已上传的讲义：</span>
-              {docs.slice(0, 2).map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  className="hk-tray-link"
-                  onClick={() => {
-                    setCraftSourceIds([d.id]);
-                    setCraftPrompt(`按《${d.title}》分章构建系统课程，附带板书路线图与巩固自测`);
-                  }}
-                >
-                  {d.title.slice(0, 12)}
-                </button>
-              ))}
+              {docs.slice(0, 2).map((d) => {
+                const attached = craftSourceIds.includes(d.id);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className="hk-tray-link"
+                    aria-pressed={attached}
+                    style={attached ? { color: 'var(--accent)', fontWeight: 700 } : undefined}
+                    onClick={() => {
+                      if (attached) {
+                        setCraftSourceIds((arr) => arr.filter((x) => x !== d.id));
+                        if (craftPrompt === autoCraftTemplateRef.current) {
+                          autoCraftTemplateRef.current = '';
+                          setCraftPrompt('');
+                        }
+                      } else {
+                        setCraftSourceIds((arr) => Array.from(new Set([...arr, d.id])));
+                        if (!craftPrompt.trim() || craftPrompt === autoCraftTemplateRef.current) {
+                          const tpl = `按《${d.title}》分章构建系统课程，附带板书路线图与巩固自测`;
+                          autoCraftTemplateRef.current = tpl;
+                          setCraftPrompt(tpl);
+                        }
+                      }
+                    }}
+                  >
+                    {attached ? `✓ ${d.title.slice(0, 12)}` : d.title.slice(0, 12)}
+                  </button>
+                );
+              })}
               {docs.length === 0 && (
                 <button type="button" className="hk-tray-link" onClick={() => fileInputRef.current?.click()}>
                   上传讲义文件
@@ -1221,6 +1355,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           >
             <div className="hk-composer-input-row">
               <textarea
+                ref={instantComposerRef}
                 className="hk-composer-textarea"
                 rows={3}
                 placeholder={draggingFile ? '松开鼠标即可添加参考文档…' : currentInstantHint}
@@ -1236,6 +1371,11 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   }
                 }}
               />
+              {(uploadingFileName || uploadNotice) && (
+                <div className="hk-stage-swap" style={{ marginTop: 8, fontSize: 12, color: 'var(--success)', fontWeight: 600 }}>
+                  {uploadingFileName ? `正在解析资料《${uploadingFileName}》…` : uploadNotice}
+                </div>
+              )}
             </div>
 
             <div className="hk-composer-toolbar">

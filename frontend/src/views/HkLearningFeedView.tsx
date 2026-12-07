@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CalendarTaskItem, LearnerWeakTopic, StudyPlanRecord } from '../types';
 import { HkIcon } from '../components/HkAssets';
@@ -39,6 +39,8 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [feedNotice, setFeedNotice] = useState('');
   const [feedNoticeSeq, setFeedNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
+  const calCellRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingFocusIsoRef = useRef<string | null>(null);
   useAutoDismiss(feedNotice, () => setFeedNotice(''), 3600, feedNoticeSeq);
 
   const loadFeed = async () => {
@@ -130,13 +132,17 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     setCreatingPlan(true);
     setErrorMsg('');
     try {
-      const topics = weakTopics.length
-        ? weakTopics.slice(0, 3).map((w) => w.topic_tag)
-        : [planTopic.trim() || '核心专题强化'];
+      const customTopic = planTopic.trim();
+      const weakNames = weakTopics.map((w) => w.topic_tag);
+      const topics = customTopic
+        ? [customTopic, ...weakNames.filter((t) => t !== customTopic)].slice(0, 3)
+        : weakNames.length
+        ? weakNames.slice(0, 3)
+        : ['核心专题强化'];
       await apiJson('/api/tutor/study-plans', {
         method: 'POST',
         body: JSON.stringify({
-          title: `${planTopic.trim() || '阶段复习'} · 7日计划`,
+          title: `${customTopic || topics[0] || '阶段复习'} · 7日计划`,
           goal: `系统巩固${topics.join('、')}`,
           weak_topics: topics,
           daily_minutes: 35,
@@ -194,22 +200,52 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
     const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
-    const cells: { day: number; inMonth: boolean; isToday: boolean }[] = [];
+    const prevYear = viewMonth === 0 ? viewYear - 1 : viewYear;
+    const prevM = viewMonth === 0 ? 11 : viewMonth - 1;
+    const nextYear = viewMonth === 11 ? viewYear + 1 : viewYear;
+    const nextM = viewMonth === 11 ? 0 : viewMonth + 1;
+    const cells: { year: number; month: number; day: number; inMonth: boolean; isToday: boolean }[] = [];
 
     for (let i = firstWeekday - 1; i >= 0; i--) {
-      cells.push({ day: prevMonthDays - i, inMonth: false, isToday: false });
+      const d = prevMonthDays - i;
+      const isToday = prevYear === today.getFullYear() && prevM === today.getMonth() && d === today.getDate();
+      cells.push({ year: prevYear, month: prevM, day: d, inMonth: false, isToday });
     }
     for (let d = 1; d <= daysInMonth; d++) {
       const isToday =
         viewYear === today.getFullYear() && viewMonth === today.getMonth() && d === today.getDate();
-      cells.push({ day: d, inMonth: true, isToday });
+      cells.push({ year: viewYear, month: viewMonth, day: d, inMonth: true, isToday });
     }
     const rem = 35 - cells.length > 0 ? 35 - cells.length : 42 - cells.length;
     for (let i = 1; i <= rem; i++) {
-      cells.push({ day: i, inMonth: false, isToday: false });
+      const isToday = nextYear === today.getFullYear() && nextM === today.getMonth() && i === today.getDate();
+      cells.push({ year: nextYear, month: nextM, day: i, inMonth: false, isToday });
     }
     return cells;
   }, [viewYear, viewMonth]);
+
+  const jumpToIsoDate = (iso: string, focusCell = false) => {
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return;
+    const y = Number(m[1]);
+    const m0 = Number(m[2]) - 1;
+    const d = Number(m[3]);
+    if (focusCell) {
+      pendingFocusIsoRef.current = iso;
+    }
+    setViewYear(y);
+    setViewMonth(m0);
+    setSelectedDay(d);
+  };
+
+  useEffect(() => {
+    const targetIso = pendingFocusIsoRef.current;
+    if (!targetIso) return;
+    pendingFocusIsoRef.current = null;
+    window.requestAnimationFrame(() => {
+      calCellRefs.current[`${viewYear}-${viewMonth}:${targetIso}`]?.focus();
+    });
+  }, [viewYear, viewMonth, selectedDay]);
 
   const selectedDayTasks = tasksByDate[selectedIso] || [];
   const completedTasks = calendarTasks.filter((t) => t.completed);
@@ -294,7 +330,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                 disabled={!newTaskTitle.trim() || addingTask}
                 onClick={handleAddTask}
               >
-                + 添加
+                {addingTask ? '添加中…' : '+ 添加'}
               </button>
             </div>
 
@@ -428,9 +464,28 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                   累计完成 {completedTasks.length} 项学习目标
                 </div>
                 {completedTasks.slice(0, 3).map((ct) => (
-                  <div key={ct.id} style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <button
+                    key={ct.id}
+                    type="button"
+                    title={`点击跳至 ${ct.date_str} 查看或调整`}
+                    onClick={() => jumpToIsoDate(ct.date_str)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      padding: '2px 4px',
+                      borderRadius: 6,
+                      fontSize: 12,
+                      color: 'var(--ink-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                    }}
+                  >
                     ✓ {ct.date_str.slice(5)} {ct.title}
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -583,22 +638,49 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                 </div>
                 <div className="hk-cal-grid-7">
                   {calendarCells.map((cell, idx) => {
-                    const cellIso = formatIsoDate(viewYear, viewMonth, cell.day);
-                    const dayTasks = cell.inMonth ? tasksByDate[cellIso] || [] : [];
+                    const cellIso = formatIsoDate(cell.year, cell.month, cell.day);
+                    const dayTasks = tasksByDate[cellIso] || [];
                     const selected = cell.inMonth && cell.day === selectedDay;
                     return (
                       <div
                         key={idx}
-                        role={cell.inMonth ? 'button' : undefined}
-                        tabIndex={cell.inMonth ? 0 : -1}
-                        aria-pressed={cell.inMonth ? selected : undefined}
-                        aria-label={cell.inMonth ? `${viewMonth + 1}月${cell.day}日，${dayTasks.length}项任务` : undefined}
+                        ref={(el) => {
+                          if (cell.inMonth) {
+                            calCellRefs.current[`${viewYear}-${viewMonth}:${cellIso}`] = el;
+                          }
+                        }}
+                        role="button"
+                        tabIndex={selected ? 0 : -1}
+                        aria-pressed={selected}
+                        aria-label={`${cell.month + 1}月${cell.day}日，${dayTasks.length}项任务`}
+                        data-testid={`cal-cell-${cellIso}`}
                         className={`hk-cal-cell ${!cell.inMonth ? 'muted' : ''} ${cell.isToday ? 'today' : ''} ${selected ? 'selected' : ''}`}
-                        onClick={() => cell.inMonth && setSelectedDay(cell.day)}
+                        onClick={() => jumpToIsoDate(cellIso)}
                         onKeyDown={(e) => {
-                          if (cell.inMonth && (e.key === 'Enter' || e.key === ' ')) {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelectedDay(cell.day);
+                            jumpToIsoDate(cellIso);
+                          } else if (
+                            e.key === 'ArrowLeft' ||
+                            e.key === 'ArrowRight' ||
+                            e.key === 'ArrowUp' ||
+                            e.key === 'ArrowDown'
+                          ) {
+                            e.preventDefault();
+                            const step =
+                              e.key === 'ArrowLeft'
+                                ? -1
+                                : e.key === 'ArrowRight'
+                                ? 1
+                                : e.key === 'ArrowUp'
+                                ? -7
+                                : 7;
+                            const target = new Date(cell.year, cell.month, cell.day + step);
+                            jumpToIsoDate(
+                              formatIsoDate(target.getFullYear(), target.getMonth(), target.getDate()),
+                              true
+                            );
                           }
                         }}
                       >

@@ -86,15 +86,16 @@ const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: 
     title: '编辑、防丢与保存',
     items: [
       { keys: ['Ctrl', 'S'], desc: '保存教案、课件页、试卷、学情备注或导图' },
-      { keys: ['Ctrl', 'Z'], desc: '撤销思维导图画布上一步操作' },
+      { keys: ['Ctrl', 'Z'], desc: '撤销思维导图画布或白板批注上一步操作' },
+      { keys: ['Ctrl', 'Shift', 'Z'], desc: '重做思维导图画布或白板批注操作' },
       { keys: ['Ctrl', 'Enter'], desc: '提交在线答卷、随堂检验或保存当前段落' },
-      { keys: ['双击节点'], desc: '原地选中并修改思维导图节点标题' },
+      { keys: ['双击空白处'], desc: '将思维导图画布缩放与偏移一键居中复位' },
     ],
   },
   {
     title: '白板课堂与课件试讲',
     items: [
-      { keys: ['Space'], desc: '白板课堂播放/暂停讲解，试讲视图翻下一页' },
+      { keys: ['空格'], desc: '白板课堂播放/暂停讲解，试讲视图翻下一页' },
       { keys: ['←', '→'], desc: '白板课堂上下步骤切换，课件画布前后翻页' },
       { keys: ['P'], desc: '课件全屏试讲视图中暂停或继续计时' },
       { keys: ['双击三维图'], desc: '将三维曲面或混沌吸引子视角一键复位' },
@@ -157,6 +158,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -326,6 +328,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [onOpenWhiteboard, onOpenCourseSpace, onClose]
   );
 
+  const hasAskInstantAction = Boolean(onAskInstant && query.trim().length >= 2);
+
   const navActions = useMemo(() => {
     const actions: (() => void)[] = [];
     for (const cmd of matchedCmds) {
@@ -356,9 +360,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         onClose();
       });
     }
-    for (const th of matchedThreads) {
+    if (onOpenThread) {
+      for (const th of matchedThreads) {
+        actions.push(() => {
+          onOpenThread(th.id);
+          onClose();
+        });
+      }
+    }
+    if (hasAskInstantAction && onAskInstant) {
+      const promptText = query.trim();
       actions.push(() => {
-        onOpenThread?.(th.id);
+        onAskInstant(promptText);
         onClose();
       });
     }
@@ -370,12 +383,15 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     matchedArts,
     matchedDocs,
     matchedThreads,
+    hasAskInstantAction,
+    query,
     executeCmd,
     executeCourseItem,
     onApplyPedagogyToTutor,
     onOpenArtifact,
     onNavigateRoute,
     onOpenThread,
+    onAskInstant,
     onClose,
   ]);
 
@@ -396,6 +412,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const artOffset = topicOffset + matchedTopics.length;
   const docOffset = artOffset + matchedArts.length;
   const threadOffset = docOffset + matchedDocs.length;
+  const askInstantOffset = threadOffset + (onOpenThread ? matchedThreads.length : 0);
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
@@ -605,7 +622,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           padding: '7px 10px',
                           background: active ? 'var(--accent-soft)' : undefined,
                           borderRadius: 8,
-                          border: active ? '1px solid rgba(59, 79, 125, 0.28)' : '1px solid transparent',
+                          border: active ? '1px solid var(--accent)' : '1px solid transparent',
                         }}
                         onMouseEnter={() => setActiveIndex(flatIdx)}
                         onClick={() => executeCmd(cmd)}
@@ -934,6 +951,51 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 </div>
               </div>
             )}
+
+            {hasAskInstantAction && onAskInstant && (() => {
+              const active = askInstantOffset === safeIndex;
+              return (
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, paddingLeft: 4 }}>
+                    即时提问直达
+                  </div>
+                  <button
+                    ref={(el) => {
+                      itemRefs.current[askInstantOffset] = el;
+                    }}
+                    type="button"
+                    data-testid="cmdk-ask-instant-btn"
+                    data-active={active ? 'true' : 'false'}
+                    onMouseEnter={() => setActiveIndex(askInstantOffset)}
+                    onClick={() => {
+                      onAskInstant(query.trim());
+                      onClose();
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: active ? '1.5px solid var(--accent)' : '1px solid var(--border-hairline)',
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      fontFamily: 'inherit',
+                    }}
+                  >
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      ✨ 直接向即时协助提问：「{query.trim()}」
+                    </span>
+                    <span className="badge badge-info" style={{ flexShrink: 0 }}>
+                      按 Enter 提问 →
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
           )}
           <div
