@@ -203,7 +203,10 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
   undoStackRef.current = undoStack;
   redoStackRef.current = redoStack;
   const [confirmDeleteNodeId, setConfirmDeleteNodeId] = useState<string | null>(null);
+  const [confirmDeleteMap, setConfirmDeleteMap] = useState(false);
+  const [deletingMap, setDeletingMap] = useState(false);
   useAutoDismiss(confirmDeleteNodeId, () => setConfirmDeleteNodeId(null), 4000);
+  useAutoDismiss(confirmDeleteMap, () => setConfirmDeleteMap(false), 4000);
 
   const commitDraftGraph = (next: MindMapGraph | null) => {
     draftGraphRef.current = next;
@@ -236,6 +239,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     setUndoStack([]);
     setRedoStack([]);
     setConfirmDeleteNodeId(null);
+    setConfirmDeleteMap(false);
     editUndoKeyRef.current = '';
     setErrMsg('');
     setToast('已还原到上次保存状态');
@@ -305,6 +309,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     setUndoStack([]);
     setRedoStack([]);
     setConfirmDeleteNodeId(null);
+    setConfirmDeleteMap(false);
     editUndoKeyRef.current = '';
     setErrMsg('');
     setToast(toastText);
@@ -575,10 +580,11 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (typeof document !== 'undefined' && document.querySelector('.modal-backdrop')) return;
-      if (e.key === 'Escape' && confirmDeleteNodeId) {
+      if (e.key === 'Escape' && (confirmDeleteNodeId || confirmDeleteMap)) {
         e.preventDefault();
         e.stopPropagation();
         setConfirmDeleteNodeId(null);
+        setConfirmDeleteMap(false);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -610,7 +616,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMap, draftGraph, isDirty, saving, undoStack.length, redoStack.length, confirmDeleteNodeId]);
+  }, [activeMap, draftGraph, isDirty, saving, undoStack.length, redoStack.length, confirmDeleteNodeId, confirmDeleteMap]);
 
   const mutateNode = (id: string, patch: Partial<MindMapNode>, snapshotKey?: string) => {
     if (!draftGraph) return;
@@ -723,6 +729,41 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     });
   };
 
+  const hasCollapsedBranches = Boolean(draftGraph?.nodes.some((n) => n.collapsed));
+
+  const handleExpandAllNodes = () => {
+    if (!draftGraph || !hasCollapsedBranches) return;
+    pushUndo(draftGraph);
+    editUndoKeyRef.current = '';
+    commitDraftGraph({
+      ...draftGraph,
+      nodes: draftGraph.nodes.map((n) => (n.collapsed ? { ...n, collapsed: false } : n)),
+    });
+  };
+
+  const handleDeleteCurrentMap = async () => {
+    if (!activeMap || maps.length <= 1 || deletingMap) return;
+    const targetId = activeMap.id;
+    setDeletingMap(true);
+    setErrMsg('');
+    try {
+      await apiJson(`/api/mindmap/${targetId}`, { method: 'DELETE' });
+      const remaining = maps.filter((m) => m.id !== targetId);
+      setMaps(remaining);
+      setConfirmDeleteMap(false);
+      setPendingSwitchMap(null);
+      if (remaining[0]) {
+        applyActiveMap(remaining[0]);
+      }
+      setToast('导图已清理');
+      onArtifactsChanged?.();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : '删除导图失败');
+    } finally {
+      setDeletingMap(false);
+    }
+  };
+
   const svgHeight = compact ? 370 : 500;
 
   return (
@@ -765,6 +806,49 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 ↺ 还原
               </button>
             </>
+          )}
+          {hasCollapsedBranches && (
+            <button
+              type="button"
+              className="btn btn-surface btn-sm hk-stage-swap"
+              onClick={handleExpandAllNodes}
+              data-testid="btn-mindmap-expand-all"
+            >
+              展开全部
+            </button>
+          )}
+          {activeMap && maps.length > 1 && (
+            confirmDeleteMap ? (
+              <span className="hk-inline-confirm">
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  disabled={deletingMap}
+                  onClick={() => void handleDeleteCurrentMap()}
+                  data-testid="btn-delete-mindmap-confirm"
+                >
+                  {deletingMap ? '删除中…' : '确认删除'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={deletingMap}
+                  onClick={() => setConfirmDeleteMap(false)}
+                >
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ color: 'var(--seal)' }}
+                onClick={() => setConfirmDeleteMap(true)}
+                data-testid="btn-delete-mindmap"
+              >
+                删除导图
+              </button>
+            )
           )}
 
         </div>
@@ -1247,6 +1331,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                     <g
                       key={n.id}
                       data-testid={`mindmap-node-${n.id}`}
+                      aria-label={`${n.label}${n.note ? ` — ${n.note}` : ''}`}
                       transform={`translate(${nx}, ${ny})`}
                       style={{
                         cursor: dragState?.kind === 'node' && dragState.nodeId === n.id ? 'grabbing' : 'pointer',
@@ -1270,6 +1355,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                         });
                       }}
                     >
+                      <title>{`${n.label}${n.note ? ` — ${n.note}` : ''}`}</title>
                       {isSel && (
                         <rect
                           x={-w / 2 - 4}

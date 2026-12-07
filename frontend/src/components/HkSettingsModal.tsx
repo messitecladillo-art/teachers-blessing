@@ -23,6 +23,17 @@ interface HkSettingsModalProps {
   onStartRemediationExam: (examId: string) => void;
 }
 
+function formatLedgerTime(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return '';
+  const nowSec = Date.now() / 1000;
+  const diffSec = Math.max(0, Math.round(nowSec - ts));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  const dt = new Date(ts * 1000);
+  return `${dt.getMonth() + 1}月${dt.getDate()}日`;
+}
+
 export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   open,
   initialTab = 'general',
@@ -61,6 +72,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   const [dismissingWeakId, setDismissingWeakId] = useState<string | null>(null);
   const [pendingItemId, setPendingItemId] = useState<string>('');
   const [billing, setBilling] = useState<BillingSummary | null>(llmStatus?.billing || null);
+  const [showAllLedger, setShowAllLedger] = useState(false);
   useAutoDismiss(confirmDismissWeakId, () => setConfirmDismissWeakId(null), 4000);
   const settingsBodyRef = useRef<HTMLDivElement | null>(null);
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -578,6 +590,43 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="field-label">默认课件页数</label>
+                  <select
+                    className="select"
+                    value={prefs.preferred_slide_count || '7'}
+                    onChange={(e) => handlePrefField('preferred_slide_count', e.target.value)}
+                    data-testid="settings-pref-slide-count"
+                  >
+                    {[
+                      { val: '5', label: '5 页（微格精讲）' },
+                      { val: '6', label: '6 页（标准导入）' },
+                      { val: '7', label: '7 页（均衡展开）' },
+                      { val: '8', label: '8 页（完整授课）' },
+                    ].map((opt) => (
+                      <option key={opt.val} value={opt.val}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">默认课件主题</label>
+                  <select
+                    className="select"
+                    value={prefs.preferred_theme || 'porcelain_daylight'}
+                    onChange={(e) => handlePrefField('preferred_theme', e.target.value)}
+                    data-testid="settings-pref-theme"
+                  >
+                    {[
+                      { val: 'porcelain_daylight', label: '宣白松烟 · 讲席刊印' },
+                      { val: 'azure_scholar', label: '云海霁蓝 · 现代教研' },
+                      { val: 'emerald_chalkboard', label: '松烟黑板 · 微格讲堂' },
+                      { val: 'rational_blueprint', label: '星轨蓝图 · 数理推演' },
+                      { val: 'warm_academy', label: '缃帙朱墨 · 书院讲义' },
+                    ].map((opt) => (
+                      <option key={opt.val} value={opt.val}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                 更改选项后将自动保存并应用到后续新建任务。
@@ -809,35 +858,57 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
               {/* Recent Credit Ledger */}
               {billing?.ledger && billing.ledger.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>最近积分变动明细</div>
-                  <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 10, overflow: 'hidden' }}>
-                    {billing.ledger.slice(0, 6).map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '7px 12px',
-                          fontSize: 12,
-                          borderBottom: '1px solid var(--border-hairline)',
-                        }}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700 }}>最近积分变动明细</span>
+                    {billing.ledger.length > 6 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm tabular-nums"
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={() => setShowAllLedger((v) => !v)}
+                        data-testid="billing-ledger-toggle"
                       >
-                        <div style={{ minWidth: 0 }}>
-                          <span style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{cleanUserFacingText(item.reason)}</span>
-                        </div>
-                        <span
-                          className="mono-num"
+                        {showAllLedger ? '收起明细 ▴' : `展开全部 ${billing.ledger.length} 条明细 ▾`}
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 10, overflow: 'hidden' }}>
+                    {(showAllLedger ? billing.ledger : billing.ledger.slice(0, 6)).map((item) => {
+                      const relTime = formatLedgerTime(item.created_at);
+                      return (
+                        <div
+                          key={item.id}
                           style={{
-                            fontWeight: 700,
-                            color: item.delta > 0 ? 'var(--success)' : item.delta < 0 ? 'var(--warn)' : 'var(--accent)',
-                            flexShrink: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '7px 12px',
+                            fontSize: 12,
+                            borderBottom: '1px solid var(--border-hairline)',
                           }}
                         >
-                          {item.delta > 0 ? `+${item.delta}` : item.delta === 0 ? '免扣 (0)' : item.delta}
-                        </span>
-                      </div>
-                    ))}
+                          <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{cleanUserFacingText(item.reason)}</span>
+                            {relTime && (
+                              <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--ink-faint)' }}>
+                                {relTime}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className="mono-num"
+                            style={{
+                              fontWeight: 700,
+                              color: item.delta > 0 ? 'var(--success)' : item.delta < 0 ? 'var(--warn)' : 'var(--accent)',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {item.delta > 0 ? `+${item.delta}` : item.delta === 0 ? '免扣 (0)' : item.delta}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

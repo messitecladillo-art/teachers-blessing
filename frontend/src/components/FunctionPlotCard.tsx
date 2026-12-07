@@ -1694,46 +1694,74 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </div>
 
           {sandbox2D === 'sympy' ? (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-              <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                输入一元函数表达式，绘制原函数与导函数图像并支持切线与极值查看
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  className="input mono-num"
-                  style={{ width: 168, padding: '4px 9px', fontSize: 12 }}
-                  value={exprInput}
-                  onChange={(e) => setExprInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void loadPlot(exprInput);
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  输入一元函数表达式，绘制原函数与导函数图像并支持切线与极值查看
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    className="input mono-num"
+                    style={{ width: 168, padding: '4px 9px', fontSize: 12 }}
+                    value={exprInput}
+                    onChange={(e) => setExprInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void loadPlot(exprInput);
+                      }
+                    }}
+                    placeholder="例如 x^3 - 3*x^2 + 2"
+                    aria-label="函数表达式"
+                  />
+                  {loading2D && (
+                    <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                      采样中…
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${exprInput.trim() && exprInput.trim() !== plottedExpr2D ? 'btn-primary' : 'btn-surface'}`}
+                    onClick={() => loadPlot(exprInput)}
+                    disabled={loading2D || !exprInput.trim()}
+                    data-testid="btn-replot-2d"
+                  >
+                    重绘
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showDeriv ? 'btn-primary' : 'btn-surface'}`}
+                    onClick={() => setShowDeriv((v) => !v)}
+                  >
+                    {showDeriv ? "隐藏 f'(x)" : "叠加 f'(x)"}
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }} data-testid="plot-2d-quick-exprs">
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>经典表达式：</span>
+                {[
+                  { expr: 'x^3 - 3*x', label: 'x³ - 3x' },
+                  { expr: 'sin(x)/x', label: 'sin(x)/x' },
+                  { expr: 'ln(x)/x', label: 'ln(x)/x' },
+                  { expr: 'x*exp(-x)', label: 'x·e⁻ˣ' },
+                ].map((qEx) => (
+                  <button
+                    key={qEx.expr}
+                    type="button"
+                    className="preset-chip mono-num"
+                    style={
+                      plottedExpr2D === qEx.expr
+                        ? { borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: 700 }
+                        : undefined
                     }
-                  }}
-                  placeholder="例如 x^3 - 3*x^2 + 2"
-                  aria-label="函数表达式"
-                />
-                {loading2D && (
-                  <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
-                    采样中…
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className={`btn btn-sm ${exprInput.trim() && exprInput.trim() !== plottedExpr2D ? 'btn-primary' : 'btn-surface'}`}
-                  onClick={() => loadPlot(exprInput)}
-                  disabled={loading2D || !exprInput.trim()}
-                  data-testid="btn-replot-2d"
-                >
-                  重绘
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${showDeriv ? 'btn-primary' : 'btn-surface'}`}
-                  onClick={() => setShowDeriv((v) => !v)}
-                >
-                  {showDeriv ? "隐藏 f'(x)" : "叠加 f'(x)"}
-                </button>
+                    onClick={() => {
+                      setExprInput(qEx.expr);
+                      void loadPlot(qEx.expr);
+                    }}
+                  >
+                    {qEx.label}
+                  </button>
+                ))}
               </div>
             </div>
           ) : (
@@ -1821,7 +1849,23 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     const inOrbit = visited.has(k);
                     const isCoprime = gcdInt(n, k) === 1;
                     return (
-                      <g key={`v-${k}`}>
+                      <g
+                        key={`v-${k}`}
+                        data-testid={`cyclic-vertex-${k}`}
+                        style={{ cursor: k > 0 ? 'pointer' : 'default' }}
+                        onClick={() => {
+                          if (k > 0) setParamB(k);
+                        }}
+                      >
+                        <title>{k > 0 ? `点击将生成步长设为 g = ${k}` : '单位元 0'}</title>
+                        {k > 0 && (
+                          <circle
+                            cx={(pt.x + pt.lx) / 2}
+                            cy={(pt.y + pt.ly) / 2}
+                            r={18}
+                            fill="transparent"
+                          />
+                        )}
                         <circle
                           cx={pt.x}
                           cy={pt.y}
@@ -2121,6 +2165,33 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 {loading3D ? '计算中…' : '绘制曲面'}
               </button>
             </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }} data-testid="plot-3d-quick-exprs">
+            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>经典曲面：</span>
+            {[
+              { expr: 'x^2 - y^2', label: 'x² - y²' },
+              { expr: 'sin(x)*cos(y)', label: 'sin(x)·cos(y)' },
+              { expr: 'exp(-(x^2+y^2))', label: '高斯峰 e⁻⁽ˣ²⁺ʸ²⁾' },
+              { expr: '(x^2+y^2)*exp(-(x^2+y^2))', label: '火山口曲面' },
+            ].map((sEx) => (
+              <button
+                key={sEx.expr}
+                type="button"
+                className="preset-chip mono-num"
+                style={
+                  model3D === 'custom_3d' && plottedExpr3D === sEx.expr
+                    ? { borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: 700 }
+                    : undefined
+                }
+                onClick={() => {
+                  setExpr3DInput(sEx.expr);
+                  void loadSurface3D(sEx.expr);
+                }}
+              >
+                {sEx.label}
+              </button>
+            ))}
           </div>
 
           {error3D && (

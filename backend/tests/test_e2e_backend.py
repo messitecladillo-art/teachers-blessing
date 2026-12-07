@@ -1482,6 +1482,69 @@ def test_v87_marketplace_syllabus_and_studio_record_deletes() -> None:
             client.delete(f"/api/courses/{temp_crs_id}")
 
 
+def test_v88_ppt_slide_structure_and_mindmap_delete() -> None:
+    import time as _time
+    from core.database import get_conn
+
+    with TestClient(app) as client:
+        # 1. Mindmap create -> bind to temporary course -> DELETE -> verify mindmap, artifact & course linked_ids cleaned
+        mm_resp = client.post(
+            "/api/mindmap/from-topic",
+            json={"custom_title": "临时删除测试导图", "subject": "高中数学"},
+        )
+        assert mm_resp.status_code == 200
+        mm = mm_resp.json()["mindmap"]
+        mm_id = mm["id"]
+        mm_art_id = mm["artifact_id"]
+        assert any(a["id"] == mm_art_id for a in client.get("/api/artifacts").json()["artifacts"])
+
+        tmp_crs_id = "crs_tmp_v88_mm_unlink"
+        now = _time.time()
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO courses (id, title, subject, grade_level, units_json, linked_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tmp_crs_id, "临时导图关联课程", "高中数学", "高二年级", "[]", json.dumps({"mindmap_id": mm_id}), now, now),
+            )
+        try:
+            del_mm = client.delete(f"/api/mindmap/{mm_id}")
+            assert del_mm.status_code == 200
+            assert del_mm.json()["ok"] is True
+            assert all(m["id"] != mm_id for m in client.get("/api/mindmap/list").json()["mindmaps"])
+            assert all(a["id"] != mm_art_id for a in client.get("/api/artifacts").json()["artifacts"])
+            assert client.get(f"/api/courses/{tmp_crs_id}").json()["course"]["linked_ids"] == {}
+        finally:
+            client.delete(f"/api/courses/{tmp_crs_id}")
+
+        # 2. PPT deck structure edit (duplicate slide -> re-index -> delete copied slide back to original)
+        decks = client.get("/api/ppt/decks").json()["decks"]
+        assert len(decks) >= 1
+        target_deck = client.get(f"/api/ppt/decks/{decks[0]['id']}").json()["deck"]
+        orig_slides = list(target_deck["slides"])
+        orig_len = len(orig_slides)
+        assert orig_len >= 2
+
+        dup_slide = dict(orig_slides[1])
+        dup_slide["title"] = f"{dup_slide.get('title', '重点')}（补充）"
+        expanded_slides = [orig_slides[0], orig_slides[1], dup_slide, *orig_slides[2:]]
+        st_add = client.put(
+            f"/api/ppt/decks/{target_deck['id']}/structure",
+            json={"slides": expanded_slides},
+        )
+        assert st_add.status_code == 200
+        added_data = st_add.json()
+        assert len(added_data["slides"]) == orig_len + 1
+        assert [s["slide_number"] for s in added_data["slides"]] == list(range(1, orig_len + 2))
+
+        # Restore original slide structure cleanly so showcase DB stays pristine
+        st_restore = client.put(
+            f"/api/ppt/decks/{target_deck['id']}/structure",
+            json={"slides": orig_slides},
+        )
+        assert st_restore.status_code == 200
+        assert len(st_restore.json()["slides"]) == orig_len
+
+
+
 
 
 

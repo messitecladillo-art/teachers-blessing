@@ -95,6 +95,10 @@ class ThemeSwitchReq(BaseModel):
     theme_id: str
 
 
+class DeckStructureReq(BaseModel):
+    slides: list[dict[str, Any]]
+
+
 class NarrateReq(BaseModel):
     voice: str = "zh-CN-XiaoxiaoNeural"
 
@@ -510,6 +514,74 @@ async def regenerate_single_slide(deck_id: str, slide_number: int, req: SlideReg
         )
     log_telemetry("ppt", "regenerate_slide", verified_ok=True, human_edited=True)
     return {"ok": True, "slides": compiled["slides"], "pptx_audit": compiled["pptx_audit"], "artifact": art}
+
+
+@router.put("/decks/{deck_id}/structure")
+async def update_deck_structure(deck_id: str, req: DeckStructureReq) -> dict[str, Any]:
+    """Reorder, duplicate, or remove slides (keeping 2..20 slides), re-number 1..N, and recompile SVG & .pptx."""
+    if len(req.slides) < 2 or len(req.slides) > 20:
+        raise HTTPException(status_code=400, detail="课件页数需保持在 2 至 20 页之间")
+
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM ppt_decks WHERE id = ?", (deck_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="课件不存在")
+        deck = _row_to_deck(row)
+
+    prepared_slides: list[dict[str, Any]] = []
+    for raw_sl in req.slides:
+        sl = dict(raw_sl)
+        custom_svg = str(sl.get("svg_code") or "")
+        is_custom_figure = bool(sl.get("custom_visual")) or "<image" in custom_svg
+        if not is_custom_figure:
+            sl.pop("svg_code", None)
+            sl.pop("editable_texts", None)
+        prepared_slides.append(sl)
+
+    compiled = compile_ppt_project(
+        deck_id=deck_id,
+        title=deck["title"],
+        slides=prepared_slides,
+        theme_id=deck["theme_id"],
+    )
+    edit_count = int(deck.get("edit_count", 0)) + 1
+    art = upsert_artifact(
+        deck.get("pptx_artifact_id") or None,
+        title=f"演示课件：{deck['title']}",
+        category="pptx",
+        module="ppt",
+        filename=compiled["pptx_filename"],
+        file_path=compiled["pptx_path"],
+        mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        size_bytes=compiled["size_bytes"],
+        verified_status="verified",
+        revision_count=edit_count,
+        meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
+    )
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE ppt_decks SET slides_json = ?, quality_report_json = ?, pptx_audit_json = ?, pptx_artifact_id = ?, edit_count = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                json.dumps(compiled["slides"], ensure_ascii=False),
+                json.dumps(compiled["quality_report"], ensure_ascii=False),
+                json.dumps(compiled["pptx_audit"], ensure_ascii=False),
+                art["id"],
+                edit_count,
+                time.time(),
+                deck_id,
+            ),
+        )
+    log_telemetry("ppt", "structure_edit", verified_ok=True, human_edited=True)
+    return {
+        "ok": True,
+        "slides": compiled["slides"],
+        "pptx_audit": compiled["pptx_audit"],
+        "artifact": art,
+        "edit_count": edit_count,
+    }
 
 
 @router.post("/decks/{deck_id}/narrate")

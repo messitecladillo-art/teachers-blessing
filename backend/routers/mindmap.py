@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core.database import get_conn, log_telemetry, new_id, upsert_artifact
+from core.database import get_conn, log_telemetry, new_id, unlink_course_companion, upsert_artifact
 from core.llm_gateway import extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.mindmap_engine import (
@@ -292,3 +292,26 @@ async def import_drawio_xml(req: MindMapImportReq) -> dict[str, Any]:
         graph=graph,
     )
     return {"ok": True, "mindmap": rec}
+
+
+@router.delete("/{map_id}")
+async def delete_mindmap_record(map_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, artifact_id FROM mindmaps WHERE id = ?", (map_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="思维导图不存在")
+        art_ids = {str(row["artifact_id"])} if row["artifact_id"] else set()
+        for a_row in conn.execute("SELECT id, meta_json FROM artifacts WHERE category = 'drawio'").fetchall():
+            try:
+                meta = json.loads(a_row["meta_json"] or "{}")
+                if meta.get("mindmap_id") == map_id:
+                    art_ids.add(str(a_row["id"]))
+            except Exception:
+                pass
+        conn.execute("DELETE FROM mindmaps WHERE id = ?", (map_id,))
+        for aid in art_ids:
+            conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
+        unlink_course_companion(conn, "mindmap_id", map_id)
+    log_telemetry("tutor", "mindmap_delete", verified_ok=True, meta={"mindmap_id": map_id})
+    return {"ok": True, "deleted_id": map_id, "deleted_artifacts": list(art_ids)}
+

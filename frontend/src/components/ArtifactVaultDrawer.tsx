@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { handleSafeDownload, resolveApiUrl } from '../services/api';
 import { ArtifactItem } from '../types';
 import { useAnimatedPresence } from '../utils/motion';
+import { MathText } from './MathText';
 import {
   IconAlertWarn,
   IconCalendarPlan,
@@ -66,6 +67,8 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [catFilter, setCatFilter] = useState<'all' | 'ppt' | 'lesson' | 'exam' | 'other'>('all');
   const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const wasOpenRef = useRef(false);
   const suppressReturnFocusRef = useRef(false);
   const focusedCurrentOpenRef = useRef(false);
@@ -89,6 +92,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
       setConfirmDeleteId(null);
       setQuery('');
       setCatFilter('all');
+      setActiveIdx(-1);
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
       focusedCurrentOpenRef.current = false;
@@ -254,12 +258,38 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                   style={{ height: 34, fontSize: 12.5, borderRadius: 999, paddingLeft: 14 }}
                   placeholder="筛选文件名或课题…"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setActiveIdx(0);
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape' && query) {
                       e.preventDefault();
                       e.stopPropagation();
                       setQuery('');
+                      setActiveIdx(-1);
+                      return;
+                    }
+                    if (e.key === 'ArrowDown' && filteredArtifacts.length > 0) {
+                      e.preventDefault();
+                      const next = activeIdx < 0 ? 0 : (activeIdx + 1) % filteredArtifacts.length;
+                      setActiveIdx(next);
+                      window.requestAnimationFrame(() => {
+                        cardRefs.current[next]?.scrollIntoView({ block: 'nearest' });
+                      });
+                    } else if (e.key === 'ArrowUp' && filteredArtifacts.length > 0) {
+                      e.preventDefault();
+                      const next =
+                        activeIdx <= 0 ? filteredArtifacts.length - 1 : (activeIdx - 1) % filteredArtifacts.length;
+                      setActiveIdx(next);
+                      window.requestAnimationFrame(() => {
+                        cardRefs.current[next]?.scrollIntoView({ block: 'nearest' });
+                      });
+                    } else if (e.key === 'Enter' && activeIdx >= 0 && filteredArtifacts[activeIdx] && onOpenArtifact) {
+                      e.preventDefault();
+                      suppressReturnFocusRef.current = true;
+                      onOpenArtifact(filteredArtifacts[activeIdx]);
                     }
                   }}
                 />
@@ -337,9 +367,10 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
             </div>
           ) : (
             <div key={`${catFilter}-${Boolean(query.trim())}`} className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {filteredArtifacts.map((art) => {
+              {filteredArtifacts.map((art, artIdx) => {
                 const meta = categoryMeta(art.category);
                 const isConfirming = confirmDeleteId === art.id;
+                const isRoved = activeIdx === artIdx;
                 const openLabel =
                   art.category === 'docx_exam_student'
                     ? '在线作答'
@@ -351,8 +382,21 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                 return (
                   <div
                     key={art.id}
+                    ref={(el) => {
+                      cardRefs.current[artIdx] = el;
+                    }}
                     className="card-compact"
-                    style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                    data-active={isRoved ? 'true' : undefined}
+                    onMouseEnter={() => {
+                      if (activeIdx >= 0) setActiveIdx(artIdx);
+                    }}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      borderColor: isRoved ? 'var(--accent)' : undefined,
+                      background: isRoved ? 'var(--accent-soft)' : undefined,
+                    }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
                       <div
@@ -396,7 +440,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                         </div>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)', lineHeight: 1.35 }}>
-                            {art.title}
+                            <MathText inline text={art.title} highlightQuery={query} />
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
                             {meta.label} · {formatBytes(art.size_bytes)}

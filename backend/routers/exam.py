@@ -712,7 +712,52 @@ def _grade_single_question(q: dict[str, Any], user_val: Any) -> _GradeResult:
         return _GradeResult(max_pts, max_pts, True, "答案核对一致")
     if len(u_text) >= 8 and ("解答" in str(q.get("type") or "") or "计算" in str(q.get("type") or "")):
         return _GradeResult(round(max_pts * 0.4, 1), max_pts, False, "已作答过程，最终结论与参考答案存在偏差，已收归错题复盘")
-    return _GradeResult(0.0, max_pts, False, f"参考答案：{r_text[:48]}")
+    return _GradeResult(0.0, max_pts, False, f"参考答案：{_clip_preserving_math(r_text, 56)}")
+
+
+_EXAM_INLINE_MATH_RE = re.compile(r"\$[^$]+\$")
+
+
+def _clip_preserving_math(raw_text: str, max_len: int = 76) -> str:
+    txt = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    if not txt:
+        return ""
+    if txt.count("$") % 2 == 1:
+        last_idx = txt.rfind("$")
+        txt = (txt[:last_idx] + txt[last_idx + 1 :]).strip()
+    if len(txt) <= max_len:
+        return txt
+    tokens: list[tuple[bool, str]] = []
+    pos = 0
+    for m in _EXAM_INLINE_MATH_RE.finditer(txt):
+        if m.start() > pos:
+            for ch in txt[pos : m.start()]:
+                tokens.append((False, ch))
+        tokens.append((True, m.group(0)))
+        pos = m.end()
+    if pos < len(txt):
+        for ch in txt[pos:]:
+            tokens.append((False, ch))
+    parts: list[str] = []
+    cur_len = 0
+    truncated = False
+    for idx_tok, (is_math, seg) in enumerate(tokens):
+        if is_math:
+            if cur_len + len(seg) > max_len + 16 and cur_len >= 12:
+                truncated = True
+                break
+            parts.append(seg)
+            cur_len += len(seg)
+        else:
+            if cur_len + 1 > max_len:
+                truncated = idx_tok < len(tokens)
+                break
+            parts.append(seg)
+            cur_len += 1
+    out = "".join(parts).rstrip(" ,，、；;：:·—-")
+    if truncated and not out.endswith(("。", "…")):
+        out += "…"
+    return out
 
 
 @router.get("/{exam_id}/submissions")
@@ -770,9 +815,10 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             diag_tip = f"本题涉及的「{kp}」掌握扎实，条件核查与步骤判断准确。"
         else:
             first_sentence = (analysis_hint.split("。")[0].strip() + "。") if analysis_hint else ""
+            clipped_sentence = _clip_preserving_math(first_sentence, 78) if first_sentence else ""
             diag_tip = (
                 f"易错症结：{intent_hint or kp}。"
-                + (f"订正提示：先回顾关键一步——{first_sentence[:72]}" if first_sentence else "订正提示：建议先重新核对题目隐含定义域与符号变化，再对照解析逐步复盘。")
+                + (f"订正提示：先回顾关键一步——{clipped_sentence}" if clipped_sentence else "订正提示：建议先重新核对题目隐含定义域与符号变化，再对照解析逐步复盘。")
             )
 
         item_results.append(

@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v87';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v88';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
@@ -3944,6 +3944,73 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       artifact: null,
     } as T;
   }
+  const deckStructureMatch = path.match(/^\/api\/ppt\/decks\/([^/]+)\/structure$/);
+  if (deckStructureMatch && method === 'PUT') {
+    const did = decodeURIComponent(deckStructureMatch[1]);
+    let deck = state.ppt_decks.find((d) => d.id === did) || state.ppt_decks[0];
+    if (!deck && snap.ppt_decks[0]) {
+      deck = cloneJson(snap.ppt_decks[0]);
+      deck.id = did;
+      state.ppt_decks.unshift(deck);
+    }
+    if (!deck) throw new Error('课件不存在');
+    const rawSlides = Array.isArray(body.slides) ? (body.slides as Record<string, unknown>[]) : [];
+    if (rawSlides.length < 2 || rawSlides.length > 20) {
+      throw new Error('课件页数需保持在 2 至 20 页之间');
+    }
+    const total = rawSlides.length;
+    const nextSlides = rawSlides.map((rawSl, idx) => {
+      const sl = cloneJson(rawSl);
+      const prevNum = Number(sl.slide_number || idx + 1);
+      const sNum = idx + 1;
+      sl.slide_number = sNum;
+      const badgeText = `${String(sNum).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+      const remapId = (idStr: string) =>
+        idStr
+          .replace(new RegExp(`(^|_)s${prevNum}(_|$)`, 'g'), `$1s${sNum}$2`)
+          .replace(new RegExp(`_${prevNum}(_|$)`), `_${sNum}$1`);
+
+      const syncEdits: Record<string, string> = {};
+      if (Array.isArray(sl.editable_texts)) {
+        for (const item of sl.editable_texts as { id: string; role?: string; text: string }[]) {
+          item.id = remapId(String(item.id || ''));
+          if ((item.role === 'title' || item.id.endsWith('_title')) && typeof sl.title === 'string' && sl.title.trim()) {
+            item.text = sl.title.trim();
+            syncEdits[item.id] = item.text;
+          }
+        }
+      }
+      if (typeof sl.svg_code === 'string') {
+        let svg = sl.svg_code
+          .replace(new RegExp(`id="([^"]*?)s${prevNum}_`, 'g'), `id="$1s${sNum}_`)
+          .replace(
+            new RegExp(`id="(hero_decor|hero_content|takeaway_bar|data_chart_panel|visual_graph_panel)_${prevNum}"`, 'g'),
+            `id="$1_${sNum}"`
+          );
+        svg = svg.replace(
+          /(<text\b[^>]*\bid="[^"]*_page_num"[^>]*>)[\s\S]*?(<\/text>)/,
+          `$1${badgeText}$2`
+        );
+        if (Object.keys(syncEdits).length > 0) {
+          svg = applySvgTextEditsInBrowser(svg, syncEdits, 1);
+        }
+        sl.svg_code = svg;
+      }
+      return sl;
+    });
+    deck.slides = nextSlides;
+    deck.edit_count = Number(deck.edit_count || 0) + 1;
+    const art = state.artifacts.find((a) => a.id === deck!.pptx_artifact_id) || null;
+    if (art) art.revision_count = deck.edit_count;
+    persistState();
+    return {
+      ok: true,
+      slides: cloneJson(deck.slides),
+      pptx_audit: cloneJson(deck.pptx_audit || { native_verified: true, issues: [] }),
+      artifact: cloneJson(art),
+      edit_count: deck.edit_count,
+    } as T;
+  }
   const slideEditMatch = path.match(/^\/api\/ppt\/decks\/([^/]+)\/slides\/(\d+)$/);
   if (slideEditMatch && method === 'PUT') {
     const did = decodeURIComponent(slideEditMatch[1]);
@@ -4574,6 +4641,18 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     return { ok: true, mindmap: cloneJson(createdMap) } as T;
   }
   const mmPutMatch = path.match(/^\/api\/mindmap\/([^/]+)$/);
+  if (mmPutMatch && method === 'DELETE' && !['list', 'from-topic', 'import-xml', 'generate'].includes(mmPutMatch[1])) {
+    const mid = decodeURIComponent(mmPutMatch[1]);
+    const target = state.mindmaps.find((m) => m.id === mid);
+    if (!target) throw new Error('思维导图不存在');
+    state.mindmaps = state.mindmaps.filter((m) => m.id !== mid);
+    state.artifacts = state.artifacts.filter(
+      (a) => a.id !== target.artifact_id && (a.meta as Record<string, unknown> | undefined)?.mindmap_id !== mid
+    );
+    unlinkDemoCourseCompanion(state, 'mindmap_id', mid);
+    persistState();
+    return { ok: true, deleted_id: mid } as T;
+  }
   if (mmPutMatch && method === 'PUT' && !['list', 'from-topic', 'import-xml', 'generate'].includes(mmPutMatch[1])) {
     const mid = decodeURIComponent(mmPutMatch[1]);
     let mm = state.mindmaps.find((m) => m.id === mid);

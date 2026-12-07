@@ -21,6 +21,7 @@ import {
   TeacherPreferences,
 } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
+import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
 import {
@@ -49,6 +50,20 @@ interface ExamBuilderWorkspaceProps {
     branch?: string
   ) => void;
   onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+  onOpenErrorBook?: () => void;
+  onAskTutorQuestion?: (subject: string, grade: string, prompt: string) => void;
+}
+
+function optionMatchesAnswer(opt: string, rawAnswer?: string): boolean {
+  const ans = (rawAnswer || '').trim();
+  if (!ans || !opt) return false;
+  if (opt.trim() === ans) return true;
+  const optLead = opt.trim().match(/^([A-Fa-f])(?:[\.\、\)\s：:]|$)/);
+  const ansLead = ans.match(/^([A-Fa-f])(?:[\.\、\)\s：:]|$)/);
+  if (optLead && ansLead) {
+    return optLead[1].toUpperCase() === ansLead[1].toUpperCase();
+  }
+  return false;
 }
 
 function getExamLoopActionLabel(kind: AgentLinkedItem['kind']): string {
@@ -135,6 +150,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   onArtifactsChanged,
   onExportExamToPpt,
   onOpenLinkedItem,
+  onOpenErrorBook,
+  onAskTutorQuestion,
 }) => {
   const [exams, setExams] = useState<ExamRecord[]>([]);
   const [batchRecords, setBatchRecords] = useState<ExamRecord[]>([]);
@@ -2262,12 +2279,38 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, marginTop: 10 }}>
                               {q.options.map((opt, oi) => {
                                 const picked = String(curVal || '') === opt;
+                                const graded = Boolean(submissionResult && itemGrade);
+                                const isCorrectOpt = graded && optionMatchesAnswer(opt, q.answer);
+                                const isWrongPicked = graded && picked && !isCorrectOpt && !itemGrade?.correct;
                                 return (
                                   <button
                                     key={oi}
                                     type="button"
-                                    className={`btn btn-sm ${picked ? 'btn-primary' : 'btn-surface'}`}
-                                    style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }}
+                                    className={`btn btn-sm ${!graded && picked ? 'btn-primary' : 'btn-surface'}`}
+                                    style={{
+                                      justifyContent: 'flex-start',
+                                      textAlign: 'left',
+                                      whiteSpace: 'normal',
+                                      ...(isCorrectOpt
+                                        ? {
+                                            borderColor: 'var(--success)',
+                                            background: 'var(--success-soft)',
+                                            color: 'var(--success)',
+                                            fontWeight: 700,
+                                            opacity: 1,
+                                          }
+                                        : isWrongPicked
+                                        ? {
+                                            borderColor: 'var(--danger)',
+                                            background: 'var(--danger-soft)',
+                                            color: 'var(--danger)',
+                                            fontWeight: 600,
+                                            opacity: 1,
+                                          }
+                                        : graded
+                                        ? { opacity: 0.88 }
+                                        : null),
+                                    }}
                                     disabled={Boolean(submissionResult)}
                                     onClick={() => {
                                       setConfirmUnansweredSubmit(false);
@@ -2278,6 +2321,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                     }}
                                     data-testid={`take-q${idx}-opt-${oi}`}
                                   >
+                                    {isCorrectOpt && <span style={{ marginRight: 5, flexShrink: 0 }}>✓</span>}
+                                    {isWrongPicked && <span style={{ marginRight: 5, flexShrink: 0 }}>✕</span>}
                                     <MathText text={opt} />
                                   </button>
                                 );
@@ -2379,6 +2424,41 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                   </div>
                                 )
                               )}
+                              {!itemGrade.correct && (onOpenErrorBook || onAskTutorQuestion) && (
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                                  {onOpenErrorBook && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-surface btn-sm"
+                                      onClick={onOpenErrorBook}
+                                      data-testid={`take-q${idx}-open-errorbook`}
+                                    >
+                                      ✓ 已入错题本 · 查看 →
+                                    </button>
+                                  )}
+                                  {onAskTutorQuestion && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      onClick={() => {
+                                        const optsBlock = q.options?.length ? `\n选项：${q.options.join(' ｜ ')}` : '';
+                                        const userText =
+                                          typeof curVal === 'object' && curVal !== null
+                                            ? Object.values(curVal).filter(Boolean).join('；')
+                                            : String(curVal || '未填');
+                                        onAskTutorQuestion(
+                                          activeExam.subject || '高中数学',
+                                          activeExam.grade_level || '高二年级',
+                                          `请针对这道测验错题进行分步启发精讲（考点：${q.knowledge_point}）：\n${q.stem}${optsBlock}\n我的作答：${userText}`
+                                        );
+                                      }}
+                                      data-testid={`take-q${idx}-ask-tutor`}
+                                    >
+                                      🔍 分步答疑精讲 →
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2445,13 +2525,29 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                             <span className="stamp-badge stamp-accent mono-num">第 {idx + 1} 题 · {q.type} · {q.score}分</span>
                             <span className="stamp-badge stamp-neutral">{q.knowledge_point}</span>
                           </div>
-                          <button
-                            type="button"
-                            className="btn btn-surface btn-sm"
-                            onClick={() => setReplaceTargetIdx(replaceTargetIdx === idx ? null : idx)}
-                          >
-                            <IconRefreshSwap size={13} /> 换一题
-                          </button>
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <CopyActionBtn
+                              compact
+                              label="复制本题"
+                              className="btn btn-surface btn-sm"
+                              getText={() =>
+                                [
+                                  `${idx + 1}. [${q.type} · ${q.score}分 · ${q.knowledge_point}] ${q.stem}`,
+                                  ...(q.options?.length ? [`选项：${q.options.join('  ')}`] : []),
+                                  ...(q.parts?.length
+                                    ? q.parts.map((pt, pi) => `(${pi + 1}) ${pt.prompt}（${pt.points}分）\n答案：${pt.answer}\n解析：${pt.explanation}`)
+                                    : [`参考答案：${q.answer}`, `解析：${q.analysis}`]),
+                                ].join('\n')
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-surface btn-sm"
+                              onClick={() => setReplaceTargetIdx(replaceTargetIdx === idx ? null : idx)}
+                            >
+                              <IconRefreshSwap size={13} /> 换一题
+                            </button>
+                          </div>
                         </div>
 
                         {replaceTargetIdx === idx && (

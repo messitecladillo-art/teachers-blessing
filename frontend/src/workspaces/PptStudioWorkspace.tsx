@@ -11,6 +11,7 @@ import {
   useAnimatedPresence,
   useAutoDismiss,
 } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
@@ -158,6 +159,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       if (prefs.preferred_slide_count) {
         const sc = Number(prefs.preferred_slide_count);
         if (Number.isFinite(sc) && sc >= 5 && sc <= 8) setSlideCount(sc);
+      }
+      if (prefs.preferred_theme) {
+        setSelectedTheme(prefs.preferred_theme);
       }
       if (prefs.preferred_subject) {
         setSubject(prefs.preferred_subject);
@@ -349,6 +353,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         : ''
     );
     setFontScale(1.0);
+    setConfirmDeleteSlide(false);
     setDraftSlideKey(`${activeDeck.id}:${currentSlide.slide_number}`);
   }, [activeDeck?.id, activeSlideIdx, currentSlide]);
 
@@ -449,10 +454,10 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       ) {
         return;
       }
-      if (e.key === 'ArrowRight') {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
         requestSwitchSlide(activeSlideIdx + 1);
-      } else if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         requestSwitchSlide(activeSlideIdx - 1);
       }
@@ -470,12 +475,12 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         return;
       }
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(
+      const rawNotes =
         editNotesValue ||
-          activeDeck?.slides[activeSlideIdx]?.speaker_notes ||
-          activeDeck?.title ||
-          '试讲示范文稿'
-      );
+        activeDeck?.slides[activeSlideIdx]?.speaker_notes ||
+        activeDeck?.title ||
+        '试讲示范文稿';
+      const utter = new SpeechSynthesisUtterance(latexToSpokenZh(rawNotes) || rawNotes);
       utter.lang = 'zh-CN';
       utter.onend = () => setBrowserSpeaking(false);
       utter.onerror = () => setBrowserSpeaking(false);
@@ -709,6 +714,52 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       setErrorMsg(err instanceof Error ? err.message : '单页重构失败');
     } finally {
       setRegenerating(false);
+    }
+  };
+
+  const [structuringSlide, setStructuringSlide] = useState(false);
+  const [confirmDeleteSlide, setConfirmDeleteSlide] = useState(false);
+  useAutoDismiss(confirmDeleteSlide, () => setConfirmDeleteSlide(false), 3800);
+
+  const handleDeckStructureChange = async (
+    nextSlides: PptDeck['slides'],
+    nextIdx: number,
+    toastLabel: string
+  ) => {
+    if (!activeDeck || structuringSlide || savingSlide) return;
+    if (isSlideDirty) {
+      const saved = await handleSaveInlineEdit();
+      if (!saved) return;
+    }
+    setStructuringSlide(true);
+    setConfirmDeleteSlide(false);
+    setToastMsg('');
+    setErrorMsg('');
+    try {
+      const res = await apiJson<{ slides: PptDeck['slides']; pptx_audit: PptDeck['pptx_audit']; edit_count?: number }>(
+        `/api/ppt/decks/${activeDeck.id}/structure`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ slides: nextSlides }),
+        }
+      );
+      const safeIdx = Math.max(0, Math.min(res.slides.length - 1, nextIdx));
+      const updatedDeck = {
+        ...activeDeck,
+        slides: res.slides,
+        pptx_audit: res.pptx_audit,
+        edit_count: res.edit_count ?? (activeDeck.edit_count || 0) + 1,
+      };
+      setActiveDeck(updatedDeck);
+      setDecks((prev) => prev.map((d) => (d.id === updatedDeck.id ? updatedDeck : d)));
+      setPendingSlideIdx(null);
+      setActiveSlideIdx(safeIdx);
+      setToastMsg(toastLabel);
+      onArtifactsChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '调整页面结构失败');
+    } finally {
+      setStructuringSlide(false);
     }
   };
 
@@ -1346,12 +1397,102 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         '点击画布中任意文字，即可原地高亮选中并编辑'
                       )}
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={structuringSlide || savingSlide || activeDeck.slides.length >= 20}
+                        title="在当前页后复制新增一页"
+                        onClick={() => {
+                          const cloned = JSON.parse(JSON.stringify(currentSlide)) as PptDeck['slides'][number];
+                          if (cloned.layout === 'cover') cloned.layout = 'cards_grid';
+                          if (cloned.title && !cloned.title.endsWith('（续）')) {
+                            cloned.title = `${cloned.title}（续）`;
+                          }
+                          const nextList = [
+                            ...activeDeck.slides.slice(0, activeSlideIdx + 1),
+                            cloned,
+                            ...activeDeck.slides.slice(activeSlideIdx + 1),
+                          ];
+                          void handleDeckStructureChange(nextList, activeSlideIdx + 1, '已复制新增一页并同步更新页码。');
+                        }}
+                        data-testid="btn-ppt-duplicate-slide"
+                      >
+                        + 复制新增页
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={structuringSlide || savingSlide || activeSlideIdx === 0}
+                        title="将本页上移"
+                        onClick={() => {
+                          const nextList = [...activeDeck.slides];
+                          const [moved] = nextList.splice(activeSlideIdx, 1);
+                          nextList.splice(activeSlideIdx - 1, 0, moved);
+                          void handleDeckStructureChange(nextList, activeSlideIdx - 1, '已将本页上移。');
+                        }}
+                        data-testid="btn-ppt-move-up"
+                      >
+                        ↑ 上移
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={structuringSlide || savingSlide || activeSlideIdx >= activeDeck.slides.length - 1}
+                        title="将本页下移"
+                        onClick={() => {
+                          const nextList = [...activeDeck.slides];
+                          const [moved] = nextList.splice(activeSlideIdx, 1);
+                          nextList.splice(activeSlideIdx + 1, 0, moved);
+                          void handleDeckStructureChange(nextList, activeSlideIdx + 1, '已将本页下移。');
+                        }}
+                        data-testid="btn-ppt-move-down"
+                      >
+                        ↓ 下移
+                      </button>
+                      {activeDeck.slides.length > 2 && (
+                        confirmDeleteSlide ? (
+                          <span className="hk-inline-confirm">
+                            <button
+                              type="button"
+                              className="btn btn-danger-soft btn-sm"
+                              disabled={structuringSlide}
+                              onClick={() => {
+                                const nextList = activeDeck.slides.filter((_, idx) => idx !== activeSlideIdx);
+                                const targetIdx = Math.max(0, Math.min(nextList.length - 1, activeSlideIdx));
+                                void handleDeckStructureChange(nextList, targetIdx, '已删除该页并重排页码。');
+                              }}
+                              data-testid="btn-ppt-delete-slide-confirm"
+                            >
+                              {structuringSlide ? '处理中…' : '确认删除'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={structuringSlide}
+                              onClick={() => setConfirmDeleteSlide(false)}
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: 'var(--seal)' }}
+                            disabled={structuringSlide || savingSlide}
+                            onClick={() => setConfirmDeleteSlide(true)}
+                            data-testid="btn-ppt-delete-slide"
+                          >
+                            删除本页
+                          </button>
+                        )
+                      )}
                       <button
                         type="button"
                         className="btn btn-surface btn-sm"
                         aria-label="上一页"
-                        disabled={activeSlideIdx === 0}
+                        disabled={activeSlideIdx === 0 || structuringSlide}
                         onClick={() => requestSwitchSlide(activeSlideIdx - 1)}
                       >
                         <IconChevronLeft size={14} />
@@ -1363,7 +1504,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         type="button"
                         className="btn btn-surface btn-sm"
                         aria-label="下一页"
-                        disabled={activeSlideIdx >= activeDeck.slides.length - 1}
+                        disabled={activeSlideIdx >= activeDeck.slides.length - 1 || structuringSlide}
                         onClick={() => requestSwitchSlide(activeSlideIdx + 1)}
                       >
                         <IconChevronRight size={14} />
@@ -1737,6 +1878,18 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 <span className="mono-num" style={{ fontSize: 12.5, opacity: 0.78 }}>
                   {activeSlideIdx + 1} / {activeDeck.slides.length} · ← / → 键翻页
                 </span>
+                {targetSec > 0 && (
+                  <span
+                    className="mono-num"
+                    style={{ fontSize: 11.5, color: '#8FD3B8', padding: '1px 8px', borderRadius: 999, background: 'rgba(143, 211, 184, 0.14)' }}
+                    data-testid="presenter-pace-hint"
+                  >
+                    {(() => {
+                      const perSlide = Math.max(15, Math.round(targetSec / Math.max(1, activeDeck.slides.length)));
+                      return `约 ${Math.floor(perSlide / 60)}:${String(perSlide % 60).padStart(2, '0')} / 页`;
+                    })()}
+                  </span>
+                )}
               </div>
               <button
                 type="button"

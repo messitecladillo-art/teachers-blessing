@@ -11,6 +11,7 @@ import {
   LearnerWeakTopic,
   MarketplaceCourse,
   PedagogyTopic,
+  SandboxPresetConfig,
   SourceDocMeta,
 } from '../types';
 import { HkIcon, HkMascot } from '../components/HkAssets';
@@ -18,6 +19,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
 import { cleanUserFacingText, smoothScrollBehavior, useAutoDismiss, usePersistedDraft } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -31,6 +33,8 @@ interface HkHomeViewProps {
   externalInstantPrompt?: string | null;
   externalInstantAutoRun?: boolean;
   onConsumeInstantPrompt?: () => void;
+  externalSandboxPreset?: SandboxPresetConfig | null;
+  onConsumeSandboxPreset?: () => void;
   onSelectThread: (tid: string | null) => void;
   onCourseCrafted: (course: CourseRecord) => void;
   onOpenMarketplaceCourse: (marketId: string) => void;
@@ -81,6 +85,36 @@ function formatDurationMs(ms?: number): string | null {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function buildInstantFollowupChips(items?: AgentLinkedItem[]): { label: string; prompt: string }[] {
+  const kinds = new Set((items || []).map((it) => it.kind));
+  if (kinds.has('lesson') && !kinds.has('ppt')) {
+    return [
+      { label: '转为演示课件', prompt: '请把这份教案同步转为配套的 16:9 演示课件' },
+      { label: '配 3 道随堂题', prompt: '围绕本节重难点再补充 3 道随堂巩固测验题' },
+      { label: '精修板书布局', prompt: '请进一步细化本节课的主副板书布局与各环节时间分配' },
+    ];
+  }
+  if (kinds.has('ppt') && !kinds.has('exam')) {
+    return [
+      { label: '配随堂测验卷', prompt: '请根据这套演示课件出一份 4 题随堂测验卷' },
+      { label: '精简页面文字', prompt: '请精简课件每页要点文字并突出核心结论' },
+      { label: '补齐配套教案', prompt: '请为这套演示课件生成配套的标准教学教案' },
+    ];
+  }
+  if (kinds.has('exam')) {
+    return [
+      { label: '提炼考点速查表', prompt: '请把这份试卷覆盖的核心公式与易错点提炼成一页速查表' },
+      { label: '生成讲评课件', prompt: '请围绕这份试卷生成一套重难点讲评演示课件' },
+      { label: '排 7 日复习计划', prompt: '请围绕本卷考查专题制定一份 7 日分层复习打卡计划' },
+    ];
+  }
+  return [
+    { label: '出变式练习题', prompt: '请围绕刚才梳理的核心要点出 3 道梯度变式练习题' },
+    { label: '提炼重点速查表', prompt: '请将以上核心结论、适用前提与易错反例整理成一页速查表' },
+    { label: '绘制知识导图', prompt: '请把刚才讨论的知识脉络与跨分支联系绘制成思维导图' },
+  ];
+}
+
 export const HkHomeView: React.FC<HkHomeViewProps> = ({
   homeTab,
   activeThreadId,
@@ -89,6 +123,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   externalInstantPrompt,
   externalInstantAutoRun = false,
   onConsumeInstantPrompt,
+  externalSandboxPreset,
+  onConsumeSandboxPreset,
   onSelectThread,
   onCourseCrafted,
   onOpenMarketplaceCourse,
@@ -122,7 +158,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   const [instantAddOpen, setInstantAddOpen] = useState(false);
   const [instantKbOpen, setInstantKbOpen] = useState(false);
   const [instantSpeedOpen, setInstantSpeedOpen] = useState(false);
+  const [convKbOpen, setConvKbOpen] = useState(false);
+  const [convSpeedOpen, setConvSpeedOpen] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [visualSandboxOpen, setVisualSandboxOpen] = useState(false);
+  const [activeSandboxPreset, setActiveSandboxPreset] = useState<SandboxPresetConfig | null>(null);
+  const [sandboxPresetNonce, setSandboxPresetNonce] = useState(0);
 
   // Feed & Thread execution
   const [feedMode, setFeedMode] = useState<'today' | 'weak'>('today');
@@ -199,8 +240,51 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       abortControllerRef.current = null;
       craftAbortRef.current?.abort();
       craftAbortRef.current = null;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMsgId(null);
+    setConvKbOpen(false);
+    setConvSpeedOpen(false);
+  }, [homeTab, activeThreadId]);
+
+  useEffect(() => {
+    if (!externalSandboxPreset) return;
+    setActiveSandboxPreset(externalSandboxPreset);
+    setSandboxPresetNonce((n) => n + 1);
+    setVisualSandboxOpen(true);
+    onConsumeSandboxPreset?.();
+    window.setTimeout(() => {
+      document.querySelector('[data-testid="function-plot-card"]')?.scrollIntoView({
+        behavior: smoothScrollBehavior(),
+        block: 'center',
+      });
+    }, 80);
+  }, [externalSandboxPreset, onConsumeSandboxPreset]);
+
+  const handleToggleSpeakMsg = (msgId: string, content: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingMsgId === msgId) {
+      window.speechSynthesis.cancel();
+      setSpeakingMsgId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const spoken = latexToSpokenZh(content) || content;
+    const utter = new SpeechSynthesisUtterance(spoken);
+    utter.lang = 'zh-CN';
+    utter.onend = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
+    utter.onerror = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
+    setSpeakingMsgId(msgId);
+    window.speechSynthesis.speak(utter);
+  };
 
   useEffect(() => {
     if (homeTab !== 'instant' && abortControllerRef.current) {
@@ -224,7 +308,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     instantToolsOpen ||
     instantAddOpen ||
     instantKbOpen ||
-    instantSpeedOpen;
+    instantSpeedOpen ||
+    convKbOpen ||
+    convSpeedOpen;
 
   useEffect(() => {
     if (!anyPopoverOpen) return;
@@ -236,6 +322,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
       setInstantAddOpen(false);
       setInstantKbOpen(false);
       setInstantSpeedOpen(false);
+      setConvKbOpen(false);
+      setConvSpeedOpen(false);
       setHoveredSpeed(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -287,17 +375,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, [crafting]);
 
   useEffect(() => {
-    const fitTextarea = (el: HTMLTextAreaElement | null, minH: number) => {
+    const fitTextarea = (el: HTMLTextAreaElement | null, minH: number, maxH = 210) => {
       if (!el) return;
       el.style.height = 'auto';
-      const nextH = Math.min(210, Math.max(minH, el.scrollHeight));
+      const nextH = Math.min(maxH, Math.max(minH, el.scrollHeight));
       el.style.height = `${nextH}px`;
-      el.style.overflowY = el.scrollHeight > 210 ? 'auto' : 'hidden';
+      el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
     };
-    fitTextarea(craftComposerRef.current, 74);
-    fitTextarea(instantComposerRef.current, 74);
-    fitTextarea(convComposerRef.current, 54);
-  }, [craftPrompt, instantPrompt, homeTab, activeThreadId, Boolean(thread)]);
+    fitTextarea(craftComposerRef.current, 74, 210);
+    fitTextarea(instantComposerRef.current, 74, 210);
+    fitTextarea(convComposerRef.current, 54, 150);
+  }, [craftPrompt, instantPrompt, homeTab, activeThreadId, Boolean(thread), runningAgent]);
 
   useEffect(() => {
     if (composerActive) return;
@@ -947,7 +1035,18 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {(thread?.messages || []).map((msg) => (
+            {(() => {
+              const allMsgs = thread?.messages || [];
+              let lastAssistId = '';
+              for (let i = allMsgs.length - 1; i >= 0; i -= 1) {
+                if (allMsgs[i].role === 'assistant') {
+                  lastAssistId = allMsgs[i].id;
+                  break;
+                }
+              }
+              return allMsgs.map((msg) => {
+                const isLatestAssistant = msg.role === 'assistant' && msg.id === lastAssistId;
+                return (
               <div
                 key={msg.id}
                 style={{
@@ -996,7 +1095,18 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MathText text={msg.content} />
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, alignItems: 'center' }}>
+                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${speakingMsgId === msg.id ? 'btn-danger-soft' : 'btn-ghost'}`}
+                          style={{ padding: '2px 8px', fontSize: 11.5 }}
+                          onClick={() => handleToggleSpeakMsg(msg.id, msg.content)}
+                          data-testid={`instant-speak-msg-${msg.id}`}
+                        >
+                          {speakingMsgId === msg.id ? '⏹ 停止' : '🔊 朗读'}
+                        </button>
+                      )}
                       <CopyActionBtn text={msg.content} compact />
                     </div>
 
@@ -1007,7 +1117,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     )}
 
                     {msg.needs_confirmation && thread?.status === 'awaiting_confirmation' && (
-                      <div style={{ display: 'flex', gap: 8, paddingTop: 4 }}>
+                      <div style={{ display: 'flex', gap: 8, paddingTop: 4, flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
@@ -1015,6 +1125,20 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                           onClick={() => handleConfirmPlan(thread.id)}
                         >
                           确认执行方案
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          disabled={runningAgent}
+                          onClick={() => {
+                            if (!instantPrompt.trim()) {
+                              setInstantPrompt('请调整上述执行方案：');
+                            }
+                            window.requestAnimationFrame(() => convComposerRef.current?.focus());
+                          }}
+                          data-testid="instant-refine-plan-btn"
+                        >
+                          ✎ 补充调整要求
                         </button>
                       </div>
                     )}
@@ -1024,6 +1148,20 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         {msg.linked_items.map((item) => (
                           <div
                             key={`${item.kind}-${item.id}`}
+                            className="hk-linked-card"
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                              onOpenLinkedItem(item, item.kind === 'exam' ? 'take' : 'view');
+                            }}
+                            onKeyDown={(e) => {
+                              if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onOpenLinkedItem(item, item.kind === 'exam' ? 'take' : 'view');
+                              }
+                            }}
                             style={{
                               border: '1px solid var(--border-hairline)',
                               borderRadius: 12,
@@ -1033,6 +1171,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                               flexDirection: 'column',
                               justifyContent: 'space-between',
                               gap: 8,
+                              cursor: 'pointer',
                             }}
                           >
                             <div>
@@ -1080,10 +1219,32 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         ))}
                       </div>
                     )}
+
+                    {isLatestAssistant && !runningAgent && !msg.needs_confirmation && (
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 4 }}
+                        data-testid="instant-followup-chips"
+                      >
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>继续联动：</span>
+                        {buildInstantFollowupChips(msg.linked_items).map((chip) => (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            className="hk-chip-btn"
+                            style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                            onClick={() => void runInstantAssist(chip.prompt)}
+                          >
+                            <span>↗ {chip.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            ))}
+                );
+              });
+            })()}
 
             {pendingUserPrompt && (
               <div
@@ -1212,6 +1373,51 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 <button type="button" className="hk-circle-btn" onClick={() => fileInputRef.current?.click()} title="上传补充资料">
                   +
                 </button>
+                <div style={{ position: 'relative' }} data-hk-popover-root="true">
+                  <button
+                    type="button"
+                    className="hk-circle-btn"
+                    title="引用个人知识库讲义"
+                    aria-label="引用个人知识库讲义"
+                    onClick={() => {
+                      setConvKbOpen((v) => !v);
+                      setConvSpeedOpen(false);
+                    }}
+                    data-testid="conv-kb-btn"
+                  >
+                    <HkIcon name="kb" size={16} />
+                  </button>
+                  {convKbOpen && (
+                    <div className="hk-popover-menu up" style={{ minWidth: 230 }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '4px 8px 6px' }}>引用已收录讲义</div>
+                      {docs.slice(0, 4).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          className="hk-popover-row"
+                          onClick={() => {
+                            setConvKbOpen(false);
+                            setInstantPrompt((p) => (p ? `${p} 结合《${d.title}》` : `请结合讲义《${d.title}》补充推演与例题`));
+                            window.requestAnimationFrame(() => convComposerRef.current?.focus());
+                          }}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</span>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="hk-popover-row"
+                        style={{ color: 'var(--accent)', fontWeight: 600 }}
+                        onClick={() => {
+                          setConvKbOpen(false);
+                          onNavigate('kb');
+                        }}
+                      >
+                        <span>管理全部资料 ↗</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="hk-composer-tools-right">
                 {instantPrompt.length > 50 && !runningAgent && (
@@ -1225,6 +1431,45 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     清空
                   </button>
                 )}
+                <div style={{ position: 'relative' }} data-hk-popover-root="true">
+                  <button
+                    type="button"
+                    className="hk-chip-btn"
+                    onClick={() => {
+                      setConvSpeedOpen((v) => !v);
+                      setConvKbOpen(false);
+                    }}
+                    data-testid="conv-speed-btn"
+                  >
+                    <span>{instantSpeed === 'standard' ? '标准 ▾' : '快速 ▾'}</span>
+                  </button>
+                  {convSpeedOpen && (
+                    <div className="hk-popover-menu up right" style={{ minWidth: 168 }}>
+                      <button
+                        type="button"
+                        className="hk-popover-row"
+                        onClick={() => {
+                          setInstantSpeed('standard');
+                          setConvSpeedOpen(false);
+                        }}
+                      >
+                        <span>标准</span>
+                        {instantSpeed === 'standard' && <span>✓</span>}
+                      </button>
+                      <button
+                        type="button"
+                        className="hk-popover-row"
+                        onClick={() => {
+                          setInstantSpeed('fast');
+                          setConvSpeedOpen(false);
+                        }}
+                      >
+                        <span>快速</span>
+                        {instantSpeed === 'fast' && <span>✓</span>}
+                      </button>
+                    </div>
+                  )}
+                </div>
                 {runningAgent ? (
                   <button
                     type="button"
@@ -2176,6 +2421,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   >
                     <FunctionPlotCard
                       initialExpr="x^3 - 3*x^2 + 2"
+                      activePreset={activeSandboxPreset}
+                      activePresetNonce={sandboxPresetNonce}
                       onArtifactsChanged={onArtifactsChanged}
                       onOpenInsertedTarget={(target, targetId, targetTitle, slideNumber) =>
                         onOpenLinkedItem({

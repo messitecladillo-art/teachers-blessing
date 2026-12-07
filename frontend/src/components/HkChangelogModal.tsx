@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程空间掌握度一键撤回、整卡直进课堂、集市大纲预览与行内改名</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 即时协助多轮追问闭环、语音播报与在线答卷红绿订正分流</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课程空间支持掌握度切换即时撤回、讲次整卡点击直进白板、底部上下单元衔接、参考资料左右翻篇与随堂错题一键追问；我的课程支持行内重命名与快捷新建，课程集市未加入前即可预览完整单元大纲并支持弹窗左右连续浏览。
+              即时协助支持根据已生成资料智能推荐下一步联动指令、回答一键语音朗读、执行前补充调整要求及对话内快捷引用讲义与调速；在线答卷批改后直观标识正确与误选选项，错题可一键跳转错题本或进入分步答疑精讲。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 历史归档全品类原子清理、知识库多文档连传与速查表所见即所得多栏打印</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 课件页面复制与顺序编排、试讲均速提示与导图画板快捷探索</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              历史页新增教案与课件细分筛选，教案、课件、试卷与学情报告均支持二次确认清理并同步更新文件库；知识库支持多份资料连续导入与一键转课程；学科速查表支持 1 / 2 / 3 栏所见即所得打印及 Markdown 导出。
+              课件工坊支持单页复制新增、上下调序、二次确认删页及翻页笔快捷键，试讲模式实时提示每页参考节奏；思维导图支持二次确认清理与一键展开全部折叠分支，函数画板内置经典二维曲线、三维曲面快捷表达式与循环群顶点直点设步长。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 学习日历 7 日计划原地展开、薄弱点快捷排期与侧栏收起无障碍焦点保护</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 全局搜索分类筛选、专题库直达建课画板与常规偏好同步完善</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              学习日历支持原地展开 7 日复习每日安排、自动带入薄弱专题快捷标签与已完成任务全量回顾；桌面侧栏收起时彻底隔离隐藏焦点并在顶栏保留「继续课堂」直达胶囊，每日签到新增积分上浮反馈。
+              全局搜索新增分类筛选胶囊与关键词高亮，文件抽屉支持方向键快速漫游回车打开；学科专题库支持直达打造课程与交互画板并实时显示各科命中数；常规设置补齐默认课件页数、配色主题与积分明细全量展开。
             </div>
           </div>
 

@@ -180,7 +180,7 @@ export function useAnimatedNumber(target: number, durationMs = 360): { value: nu
 /**
  * Scrubs any residual backend/cached technical stack names from user-facing labels.
  */
-export const CURRENT_APP_VERSION = 'v8.7';
+export const CURRENT_APP_VERSION = 'v8.8';
 
 export function scrollStageToTop(stageEl: HTMLElement | null): void {
   const behavior = smoothScrollBehavior();

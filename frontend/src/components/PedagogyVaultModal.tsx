@@ -23,6 +23,8 @@ interface PedagogyVaultModalProps {
   onApplyToLesson: (topic: PedagogyTopic) => void;
   onApplyToPpt: (topic: PedagogyTopic) => void;
   onCreateMindmap?: (topic: PedagogyTopic) => Promise<void> | void;
+  onCraftCourse?: (topic: PedagogyTopic) => void;
+  onOpenSandbox?: (topic: PedagogyTopic) => void;
 }
 
 export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
@@ -32,6 +34,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
   onApplyToLesson,
   onApplyToPpt,
   onCreateMindmap,
+  onCraftCourse,
+  onOpenSandbox,
 }) => {
   const { mounted, phase } = useAnimatedPresence(open);
   const [topics, setTopics] = useState<PedagogyTopic[]>([]);
@@ -137,24 +141,36 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
     }
   }, [activeDomObj, activeBranch, visibleBranches]);
 
+  const queryMatchedTopics = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return topics;
+    return topics.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.branch || '').toLowerCase().includes(q) ||
+        (t.domain_name || '').toLowerCase().includes(q) ||
+        t.keywords.some((k) => k.toLowerCase().includes(q)) ||
+        t.board_punchline.toLowerCase().includes(q)
+    );
+  }, [topics, query]);
+
+  const domainHitCounts = useMemo(() => {
+    const map: Record<string, number> = { all: queryMatchedTopics.length };
+    for (const d of domains) map[d.id] = 0;
+    for (const t of queryMatchedTopics) {
+      if (t.domain_id) map[t.domain_id] = (map[t.domain_id] || 0) + 1;
+    }
+    return map;
+  }, [queryMatchedTopics, domains]);
+
   const filtered = useMemo(
     () =>
-      topics.filter((t) => {
+      queryMatchedTopics.filter((t) => {
         const matchDom = activeDomainId === 'all' || t.domain_id === activeDomainId;
         const matchBranch = activeBranch === '全部' || t.branch === activeBranch;
-        const q = query.trim().toLowerCase();
-        if (!q) return matchDom && matchBranch;
-        return (
-          matchDom &&
-          matchBranch &&
-          (t.title.toLowerCase().includes(q) ||
-            (t.branch || '').toLowerCase().includes(q) ||
-            (t.domain_name || '').toLowerCase().includes(q) ||
-            t.keywords.some((k) => k.toLowerCase().includes(q)) ||
-            t.board_punchline.toLowerCase().includes(q))
-        );
+        return matchDom && matchBranch;
       }),
-    [topics, activeDomainId, activeBranch, query]
+    [queryMatchedTopics, activeDomainId, activeBranch]
   );
 
   useEffect(() => {
@@ -271,7 +287,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                   setActiveBranch('全部');
                 }}
               >
-                全科总览 ({topics.length})
+                全科总览 ({domainHitCounts.all})
               </button>
               {domains.map((d) => (
                 <button
@@ -281,13 +297,13 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                   data-dom-tab={d.id}
                   aria-selected={activeDomainId === d.id}
                   tabIndex={activeDomainId === d.id ? 0 : -1}
-                  className={`btn btn-sm ${activeDomainId === d.id ? 'btn-primary' : 'btn-surface'}`}
+                  className={`btn btn-sm tabular-nums ${activeDomainId === d.id ? 'btn-primary' : 'btn-surface'}`}
                   onClick={() => {
                     setActiveDomainId(d.id);
                     setActiveBranch('全部');
                   }}
                 >
-                  {d.short_name}
+                  {query.trim() ? `${d.short_name} (${domainHitCounts[d.id] || 0})` : d.short_name}
                 </button>
               ))}
             </div>
@@ -389,7 +405,7 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                   }}
                 >
                   <div style={{ fontWeight: 600, fontSize: 12.5, lineHeight: 1.4, textAlign: 'left' }}>
-                    <MathText inline text={t.title} />
+                    <MathText inline text={t.title} highlightQuery={query} />
                   </div>
                   <div style={{ fontSize: 11, opacity: 0.78 }}>
                     {t.domain_name || t.subject} · {t.branch || t.grade_level}
@@ -466,6 +482,36 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                       >
                         <IconMindMap size={14} color="var(--accent)" />{' '}
                         {creatingMapId === selected.id ? '生成导图中…' : '生成导图'}
+                      </button>
+                    )}
+                    {selected.sandbox_preset && onOpenSandbox && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={Boolean(creatingMapId)}
+                        data-testid="pedagogy-open-sandbox-btn"
+                        onClick={() => {
+                          suppressReturnFocusRef.current = true;
+                          onOpenSandbox(selected);
+                          onClose();
+                        }}
+                      >
+                        📐 交互画板
+                      </button>
+                    )}
+                    {onCraftCourse && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={Boolean(creatingMapId)}
+                        data-testid="pedagogy-craft-course-btn"
+                        onClick={() => {
+                          suppressReturnFocusRef.current = true;
+                          onCraftCourse(selected);
+                          onClose();
+                        }}
+                      >
+                        ✨ 打造课程
                       </button>
                     )}
                     <button

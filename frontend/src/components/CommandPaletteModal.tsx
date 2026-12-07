@@ -139,6 +139,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenInsights,
 }) => {
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<'all' | 'cmd' | 'course' | 'topic' | 'art' | 'doc' | 'thread' | 'error'>('all');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const { mounted, phase } = useAnimatedPresence(open);
   const resolvedTheme = useResolvedTheme();
@@ -147,6 +148,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const [errorItems, setErrorItems] = useState<ErrorBookEntry[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const itemRefs = useRef<Record<number, HTMLElement | null>>({});
+  const scopeBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const artifactLinkRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
   const inputRef = useRef<HTMLInputElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -185,6 +187,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setQuery('');
+    setScope('all');
     setActiveIndex(0);
     setShowShortcuts(Boolean(initialShowShortcuts || shortcutsNonce > 0));
     apiJson<{ topics: PedagogyTopic[] }>('/api/pedagogy/topics')
@@ -232,7 +235,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const q = query.trim().toLowerCase();
 
-  const matchedCmds = useMemo(
+  const rawCmds = useMemo(
     () =>
       WORKBENCH_COMMANDS.filter(
         (c) => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)
@@ -240,7 +243,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [q]
   );
 
-  const matchedCourseItems = useMemo<CourseLectureMatch[]>(() => {
+  const rawCourseItems = useMemo<CourseLectureMatch[]>(() => {
     const out: CourseLectureMatch[] = [];
     for (const c of courses) {
       const courseMatches =
@@ -302,7 +305,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return out;
   }, [courses, q]);
 
-  const matchedTopics = useMemo(
+  const rawTopics = useMemo(
     () =>
       topics
         .filter(
@@ -318,7 +321,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [topics, q]
   );
 
-  const matchedDocs = useMemo(
+  const rawDocs = useMemo(
     () =>
       docs
         .filter((d) => !q || d.title.toLowerCase().includes(q) || d.filename.toLowerCase().includes(q))
@@ -326,7 +329,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [docs, q]
   );
 
-  const matchedThreads = useMemo(
+  const rawThreads = useMemo(
     () =>
       threads
         .filter(
@@ -339,7 +342,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [threads, q]
   );
 
-  const matchedArts = useMemo(
+  const rawArts = useMemo(
     () =>
       artifacts
         .filter((a) => !q || a.title.toLowerCase().includes(q) || a.filename.toLowerCase().includes(q))
@@ -347,7 +350,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     [artifacts, q]
   );
 
-  const matchedErrors = useMemo(
+  const rawErrors = useMemo(
     () =>
       errorItems
         .filter(
@@ -361,6 +364,37 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         .slice(0, q ? 4 : 2),
     [errorItems, q]
   );
+
+  const availableScopes = useMemo(() => {
+    const rawTotal =
+      rawCmds.length +
+      rawCourseItems.length +
+      rawTopics.length +
+      rawArts.length +
+      rawDocs.length +
+      (onOpenThread ? rawThreads.length : 0) +
+      rawErrors.length;
+    const list: { id: 'all' | 'cmd' | 'course' | 'topic' | 'art' | 'doc' | 'thread' | 'error'; label: string; count: number }[] = [
+      { id: 'all', label: '全部', count: rawTotal },
+    ];
+    if (rawCmds.length > 0) list.push({ id: 'cmd', label: '功能', count: rawCmds.length });
+    if (rawCourseItems.length > 0) list.push({ id: 'course', label: '课程', count: rawCourseItems.length });
+    if (rawTopics.length > 0) list.push({ id: 'topic', label: '专题', count: rawTopics.length });
+    if (rawArts.length > 0) list.push({ id: 'art', label: '文件', count: rawArts.length });
+    if (rawDocs.length > 0) list.push({ id: 'doc', label: '讲义', count: rawDocs.length });
+    if (onOpenThread && rawThreads.length > 0) list.push({ id: 'thread', label: '对话', count: rawThreads.length });
+    if (rawErrors.length > 0) list.push({ id: 'error', label: '错题', count: rawErrors.length });
+    return list;
+  }, [rawCmds.length, rawCourseItems.length, rawTopics.length, rawArts.length, rawDocs.length, rawThreads.length, rawErrors.length, onOpenThread]);
+
+  const effectiveScope = availableScopes.some((s) => s.id === scope) ? scope : 'all';
+  const matchedCmds = effectiveScope === 'all' || effectiveScope === 'cmd' ? rawCmds : [];
+  const matchedCourseItems = effectiveScope === 'all' || effectiveScope === 'course' ? rawCourseItems : [];
+  const matchedTopics = effectiveScope === 'all' || effectiveScope === 'topic' ? rawTopics : [];
+  const matchedDocs = effectiveScope === 'all' || effectiveScope === 'doc' ? rawDocs : [];
+  const matchedThreads = effectiveScope === 'all' || effectiveScope === 'thread' ? rawThreads : [];
+  const matchedArts = effectiveScope === 'all' || effectiveScope === 'art' ? rawArts : [];
+  const matchedErrors = effectiveScope === 'all' || effectiveScope === 'error' ? rawErrors : [];
 
   const executeCmd = useCallback(
     (cmd: WorkbenchCmdItem) => {
@@ -548,6 +582,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
       return;
     }
+    if (e.key === 'Tab' && availableScopes.length > 1) {
+      e.preventDefault();
+      const curIdx = Math.max(0, availableScopes.findIndex((s) => s.id === effectiveScope));
+      const nextIdx = (curIdx + (e.shiftKey ? availableScopes.length - 1 : 1)) % availableScopes.length;
+      setScope(availableScopes[nextIdx].id);
+      setActiveIndex(0);
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (totalCount > 0) {
@@ -630,6 +672,62 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             <IconCloseX size={16} />
           </button>
         </div>
+
+        {!showShortcuts && availableScopes.length > 1 && (
+          <div
+            role="tablist"
+            aria-label="全局搜索分类筛选"
+            data-testid="cmdk-scope-bar"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+              e.preventDefault();
+              const curIdx = Math.max(0, availableScopes.findIndex((s) => s.id === effectiveScope));
+              const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : availableScopes.length - 1)) % availableScopes.length;
+              const nextSc = availableScopes[nextIdx];
+              setScope(nextSc.id);
+              setActiveIndex(0);
+              window.requestAnimationFrame(() => scopeBtnRefs.current[nextSc.id]?.focus());
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 14px',
+              borderBottom: '1px solid var(--border-hairline)',
+              overflowX: 'auto',
+              background: 'var(--bg-subtle)',
+            }}
+          >
+            {availableScopes.map((sc) => {
+              const isAct = effectiveScope === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  ref={(el) => {
+                    scopeBtnRefs.current[sc.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={isAct}
+                  tabIndex={isAct ? 0 : -1}
+                  className={`hk-chip-btn tabular-nums ${isAct ? 'active' : ''}`}
+                  style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                  onClick={() => {
+                    setScope(sc.id);
+                    setActiveIndex(0);
+                    inputRef.current?.focus();
+                  }}
+                  data-testid={`cmdk-scope-${sc.id}`}
+                >
+                  {sc.label} ({sc.count})
+                </button>
+              );
+            })}
+            <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--ink-faint)', whiteSpace: 'nowrap' }}>
+              Tab 切换分类
+            </span>
+          </div>
+        )}
 
         <div style={{ position: 'relative' }}>
           {showShortcuts ? (
@@ -741,8 +839,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         <span className="spine-item-left">
                           <IconLessonDoc size={14} color="var(--accent)" />
                           <span>
-                            <strong style={{ fontSize: 13 }}>{cmd.label}</strong>
-                            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginLeft: 8 }}>{cmd.sub}</span>
+                            <strong style={{ fontSize: 13 }}>
+                              <MathText inline text={cmd.label} highlightQuery={query} />
+                            </strong>
+                            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginLeft: 8 }}>
+                              <MathText inline text={cmd.sub} highlightQuery={query} />
+                            </span>
                           </span>
                         </span>
                       </button>
@@ -788,7 +890,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       >
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {ci.title}
+                            <MathText inline text={ci.title} highlightQuery={query} />
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{ci.sub}</div>
                         </div>
@@ -841,7 +943,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
                             <IconCompassBook size={13} color="var(--accent)" />
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              <MathText inline text={t.title} />
+                              <MathText inline text={t.title} highlightQuery={query} />
                             </span>
                           </div>
                           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
@@ -929,7 +1031,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                             onOpenArtifact(a);
                           }}
                         >
-                          {a.title}
+                          <MathText inline text={a.title} highlightQuery={query} />
                         </span>
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                           {onOpenArtifact && (
@@ -1005,7 +1107,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           }}
                         >
                           <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {doc.title}
+                            <MathText inline text={doc.title} highlightQuery={query} />
                           </div>
                           <div className="tabular-nums" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
                             {doc.chunk_count} 个章节段落 · {doc.char_count} 字
@@ -1088,7 +1190,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         }}
                       >
                         <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {th.title}
+                          <MathText inline text={th.title} highlightQuery={query} />
                         </span>
                         <span className="badge badge-neutral" style={{ flexShrink: 0 }}>
                           继续对话 →
@@ -1145,7 +1247,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       >
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            <MathText inline text={err.question_text} />
+                            <MathText inline text={err.question_text} highlightQuery={query} />
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
                             {err.subject} · {err.topic_tag}

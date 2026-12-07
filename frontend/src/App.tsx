@@ -11,6 +11,7 @@ import {
   LLMStatusSummary,
   MindMapRecord,
   PedagogyTopic,
+  SandboxPresetConfig,
   SourceDocMeta,
   TeachTab,
   TeachingTransferPayload,
@@ -152,6 +153,7 @@ export const App: React.FC = () => {
   const [externalCraftDraft, setExternalCraftDraft] = useState<string | null>(null);
   const [externalInstantPrompt, setExternalInstantPrompt] = useState<string | null>(null);
   const [externalInstantAutoRun, setExternalInstantAutoRun] = useState<boolean>(false);
+  const [externalSandboxPreset, setExternalSandboxPreset] = useState<SandboxPresetConfig | null>(null);
   const [restoringDeepRoute, setRestoringDeepRoute] = useState<boolean>(Boolean(initialHash.courseId));
 
   // Specialist cross-open parameters
@@ -737,6 +739,8 @@ export const App: React.FC = () => {
             backLabel={
               prevRoute === 'course_space' || prevRoute === 'courses'
                 ? '返回课程'
+                : prevRoute === 'whiteboard'
+                ? '返回白板课堂'
                 : prevRoute === 'calendar'
                 ? '返回学习动态'
                 : prevRoute === 'kb'
@@ -745,6 +749,20 @@ export const App: React.FC = () => {
                 ? '返回历史记录'
                 : prevRoute === 'marketplace'
                 ? '返回课程集市'
+                : prevRoute === 'cheatsheet'
+                ? '返回速查表'
+                : prevRoute === 'tool_exam'
+                ? '返回试卷组卷'
+                : prevRoute === 'tool_lesson'
+                ? '返回教案设计'
+                : prevRoute === 'tool_ppt'
+                ? '返回课件制作'
+                : prevRoute === 'tool_analytics'
+                ? '返回成绩分析'
+                : prevRoute === 'tool_mindmap'
+                ? '返回结构导图'
+                : prevRoute === 'tool_tutor'
+                ? '返回题目答疑'
                 : '返回首页'
             }
             onBackFromTool={() => navigateTo(prevRoute === route ? 'home' : prevRoute)}
@@ -777,6 +795,8 @@ export const App: React.FC = () => {
                 setExternalInstantPrompt(null);
                 setExternalInstantAutoRun(false);
               }}
+              externalSandboxPreset={externalSandboxPreset}
+              onConsumeSandboxPreset={() => setExternalSandboxPreset(null)}
               onSelectThread={setActiveThreadId}
               onCourseCrafted={async (course) => {
                 await refreshCourses();
@@ -1147,7 +1167,7 @@ export const App: React.FC = () => {
               <TutorWorkspace
                 activeSubTab={tutorTab}
                 onChangeSubTab={setTutorTab}
-                onArtifactsChanged={refreshSystemAndArtifacts}
+                onArtifactsChanged={refreshStudioAndCourses}
                 onSolutionReady={() => {}}
                 onTransferToTeach={handleTransferToTeach}
                 externalPrompt={externalTutorPrompt}
@@ -1219,6 +1239,18 @@ export const App: React.FC = () => {
                 onConsumeExternalExam={() => setExternalExamId(null)}
                 onArtifactsChanged={refreshStudioAndCourses}
                 onOpenLinkedItem={handleOpenLinkedItem}
+                onOpenErrorBook={() => {
+                  setTutorTab('errorbook');
+                  setExternalErrorId(null);
+                  setPrevRoute('tool_exam');
+                  setRoute('tool_tutor');
+                }}
+                onAskTutorQuestion={(subj, grade, prompt) => {
+                  setExternalTutorPrompt({ subject: subj, grade, question: prompt });
+                  setTutorTab('solve');
+                  setPrevRoute('tool_exam');
+                  setRoute('tool_tutor');
+                }}
                 onExportExamToPpt={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
                 }
@@ -1262,7 +1294,7 @@ export const App: React.FC = () => {
               <div className="hk-page-wrap">
                 <MindMapDrawioWorkbench
                   externalMap={externalMindmap}
-                  onArtifactsChanged={refreshSystemAndArtifacts}
+                  onArtifactsChanged={refreshStudioAndCourses}
                   onTransferToTeach={(targetTab, mapTitle, material, meta) => {
                     setPrevRoute('tool_mindmap');
                     handleTransferToTeach({
@@ -1338,6 +1370,23 @@ export const App: React.FC = () => {
           setExternalMindmap(res.mindmap);
           navigateTo('tool_mindmap');
           refreshSystemAndArtifacts();
+        }}
+        onCraftCourse={(topic) => {
+          setHomeTab('craft');
+          setActiveThreadId(null);
+          setExternalCraftDraft(
+            `请围绕《${topic.title.split('：')[0]}》（${topic.subject} · ${topic.grade_level}）打造一门结构化互动白板课程，融合直观视角“${topic.intuition_models[0]?.name || '几何与生活类比'}”与典型易错反例`
+          );
+          setPedagogyOpen(false);
+          navigateTo('home');
+        }}
+        onOpenSandbox={(topic) => {
+          if (!topic.sandbox_preset) return;
+          setHomeTab('instant');
+          setActiveThreadId(null);
+          setExternalSandboxPreset(topic.sandbox_preset);
+          setPedagogyOpen(false);
+          navigateTo('home');
         }}
         onApplyToTutor={(topic) => {
           setExternalTutorPrompt({
