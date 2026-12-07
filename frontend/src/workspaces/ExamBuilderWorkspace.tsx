@@ -1498,6 +1498,29 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             </article>
           )}
 
+          {!activeExam && !loadingExams && !isStreaming && (
+            <div className="paper-folio hk-stage-swap" style={{ textAlign: 'center', padding: '56px 24px' }} data-testid="exam-empty-state">
+              <div className="serif-heading" style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 8 }}>
+                当前暂无定制试卷
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', maxWidth: 440, margin: '0 auto 18px', lineHeight: 1.65 }}>
+                在左侧设定考查知识点、题量与时长，即可生成含双向细目表、学生练习卷、教师解析卷与在线作答批改的完整套卷。
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setMobilePane('input');
+                  window.requestAnimationFrame(() => {
+                    document.querySelector<HTMLElement>('.pane-intent input, .pane-intent textarea')?.focus();
+                  });
+                }}
+              >
+                开始新建组卷
+              </button>
+            </div>
+          )}
+
           {activeExam && (
             <>
               <div className="folio-strip no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>

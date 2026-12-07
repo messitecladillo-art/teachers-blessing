@@ -846,6 +846,8 @@ export interface MarketplaceCourse {
   size?: 'hero' | 'medium' | 'square' | 'card';
   topic_id?: string;
   mode?: 'self_study' | 'teaching';
+  syllabus_preview?: string[];
+  keywords?: string[];
 }
 
 export interface CalendarTaskItem {

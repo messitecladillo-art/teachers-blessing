@@ -227,3 +227,34 @@ async def teacher_sign_off_report(report_id: str, req: TeacherReviewReq) -> dict
         )
     log_telemetry("analytics", "teacher_review", verified_ok=True, human_edited=True)
     return {"ok": True, "artifact": art, "teacher_reviewed": req.teacher_reviewed}
+
+
+def _delete_analytics_report_row(report_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT id, artifact_id FROM analytics_reports WHERE id = ?", (report_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="学情报告不存在")
+        art_ids = {str(row["artifact_id"])} if row["artifact_id"] else set()
+        for a_row in conn.execute("SELECT id, meta_json FROM artifacts WHERE module = 'analytics'").fetchall():
+            try:
+                meta = json.loads(a_row["meta_json"] or "{}")
+                if meta.get("report_id") == report_id:
+                    art_ids.add(str(a_row["id"]))
+            except Exception:
+                pass
+        conn.execute("DELETE FROM analytics_reports WHERE id = ?", (report_id,))
+        for aid in art_ids:
+            conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
+    log_telemetry("analytics", "delete_report", verified_ok=True, meta={"report_id": report_id})
+    return {"ok": True, "deleted_id": report_id, "deleted_artifacts": list(art_ids)}
+
+
+@router.delete("/reports/{report_id}")
+async def delete_analytics_report_by_reports_path(report_id: str) -> dict[str, Any]:
+    return _delete_analytics_report_row(report_id)
+
+
+@router.delete("/{report_id}")
+async def delete_analytics_report_direct(report_id: str) -> dict[str, Any]:
+    return _delete_analytics_report_row(report_id)
+

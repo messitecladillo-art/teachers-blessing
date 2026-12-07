@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 手机与平板窄屏全工坊吸顶双栏切换、教案/课件资料拖入与语音领读</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程空间掌握度一键撤回、整卡直进课堂、集市大纲预览与行内改名</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              教案、课件、组卷与学情四大工坊全面适配窄屏与移动端吸顶双栏切换，支持未保存提示点与跨设备平滑回顶；教案与课件支持直接拖入参考文件，教案板书与学科速查表新增一键语音领读串讲。
+              课程空间支持掌握度切换即时撤回、讲次整卡点击直进白板、底部上下单元衔接、参考资料左右翻篇与随堂错题一键追问；我的课程支持行内重命名与快捷新建，课程集市未加入前即可预览完整单元大纲并支持弹窗左右连续浏览。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 互动白板公式快捷插入、随堂测验错因一键追问与对话智能回底</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 历史归档全品类原子清理、知识库多文档连传与速查表所见即所得多栏打印</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              白板编辑器提供分式、根号、求和、积分等零门槛快捷插入与卡片实时预览；随堂检验答错可一键追问错因或直达错题本；课堂互动支持自适应多行输入、气泡重编辑与向上翻阅不打断的查看最新回复胶囊。
+              历史页新增教案与课件细分筛选，教案、课件、试卷与学情报告均支持二次确认清理并同步更新文件库；知识库支持多份资料连续导入与一键转课程；学科速查表支持 1 / 2 / 3 栏所见即所得打印及 Markdown 导出。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 错题本原解析折叠与同类题直练、分步推导逐条朗读追问、学情柱形分层组卷</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 学习日历 7 日计划原地展开、薄弱点快捷排期与侧栏收起无障碍焦点保护</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              错题本支持原地展开原解析、回看课堂板书、练同类题及笔记公式预览；分步推导支持逐条语音朗读与定向追问；成绩诊断看板支持点击分数段柱形直接生成基础保底卷或拔高拓展卷、薄弱优先排序与复核勾选即时保存。
+              学习日历支持原地展开 7 日复习每日安排、自动带入薄弱专题快捷标签与已完成任务全量回顾；桌面侧栏收起时彻底隔离隐藏焦点并在顶栏保留「继续课堂」直达胶囊，每日签到新增积分上浮反馈。
             </div>
           </div>
 

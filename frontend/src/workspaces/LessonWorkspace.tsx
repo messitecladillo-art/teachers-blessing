@@ -833,6 +833,29 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             </article>
           )}
 
+          {!draft && !loadingLessons && !isStreaming && (
+            <div className="paper-folio hk-stage-swap" style={{ textAlign: 'center', padding: '56px 24px' }} data-testid="lesson-empty-state">
+              <div className="serif-heading" style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 8 }}>
+                当前暂无教案文稿
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', maxWidth: 440, margin: '0 auto 18px', lineHeight: 1.65 }}>
+                在左侧填写课题名称、学科与课型，即可生成含教学目标、逐环节师生互动、板书布局与分层作业的标准教案。
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setMobilePane('input');
+                  window.requestAnimationFrame(() => {
+                    document.querySelector<HTMLElement>('.pane-intent input, .pane-intent textarea')?.focus();
+                  });
+                }}
+              >
+                开始新建教案
+              </button>
+            </div>
+          )}
+
           {draft && activeLesson && (
             <>
               <div className="folio-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>

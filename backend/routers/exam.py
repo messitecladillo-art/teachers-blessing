@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import sympy as sp
 
-from core.database import get_conn, log_telemetry, new_id, upsert_artifact
+from core.database import get_conn, log_telemetry, new_id, unlink_course_companion, upsert_artifact
 from core.llm_gateway import call_llm_json, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.analytics_engine import compute_deterministic_analytics, desensitize_csv_text
@@ -933,3 +933,34 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             "coach_summary": coach_summary,
         },
     }
+
+
+@router.delete("/{exam_id}")
+async def delete_exam_record(exam_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, student_artifact_id, teacher_artifact_id FROM exams WHERE id = ?",
+            (exam_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="试卷不存在")
+        art_ids = {
+            str(aid)
+            for aid in (row["student_artifact_id"], row["teacher_artifact_id"])
+            if aid
+        }
+        for a_row in conn.execute("SELECT id, meta_json FROM artifacts WHERE module = 'exam'").fetchall():
+            try:
+                meta = json.loads(a_row["meta_json"] or "{}")
+                if meta.get("exam_id") == exam_id:
+                    art_ids.add(str(a_row["id"]))
+            except Exception:
+                pass
+        conn.execute("DELETE FROM exam_submissions WHERE exam_id = ?", (exam_id,))
+        conn.execute("DELETE FROM exams WHERE id = ?", (exam_id,))
+        for aid in art_ids:
+            conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
+        unlink_course_companion(conn, "exam_id", exam_id)
+    log_telemetry("exam", "delete", verified_ok=True, meta={"exam_id": exam_id})
+    return {"ok": True, "deleted_id": exam_id, "deleted_artifacts": list(art_ids)}
+

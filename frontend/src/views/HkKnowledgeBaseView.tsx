@@ -173,6 +173,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   const [loadingChunks, setLoadingChunks] = useState(false);
   const [chunksError, setChunksError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState('');
+  const [lastUploadedDoc, setLastUploadedDoc] = useState<SourceDocMeta | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -260,18 +262,34 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         } else {
           closeActiveDoc();
         }
+        return;
+      }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && docs.length > 1 && !loadingChunks) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() || '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+        const curIdx = docs.findIndex((d) => d.id === activeDoc.id);
+        if (curIdx === -1) return;
+        const nextDoc = e.key === 'ArrowLeft' ? docs[curIdx - 1] : docs[curIdx + 1];
+        if (nextDoc) {
+          e.preventDefault();
+          void handleInspectDoc(nextDoc);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeDoc, chunkFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc, chunkFilter, docs, loadingChunks]);
 
-  const loadDocs = async () => {
+  const loadDocs = async (): Promise<SourceDocMeta[]> => {
     try {
       const res = await apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list');
-      setDocs(res.documents || []);
+      const list = res.documents || [];
+      setDocs(list);
+      return list;
     } catch {
-      /* ignore */
+      return [];
     } finally {
       setDocsLoaded(true);
     }
@@ -298,6 +316,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     try {
       await apiJson(`/api/sources/${docId}`, { method: 'DELETE' });
       if (activeDoc?.id === docId) closeActiveDoc();
+      if (lastUploadedDoc?.id === docId) setLastUploadedDoc(null);
       setHits((prev) => prev.filter((h) => h.doc_id !== docId));
       setConfirmDeleteId(null);
       await loadDocs();
@@ -403,25 +422,45 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     void handleInspectDoc(parentDoc, hit.id);
   };
 
-  const uploadFileObject = async (f: File) => {
+  const uploadFilesBatch = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (!arr.length || uploading) return;
     setUploading(true);
     setErrorMsg('');
+    let latestSourceId = '';
+    let latestName = '';
+    let totalChunks = 0;
+    let successCount = 0;
     try {
-      const up = await uploadSourceFile(f);
-      await loadDocs();
-      pushKbNotice(`✓ 已收录《${up.filename}》，自动切分为 ${up.chunk_count} 个章节段落`);
+      for (let i = 0; i < arr.length; i++) {
+        setUploadProgressText(arr.length > 1 ? `正在解析第 ${i + 1} / ${arr.length} 份…` : '正在解析…');
+        const up = await uploadSourceFile(arr[i]);
+        latestSourceId = up.source_id;
+        latestName = up.filename;
+        totalChunks += Number(up.chunk_count || 0);
+        successCount += 1;
+      }
+      const freshDocs = await loadDocs();
+      const matched = freshDocs.find((d) => d.id === latestSourceId) || freshDocs[0] || null;
+      setLastUploadedDoc(matched);
+      if (successCount > 1) {
+        pushKbNotice(`✓ 已连续收录 ${successCount} 份讲义资料，共切分为 ${totalChunks} 个章节段落`);
+      } else if (latestName) {
+        pushKbNotice(`✓ 已收录《${latestName}》，自动切分为 ${totalChunks} 个章节段落`);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '文件上传解析失败，请检查文档格式后重试');
     } finally {
       setUploading(false);
+      setUploadProgressText('');
     }
   };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
+    const picked = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!f) return;
-    await uploadFileObject(f);
+    if (!picked.length) return;
+    await uploadFilesBatch(picked);
   };
 
   return (
@@ -443,8 +482,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         setIsDragOver(false);
         if (!hasFiles) return;
         e.preventDefault();
-        const f = e.dataTransfer.files?.[0];
-        if (f && !uploading) void uploadFileObject(f);
+        if (e.dataTransfer.files?.length && !uploading) void uploadFilesBatch(e.dataTransfer.files);
       }}
       style={
         isDragOver
@@ -461,6 +499,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       <input
         ref={fileRef}
         type="file"
+        multiple
         accept=".pdf,.docx,.pptx,.xlsx,.md,.txt,.csv,.tex,.html,.zip"
         style={{ display: 'none' }}
         onChange={handleUpload}
@@ -474,7 +513,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         </div>
 
         <button type="button" className="btn btn-primary btn-sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
-          {uploading ? '正在解析…' : '+ 上传新资料'}
+          {uploading ? uploadProgressText || '正在解析…' : '+ 上传新资料'}
         </button>
       </div>
 
@@ -493,6 +532,51 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
       {kbNotice && (
         <div className="callout-verified hk-stage-swap" style={{ marginBottom: 18, fontSize: 13 }} data-testid="kb-notice-banner">
           {kbNotice}
+        </div>
+      )}
+
+      {lastUploadedDoc && (
+        <div
+          className="callout-pedagogy hk-stage-swap"
+          data-testid="kb-post-upload-banner"
+          style={{
+            marginBottom: 18,
+            fontSize: 13,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+          }}
+        >
+          <span>
+            最新导入讲义：<strong>《{lastUploadedDoc.title}》</strong>（共 {lastUploadedDoc.chunk_count} 个章节段落）
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onBuildCourseFromDoc(lastUploadedDoc)}
+              data-testid="kb-post-upload-build-course"
+            >
+              立即用它打造课程 →
+            </button>
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              onClick={() => void handleInspectDoc(lastUploadedDoc)}
+            >
+              查看章节
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label="关闭导入提示"
+              onClick={() => setLastUploadedDoc(null)}
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -609,12 +693,27 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
           <div
             key={d.id}
             className="paper-folio"
+            role="button"
+            tabIndex={0}
+            aria-label={`查看《${d.title}》章节`}
+            onClick={(e) => {
+              if ((e.target as HTMLElement | null)?.closest('button, a, .hk-inline-confirm')) return;
+              void handleInspectDoc(d);
+            }}
+            onKeyDown={(e) => {
+              if ((e.target as HTMLElement | null)?.closest('button, a, .hk-inline-confirm')) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                void handleInspectDoc(d);
+              }
+            }}
             style={{
               padding: '18px 20px',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
               gap: 12,
+              cursor: 'pointer',
               borderColor: docHitCount > 0 ? 'var(--accent)' : undefined,
               boxShadow: docHitCount > 0 ? '0 0 0 1px var(--accent-soft)' : undefined,
               transition: 'border-color 180ms var(--ease-out-expo), box-shadow 180ms var(--ease-out-expo)',

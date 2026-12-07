@@ -923,6 +923,29 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
             </div>
           )}
 
+          {!activeReport && !loadingReports && !isStreaming && (
+            <div className="paper-folio hk-stage-swap" style={{ textAlign: 'center', padding: '56px 24px' }} data-testid="analytics-empty-state">
+              <div className="serif-heading" style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 8 }}>
+                当前暂无学情诊断档案
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', maxWidth: 440, margin: '0 auto 18px', lineHeight: 1.65 }}>
+                在左侧导入班级成绩表或载入示范数据集，即可自动完成脱敏统计、得分分布画像与分层讲评建议。
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setMobilePane('input');
+                  window.requestAnimationFrame(() => {
+                    document.querySelector<HTMLElement>('.pane-intent input, .pane-intent textarea')?.focus();
+                  });
+                }}
+              >
+                导入成绩开始诊断
+              </button>
+            </div>
+          )}
+
           {activeReport && (
             <div
               key={activeReport.id}

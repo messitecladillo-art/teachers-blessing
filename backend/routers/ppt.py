@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core.database import get_conn, log_telemetry, new_id, upsert_artifact
+from core.database import get_conn, log_telemetry, new_id, unlink_course_companion, upsert_artifact
 from core.llm_gateway import call_llm_json, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
 from engines.ppt_bridge import (
@@ -545,3 +545,33 @@ async def narrate_deck(deck_id: str, req: NarrateReq) -> dict[str, Any]:
         )
     log_telemetry("ppt", "tts_narrate", verified_ok=True)
     return {"ok": True, "audio_artifact": art}
+
+
+@router.delete("/decks/{deck_id}")
+async def delete_ppt_deck(deck_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, pptx_artifact_id, audio_artifact_id FROM ppt_decks WHERE id = ?",
+            (deck_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="课件不存在")
+        art_ids = {
+            str(aid)
+            for aid in (row["pptx_artifact_id"], row["audio_artifact_id"])
+            if aid
+        }
+        for a_row in conn.execute("SELECT id, meta_json FROM artifacts WHERE module = 'ppt'").fetchall():
+            try:
+                meta = json.loads(a_row["meta_json"] or "{}")
+                if meta.get("deck_id") == deck_id:
+                    art_ids.add(str(a_row["id"]))
+            except Exception:
+                pass
+        conn.execute("DELETE FROM ppt_decks WHERE id = ?", (deck_id,))
+        for aid in art_ids:
+            conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
+        unlink_course_companion(conn, "deck_id", deck_id)
+    log_telemetry("ppt", "delete_deck", verified_ok=True, meta={"deck_id": deck_id})
+    return {"ok": True, "deleted_id": deck_id, "deleted_artifacts": list(art_ids)}
+

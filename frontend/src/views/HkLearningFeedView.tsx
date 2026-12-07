@@ -44,11 +44,14 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [savingTaskEdit, setSavingTaskEdit] = useState(false);
   const [rollingOver, setRollingOver] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [planDetailOpen, setPlanDetailOpen] = useState(false);
+  const [showAllCompleted, setShowAllCompleted] = useState(false);
   const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
   const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
   const [undoTaskInfo, setUndoTaskInfo] = useState<{ id: string; title: string } | null>(null);
   const [undoTaskSeq, setUndoTaskSeq] = useState(0);
   const [planTopic, setPlanTopic] = useState('导数单调性与含参极值');
+  const planTopicTouchedRef = useRef(false);
   const [feedNotice, setFeedNotice] = useState('');
   const [feedNoticeSeq, setFeedNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
@@ -74,7 +77,11 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
       setSelectedPlanId((prev) =>
         prev && nextPlans.some((p) => p.id === prev) ? prev : nextPlans[0]?.id || null
       );
-      setWeakTopics(mRes.weak_topics || []);
+      const loadedWeak = mRes.weak_topics || [];
+      setWeakTopics(loadedWeak);
+      if (loadedWeak.length > 0 && !planTopicTouchedRef.current) {
+        setPlanTopic(loadedWeak[0].topic_tag);
+      }
     } catch {
       /* ignore */
     }
@@ -762,30 +769,70 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                 <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>
                   累计完成 {completedTasks.length} 项学习目标
                 </div>
-                {completedTasks.slice(0, 3).map((ct) => (
-                  <button
+                {(showAllCompleted ? completedTasks : completedTasks.slice(0, 3)).map((ct) => (
+                  <div
                     key={ct.id}
-                    type="button"
-                    title={`点击跳至 ${ct.date_str} 查看或调整`}
-                    onClick={() => jumpToIsoDate(ct.date_str)}
                     style={{
-                      border: 'none',
-                      background: 'transparent',
-                      padding: '2px 4px',
-                      borderRadius: 6,
-                      fontSize: 12,
-                      color: 'var(--ink-muted)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 4,
                     }}
                   >
-                    ✓ {ct.date_str.slice(5)} {ct.title}
-                  </button>
+                    <button
+                      type="button"
+                      title={`点击跳至 ${ct.date_str} 查看或调整`}
+                      onClick={() => jumpToIsoDate(ct.date_str)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        border: 'none',
+                        background: 'transparent',
+                        padding: '2px 4px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        color: 'var(--ink-muted)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      ✓ {ct.date_str.slice(5)} {ct.title}
+                    </button>
+                    <button
+                      type="button"
+                      title="标回未完成"
+                      aria-label={`将「${ct.title}」标回未完成`}
+                      onClick={() => void toggleTaskDone(ct, true)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--ink-faint)',
+                        cursor: 'pointer',
+                        fontSize: 11.5,
+                        padding: '2px 4px',
+                        flexShrink: 0,
+                      }}
+                      data-testid={`cal-uncheck-completed-${ct.id}`}
+                    >
+                      ↶
+                    </button>
+                  </div>
                 ))}
+                {completedTasks.length > 3 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm tabular-nums"
+                    style={{ alignSelf: 'flex-start', padding: '2px 6px', fontSize: 11.5, marginTop: 2 }}
+                    onClick={() => setShowAllCompleted((v) => !v)}
+                    data-testid="cal-toggle-completed-all"
+                  >
+                    {showAllCompleted ? '收起已完成列表 ▴' : `展开全部 ${completedTasks.length} 项 ▾`}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -991,11 +1038,6 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
               className="hk-stage-swap"
               data-testid="calendar-plan-strip"
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 8,
                 padding: '8px 12px',
                 marginBottom: 12,
                 borderRadius: 12,
@@ -1004,92 +1046,205 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                 fontSize: 12,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
-                <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>当前计划：</span>
-                {plans.length > 1 ? (
-                  plans.map((p) => (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+                  <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>当前计划：</span>
+                  {plans.length > 1 ? (
+                    plans.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`hk-chip-btn ${activePlan.id === p.id ? 'active' : ''}`}
+                        style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setConfirmDeletePlanId(null);
+                          setSelectedPlanId(p.id);
+                        }}
+                        data-testid={`cal-plan-pill-${p.id}`}
+                      >
+                        {p.title}
+                      </button>
+                    ))
+                  ) : (
+                    <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{activePlan.title}</span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {(activePlan.days || []).length > 0 && (
                     <button
-                      key={p.id}
                       type="button"
-                      className={`hk-chip-btn ${activePlan.id === p.id ? 'active' : ''}`}
-                      style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
-                      onClick={() => {
-                        setConfirmDeletePlanId(null);
-                        setSelectedPlanId(p.id);
-                      }}
-                      data-testid={`cal-plan-pill-${p.id}`}
+                      className="btn btn-surface btn-sm"
+                      style={{ padding: '2px 9px', fontSize: 11.5 }}
+                      aria-expanded={planDetailOpen}
+                      onClick={() => setPlanDetailOpen((v) => !v)}
+                      data-testid="cal-toggle-plan-detail"
                     >
-                      {p.title}
+                      {planDetailOpen ? '收起每日安排 ▴' : '查看每日安排 ▾'}
                     </button>
-                  ))
-                ) : (
-                  <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{activePlan.title}</span>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                {confirmDeletePlanId === activePlan.id ? (
-                  <span className="hk-inline-confirm">
-                    <button
-                      type="button"
-                      className="btn btn-danger-soft btn-sm"
-                      style={{ padding: '2px 8px', fontSize: 11.5 }}
-                      disabled={deletingPlanId === activePlan.id}
-                      onClick={() => void handleDeleteStudyPlan(activePlan)}
-                      data-testid={`cal-confirm-delete-plan-${activePlan.id}`}
+                  )}
+                  {(activePlan.docx_artifact?.download_url || activePlan.docx_artifact?.id) && (
+                    <a
+                      href={resolveApiUrl(
+                        activePlan.docx_artifact.download_url ||
+                          `/api/artifacts/${activePlan.docx_artifact.id}/download`
+                      )}
+                      onClick={(e) =>
+                        handleSafeDownload(
+                          e,
+                          activePlan.docx_artifact?.download_url ||
+                            `/api/artifacts/${activePlan.docx_artifact?.id}/download`,
+                          activePlan.docx_artifact?.filename || `${activePlan.title}.docx`
+                        )
+                      }
+                      className="btn btn-surface btn-sm"
+                      style={{ padding: '2px 9px', fontSize: 11.5, textDecoration: 'none' }}
+                      data-testid="cal-export-plan-docx"
                     >
-                      {deletingPlanId === activePlan.id ? '移除中…' : '确认移除计划'}
-                    </button>
+                      导出计划文档
+                    </a>
+                  )}
+                  {confirmDeletePlanId === activePlan.id ? (
+                    <span className="hk-inline-confirm">
+                      <button
+                        type="button"
+                        className="btn btn-danger-soft btn-sm"
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        disabled={deletingPlanId === activePlan.id}
+                        onClick={() => void handleDeleteStudyPlan(activePlan)}
+                        data-testid={`cal-confirm-delete-plan-${activePlan.id}`}
+                      >
+                        {deletingPlanId === activePlan.id ? '移除中…' : '确认移除计划'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 6px', fontSize: 11.5 }}
+                        onClick={() => setConfirmDeletePlanId(null)}
+                      >
+                        取消
+                      </button>
+                    </span>
+                  ) : (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      style={{ padding: '2px 6px', fontSize: 11.5 }}
-                      onClick={() => setConfirmDeletePlanId(null)}
+                      style={{ padding: '2px 8px', fontSize: 11.5, color: 'var(--seal)' }}
+                      onClick={() => setConfirmDeletePlanId(activePlan.id)}
+                      data-testid={`cal-delete-plan-${activePlan.id}`}
                     >
-                      取消
+                      删除此计划
                     </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '2px 8px', fontSize: 11.5, color: 'var(--seal)' }}
-                    onClick={() => setConfirmDeletePlanId(activePlan.id)}
-                    data-testid={`cal-delete-plan-${activePlan.id}`}
+                  )}
+                </div>
+              </div>
+              <div className={`hk-accordion-wrap ${planDetailOpen ? 'open' : ''}`}>
+                <div className="hk-accordion-inner">
+                  <div
+                    style={{
+                      marginTop: 10,
+                      paddingTop: 10,
+                      borderTop: '1px solid var(--border-hairline)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                    data-testid="cal-plan-detail-panel"
                   >
-                    删除此计划
-                  </button>
-                )}
+                    {activePlan.goal && (
+                      <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginBottom: 2 }}>
+                        <strong>计划目标：</strong>{activePlan.goal}
+                      </div>
+                    )}
+                    {(activePlan.days || []).map((d) => (
+                      <div
+                        key={d.day}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '68px minmax(110px, 150px) minmax(0, 1fr)',
+                          gap: 8,
+                          padding: '5px 8px',
+                          borderRadius: 8,
+                          background: 'var(--bg-paper)',
+                          border: '1px solid var(--border-hairline)',
+                          alignItems: 'baseline',
+                        }}
+                      >
+                        <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>{d.day}</span>
+                        <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{d.focus}</span>
+                        <span style={{ color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                          {d.task}
+                          {d.checkpoint ? (
+                            <span style={{ color: 'var(--ink-muted)' }}>（验收：{d.checkpoint}）</span>
+                          ) : null}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
           {/* Quick 7-day generator bar */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-            <input
-              className="input"
-              style={{ flex: '1 1 220px', borderRadius: 999, height: 36 }}
-              placeholder="输入想安排 7 日学习计划的专题..."
-              value={planTopic}
-              onChange={(e) => setPlanTopic(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing && !creatingPlan) {
-                  void handleGeneratePlan();
-                }
-              }}
-            />
-            <button type="button" className="btn btn-primary btn-sm" disabled={creatingPlan} onClick={handleGeneratePlan}>
-              {creatingPlan ? '生成中…' : '+ 生成7日学习计划'}
-            </button>
-            {weakTopics.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-surface btn-sm"
-                disabled={remediatingKey !== null}
-                onClick={() => handleQuickRemediation()}
-                data-testid="feed-remediation-all-btn"
-              >
-                {remediatingKey === 'all' ? '组卷中…' : '薄弱点立刻强化测验'}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="input"
+                style={{ flex: '1 1 220px', borderRadius: 999, height: 36 }}
+                placeholder="输入想安排 7 日学习计划的专题..."
+                value={planTopic}
+                onChange={(e) => {
+                  planTopicTouchedRef.current = true;
+                  setPlanTopic(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !creatingPlan) {
+                    void handleGeneratePlan();
+                  }
+                }}
+              />
+              <button type="button" className="btn btn-primary btn-sm" disabled={creatingPlan} onClick={handleGeneratePlan}>
+                {creatingPlan ? '生成中…' : '+ 生成7日学习计划'}
               </button>
+              {weakTopics.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  disabled={remediatingKey !== null}
+                  onClick={() => handleQuickRemediation()}
+                  data-testid="feed-remediation-all-btn"
+                >
+                  {remediatingKey === 'all' ? '组卷中…' : '薄弱点立刻强化测验'}
+                </button>
+              )}
+            </div>
+            {weakTopics.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>薄弱点快选：</span>
+                {weakTopics.slice(0, 3).map((w, wIdx) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`hk-chip-btn ${planTopic === w.topic_tag ? 'active' : ''}`}
+                    style={{ height: 24, padding: '0 9px', fontSize: 11.5 }}
+                    onClick={() => {
+                      planTopicTouchedRef.current = true;
+                      setPlanTopic(w.topic_tag);
+                    }}
+                    data-testid={`cal-weak-chip-${wIdx}`}
+                  >
+                    {w.topic_tag}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 

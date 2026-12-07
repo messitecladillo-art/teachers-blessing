@@ -220,6 +220,29 @@ export const App: React.FC = () => {
   const hasUnseenArtifacts =
     artifactsHydratedRef.current && !vaultOpen && artifacts.length > seenArtifactCount;
 
+  const setDesktopSidebarCollapsed = useCallback((updater: boolean | ((prev: boolean) => boolean)) => {
+    setSidebarCollapsed((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next === prev) return prev;
+      if (typeof document !== 'undefined') {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (next) {
+          if (activeEl?.closest('.hk-sidebar')) {
+            activeEl.blur();
+            window.requestAnimationFrame(() => {
+              document.querySelector<HTMLButtonElement>('[data-testid="topbar-expand-sidebar-btn"]')?.focus();
+            });
+          }
+        } else if (activeEl?.getAttribute('data-testid') === 'topbar-expand-sidebar-btn') {
+          window.requestAnimationFrame(() => {
+            document.querySelector<HTMLButtonElement>('[data-testid="sidebar-collapse-btn"]')?.focus();
+          });
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const refreshCourses = useCallback(async () => {
     try {
       const res = await apiJson<{ courses: CourseRecord[]; weekly_tracker: WeeklyTracker }>('/api/courses');
@@ -243,6 +266,11 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const refreshStudioAndCourses = useCallback(() => {
+    void refreshSystemAndArtifacts();
+    void refreshCourses();
+  }, [refreshSystemAndArtifacts, refreshCourses]);
+
   useEffect(() => {
     refreshSystemAndArtifacts();
     refreshCourses();
@@ -264,7 +292,7 @@ export const App: React.FC = () => {
           if (window.innerWidth <= 900) {
             setMobileMenuOpen((v) => !v);
           } else {
-            setSidebarCollapsed((v) => !v);
+            setDesktopSidebarCollapsed((v) => !v);
           }
         }
         return;
@@ -656,7 +684,7 @@ export const App: React.FC = () => {
           mobileOpen={mobileMenuOpen}
           weeklyTracker={weeklyTracker}
           threads={threads}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          onToggleCollapse={() => setDesktopSidebarCollapsed((c) => !c)}
           onCloseMobile={() => setMobileMenuOpen(false)}
           onNavigate={(r) => {
             if (r === 'whiteboard') {
@@ -690,7 +718,9 @@ export const App: React.FC = () => {
             llmStatus={llmStatus}
             artifactCount={artifacts.length}
             hasUnseenArtifacts={hasUnseenArtifacts}
-            onExpandSidebar={() => setSidebarCollapsed(false)}
+            continueLearning={weeklyTracker?.continue_learning ?? null}
+            onExpandSidebar={() => setDesktopSidebarCollapsed(false)}
+            onOpenContinueWhiteboard={handleOpenContinueWhiteboard}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onChangeHomeTab={(tab) => {
               setHomeTab(tab);
@@ -803,6 +833,10 @@ export const App: React.FC = () => {
               }}
               onCourseDeleted={(cid) => {
                 if (activeCourse?.id === cid) setActiveCourse(null);
+                refreshCourses();
+              }}
+              onCourseUpdated={(updated) => {
+                if (activeCourse?.id === updated.id) setActiveCourse(updated);
                 refreshCourses();
               }}
             />
@@ -1054,7 +1088,7 @@ export const App: React.FC = () => {
                 if (activeCourse?.id === cid) setActiveCourse(null);
                 refreshCourses();
               }}
-              onArtifactsChanged={refreshSystemAndArtifacts}
+              onArtifactsChanged={refreshStudioAndCourses}
               onOpenCourseSpace={openCourseSpace}
               onOpenCourseWhiteboard={openWhiteboard}
               onOpenSpecialist={(specRoute, itemId, viewMode) => {
@@ -1157,7 +1191,7 @@ export const App: React.FC = () => {
                 onConsumeTransfer={() => setTransferPayload(null)}
                 externalLessonId={externalLessonId}
                 onConsumeExternalLesson={() => setExternalLessonId(null)}
-                onArtifactsChanged={refreshSystemAndArtifacts}
+                onArtifactsChanged={refreshStudioAndCourses}
                 onGeneratePptFromLesson={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
                 }
@@ -1174,7 +1208,7 @@ export const App: React.FC = () => {
                   setExternalDeckId(null);
                   setExternalDeckSlideNumber(null);
                 }}
-                onArtifactsChanged={refreshSystemAndArtifacts}
+                onArtifactsChanged={refreshStudioAndCourses}
               />
             )}
 
@@ -1183,7 +1217,7 @@ export const App: React.FC = () => {
                 externalExamId={externalExamId}
                 externalViewMode={externalExamView}
                 onConsumeExternalExam={() => setExternalExamId(null)}
-                onArtifactsChanged={refreshSystemAndArtifacts}
+                onArtifactsChanged={refreshStudioAndCourses}
                 onOpenLinkedItem={handleOpenLinkedItem}
                 onExportExamToPpt={(title, subject, grade, material, domain, branch) =>
                   handleTransferToTeach({ title, subject, grade_level: grade, domain, branch, context_summary: material, target_tab: 'ppt' })
@@ -1285,6 +1319,7 @@ export const App: React.FC = () => {
       <SurveyInsightsModal
         open={insightsOpen}
         onClose={() => setInsightsOpen(false)}
+        onOpenVault={() => setVaultOpen(true)}
         onPurged={() => {
           refreshSystemAndArtifacts();
           refreshCourses();

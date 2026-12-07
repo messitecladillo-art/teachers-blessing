@@ -72,7 +72,10 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
   return (
     <>
       {mobileMounted && <div className={`hk-mobile-overlay ${mobilePhase}`} onClick={onCloseMobile} />}
-      <aside className={`hk-sidebar ${collapsed ? 'collapsed' : ''} ${mobileMounted ? 'mobile-animating' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
+      <aside
+        aria-hidden={(collapsed && !mobileOpen) || undefined}
+        className={`hk-sidebar ${collapsed ? 'collapsed' : ''} ${mobileMounted ? 'mobile-animating' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
+      >
         <div>
           <div className="hk-sidebar-brand">
             <div

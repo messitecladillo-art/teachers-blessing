@@ -13,7 +13,17 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v86';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v87';
+
+function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
+  if (!fieldKey || !targetId) return;
+  for (const c of state.courses) {
+    const linked = c.linked_ids as Record<string, unknown> | undefined;
+    if (linked && linked[fieldKey] === targetId) {
+      delete linked[fieldKey];
+    }
+  }
+}
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -3749,6 +3759,18 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   // ---- Specialist Studio Read/Write Routes ----
   if (path === '/api/lesson/list' && method === 'GET') return { ok: true, lessons: cloneJson(state.lessons) } as T;
   const lesMatch = path.match(/^\/api\/lesson\/([^/]+)$/);
+  if (lesMatch && method === 'DELETE' && !['list', 'generate'].includes(lesMatch[1])) {
+    const lid = decodeURIComponent(lesMatch[1]);
+    const target = state.lessons.find((l) => l.id === lid);
+    if (!target) throw new Error('教案不存在');
+    state.lessons = state.lessons.filter((l) => l.id !== lid);
+    state.artifacts = state.artifacts.filter(
+      (a) => a.id !== target.artifact_id && (a.meta as Record<string, unknown> | undefined)?.lesson_id !== lid
+    );
+    unlinkDemoCourseCompanion(state, 'lesson_id', lid);
+    persistState();
+    return { ok: true, deleted_id: lid } as T;
+  }
   if (lesMatch && method === 'PUT' && !['list', 'generate'].includes(lesMatch[1])) {
     const lid = decodeURIComponent(lesMatch[1]);
     let les = state.lessons.find((l) => l.id === lid);
@@ -3854,6 +3876,21 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   if (path === '/api/ppt/themes') return cloneJson(snap.ppt_themes) as T;
   if (path === '/api/ppt/decks') return { ok: true, decks: cloneJson(state.ppt_decks) } as T;
   const deckGetMatch = path.match(/^\/api\/ppt\/decks\/([^/]+)$/);
+  if (deckGetMatch && method === 'DELETE') {
+    const did = decodeURIComponent(deckGetMatch[1]);
+    const target = state.ppt_decks.find((d) => d.id === did);
+    if (!target) throw new Error('课件不存在');
+    state.ppt_decks = state.ppt_decks.filter((d) => d.id !== did);
+    state.artifacts = state.artifacts.filter(
+      (a) =>
+        a.id !== target.pptx_artifact_id &&
+        a.id !== target.audio_artifact_id &&
+        (a.meta as Record<string, unknown> | undefined)?.deck_id !== did
+    );
+    unlinkDemoCourseCompanion(state, 'deck_id', did);
+    persistState();
+    return { ok: true, deleted_id: did } as T;
+  }
   if (deckGetMatch && method === 'GET') {
     const did = decodeURIComponent(deckGetMatch[1]);
     const deck = state.ppt_decks.find((d) => d.id === did) || state.ppt_decks[0] || snap.ppt_decks[0];
@@ -4065,6 +4102,22 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     } as T;
   }
   const examPutMatch = path.match(/^\/api\/exam\/([^/]+)$/);
+  if (examPutMatch && method === 'DELETE' && !['list', 'generate', 'bank'].includes(examPutMatch[1])) {
+    const eid = decodeURIComponent(examPutMatch[1]);
+    const target = state.exams.find((e) => e.id === eid);
+    if (!target) throw new Error('试卷不存在');
+    state.exams = state.exams.filter((e) => e.id !== eid);
+    state.memory.recent_submissions = (state.memory.recent_submissions || []).filter((s) => s.exam_id !== eid);
+    state.artifacts = state.artifacts.filter(
+      (a) =>
+        a.id !== target.student_artifact_id &&
+        a.id !== target.teacher_artifact_id &&
+        (a.meta as Record<string, unknown> | undefined)?.exam_id !== eid
+    );
+    unlinkDemoCourseCompanion(state, 'exam_id', eid);
+    persistState();
+    return { ok: true, deleted_id: eid } as T;
+  }
   if (examPutMatch && method === 'PUT' && !['list', 'generate', 'bank'].includes(examPutMatch[1])) {
     const eid = decodeURIComponent(examPutMatch[1]);
     let ex = state.exams.find((e) => e.id === eid);
@@ -4369,6 +4422,22 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       persistState();
     }
     return { ok: true, artifact: cloneJson(art), teacher_reviewed: Boolean(rep?.teacher_reviewed) } as T;
+  }
+  const anaDelMatch = path.match(/^\/api\/analytics\/(?:reports\/)?([^/]+)$/);
+  if (
+    anaDelMatch &&
+    method === 'DELETE' &&
+    !['reports', 'sample-csv', 'analyze', 'desensitize-preview'].includes(anaDelMatch[1])
+  ) {
+    const rid = decodeURIComponent(anaDelMatch[1]);
+    const target = state.analytics_reports.find((r) => r.id === rid);
+    if (!target) throw new Error('学情报告不存在');
+    state.analytics_reports = state.analytics_reports.filter((r) => r.id !== rid);
+    state.artifacts = state.artifacts.filter(
+      (a) => a.id !== target.artifact_id && (a.meta as Record<string, unknown> | undefined)?.report_id !== rid
+    );
+    persistState();
+    return { ok: true, deleted_id: rid } as T;
   }
 
   if (path === '/api/mindmap/list' && method === 'GET') return { ok: true, mindmaps: cloneJson(state.mindmaps) } as T;

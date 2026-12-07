@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
-import { BillingSummary, HkRoute, HomeTab, LLMStatusSummary } from '../types';
+import { BillingSummary, HkRoute, HomeTab, LLMStatusSummary, WeeklyTracker } from '../types';
 import { UI_LABELS } from '../utils/i18n';
 import { applyThemePreference, getSavedThemePreference, useAnimatedNumber, useAnimatedPresence } from '../utils/motion';
 import { HkScholarAvatar } from './HkAssets';
@@ -12,6 +12,7 @@ interface HkTopBarProps {
   llmStatus: LLMStatusSummary | null;
   artifactCount: number;
   hasUnseenArtifacts?: boolean;
+  continueLearning?: WeeklyTracker['continue_learning'];
   backLabel?: string;
   onExpandSidebar: () => void;
   onOpenMobileMenu: () => void;
@@ -21,6 +22,7 @@ interface HkTopBarProps {
   onNavigate: (route: HkRoute) => void;
   onOpenPedagogy: () => void;
   onOpenInsights: () => void;
+  onOpenContinueWhiteboard?: () => void;
   onBackFromTool?: () => void;
   onOpenCommandPalette?: () => void;
   onLlmUpdated?: (next: LLMStatusSummary) => void;
@@ -33,6 +35,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   llmStatus,
   artifactCount,
   hasUnseenArtifacts = false,
+  continueLearning = null,
   backLabel = '返回首页',
   onExpandSidebar,
   onOpenMobileMenu,
@@ -42,12 +45,16 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   onNavigate,
   onOpenPedagogy,
   onOpenInsights,
+  onOpenContinueWhiteboard,
   onBackFromTool,
   onOpenCommandPalette,
   onLlmUpdated,
 }) => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
+  const [checkinFloatDelta, setCheckinFloatDelta] = useState<number | null>(null);
+  const [checkinFloatNonce, setCheckinFloatNonce] = useState(0);
+  const prevBalanceRef = useRef<number | null>(null);
   const { mounted: avatarMenuMounted, phase: avatarMenuPhase } = useAnimatedPresence(avatarMenuOpen, 140, false);
   const avatarMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const avatarBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -69,6 +76,20 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   const isToolRoute = route.startsWith('tool_');
   const rawBalance = llmStatus?.billing?.balance ?? 360;
   const { value: animatedCredits, pulsing: creditsPulsing } = useAnimatedNumber(rawBalance, 360);
+
+  useEffect(() => {
+    if (llmStatus?.billing?.balance === undefined) return;
+    const prev = prevBalanceRef.current;
+    const cur = llmStatus.billing.balance;
+    prevBalanceRef.current = cur;
+    if (prev !== null && cur > prev) {
+      const diff = cur - prev;
+      setCheckinFloatDelta(diff);
+      setCheckinFloatNonce((n) => n + 1);
+      const timer = window.setTimeout(() => setCheckinFloatDelta(null), 1500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [llmStatus?.billing?.balance]);
 
   useEffect(() => {
     const syncFromDom = () => {
@@ -179,6 +200,21 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           </button>
         )}
 
+        {sidebarCollapsed && !isToolRoute && continueLearning && onOpenContinueWhiteboard && (
+          <button
+            type="button"
+            className="hk-pill-control hk-hide-mobile hk-stage-swap"
+            title={`继续学习：${continueLearning.course_title} · ${continueLearning.lecture_title}`}
+            onClick={onOpenContinueWhiteboard}
+            data-testid="topbar-continue-lecture-btn"
+          >
+            <span aria-hidden="true" style={{ color: 'var(--accent)', fontSize: 11 }}>▶</span>
+            <span style={{ maxWidth: 132, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              继续课堂
+            </span>
+          </button>
+        )}
+
         {isToolRoute && onBackFromTool && (
           <button type="button" className="hk-pill-control" onClick={onBackFromTool}>
             <span>←</span>
@@ -257,33 +293,44 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           </button>
         )}
 
-        <button
-          type="button"
-          className={`hk-pill-control hk-hide-mobile ${creditsPulsing ? 'hk-num-pulse' : ''}`}
-          data-testid="topbar-credits-btn"
-          title="查看会员权益与学习积分明细"
-          onClick={() => onOpenSettings('model')}
-          style={{ gap: 6 }}
-        >
-          <span aria-hidden="true" style={{ fontSize: 13 }}>💎</span>
-          <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>
-            {animatedCredits} 积分
-          </span>
-          {llmStatus?.billing?.plan_id && llmStatus.billing.plan_id !== 'free' && (
+        <div style={{ position: 'relative', display: 'inline-flex' }}>
+          <button
+            type="button"
+            className={`hk-pill-control hk-hide-mobile ${creditsPulsing ? 'hk-num-pulse' : ''}`}
+            data-testid="topbar-credits-btn"
+            title="查看会员权益与学习积分明细"
+            onClick={() => onOpenSettings('model')}
+            style={{ gap: 6 }}
+          >
+            <span aria-hidden="true" style={{ fontSize: 13 }}>💎</span>
+            <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+              {animatedCredits} 积分
+            </span>
+            {llmStatus?.billing?.plan_id && llmStatus.billing.plan_id !== 'free' && (
+              <span
+                style={{
+                  background: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                  padding: '1px 6px',
+                  borderRadius: 999,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                }}
+              >
+                {llmStatus.billing.plan_name.replace('知学', '')}
+              </span>
+            )}
+          </button>
+          {checkinFloatDelta !== null && (
             <span
-              style={{
-                background: 'var(--accent-soft)',
-                color: 'var(--accent)',
-                padding: '1px 6px',
-                borderRadius: 999,
-                fontSize: 10.5,
-                fontWeight: 700,
-              }}
+              key={checkinFloatNonce}
+              className="hk-credit-float-badge mono-num hk-hide-mobile"
+              data-testid="topbar-checkin-float-badge"
             >
-              {llmStatus.billing.plan_name.replace('知学', '')}
+              +{checkinFloatDelta}
             </span>
           )}
-        </button>
+        </div>
 
         {artifactCount > 0 && (
           <button

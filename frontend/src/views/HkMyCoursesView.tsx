@@ -14,6 +14,7 @@ interface HkMyCoursesViewProps {
   onOpenMarketplace: () => void;
   onGoCreateCourse: () => void;
   onCourseDeleted?: (courseId: string) => void;
+  onCourseUpdated?: (course: CourseRecord) => void;
 }
 
 function formatDateZh(ts: number): string {
@@ -32,6 +33,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   onOpenMarketplace,
   onGoCreateCourse,
   onCourseDeleted,
+  onCourseUpdated,
 }) => {
   const [filter, setFilter] = useState<'all' | 'in_progress' | 'completed'>('all');
   const [query, setQuery] = useState('');
@@ -40,6 +42,9 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   const { mounted: menuMounted, phase: menuPhase } = useAnimatedPresence(Boolean(menuId), 140, false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [deleteNotice, setDeleteNotice] = useState('');
   const [deleteNoticeSeq, setDeleteNoticeSeq] = useState(0);
@@ -130,35 +135,73 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
     }
   };
 
+  const handleSaveCourseRename = async (course: CourseRecord) => {
+    const nextTitle = renameDraft.trim();
+    if (!nextTitle || savingRename) return;
+    if (nextTitle === course.title) {
+      setRenamingId(null);
+      return;
+    }
+    setSavingRename(true);
+    setDeleteError('');
+    try {
+      const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: nextTitle, description: course.description }),
+      });
+      setRenamingId(null);
+      setDeleteNotice(`✓ 已将课程重命名为《${nextTitle}》`);
+      setDeleteNoticeSeq((n) => n + 1);
+      if (res.course) {
+        onCourseUpdated?.(res.course);
+      }
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : '重命名课程失败，请稍后重试');
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
+  const queryMatchedCourses = useMemo(() => {
+    const qLow = query.trim().toLowerCase();
+    if (!qLow) return courses;
+    return courses.filter((c) => `${c.title} ${c.subject} ${c.curator} ${c.description}`.toLowerCase().includes(qLow));
+  }, [courses, query]);
+
   const tabCounts = useMemo(() => {
     let inProgress = 0;
     let completed = 0;
-    for (const c of courses) {
+    for (const c of queryMatchedCourses) {
       if (c.status === 'completed' || c.progress_pct >= 100) completed += 1;
       else inProgress += 1;
     }
-    return { all: courses.length, in_progress: inProgress, completed };
-  }, [courses]);
+    return { all: queryMatchedCourses.length, in_progress: inProgress, completed };
+  }, [queryMatchedCourses]);
 
   const hasActiveFilter = filter !== 'all' || Boolean(query.trim());
 
   const visibleCourses = useMemo(() => {
-    const qLow = query.trim().toLowerCase();
-    return courses.filter((c) => {
+    return queryMatchedCourses.filter((c) => {
       const isDone = c.status === 'completed' || c.progress_pct >= 100;
       if (filter === 'in_progress' && isDone) return false;
       if (filter === 'completed' && !isDone) return false;
-      if (qLow) {
-        const hay = `${c.title} ${c.subject} ${c.curator} ${c.description}`.toLowerCase();
-        if (!hay.includes(qLow)) return false;
-      }
       return true;
     });
-  }, [courses, filter, query]);
+  }, [queryMatchedCourses, filter]);
 
   return (
     <div className="hk-page-wrap">
-      <h1 style={{ margin: '6px 0 18px', fontSize: 28, fontWeight: 700, letterSpacing: '-0.02em' }}>我的课程</h1>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, margin: '6px 0 18px' }}>
+        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: '-0.02em' }}>我的课程</h1>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={onGoCreateCourse}
+          data-testid="my-courses-create-btn"
+        >
+          + 打造新课程
+        </button>
+      </div>
 
       {/* Filter Pills + Search */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 22 }}>
@@ -303,9 +346,13 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                     className="hk-ticket-main"
                     role="button"
                     tabIndex={0}
-                    onClick={() => onOpenCourseSpace(c.id)}
+                    onClick={() => {
+                      if (renamingId === c.id) return;
+                      onOpenCourseSpace(c.id);
+                    }}
                     onKeyDown={(e) => {
-                      if ((e.target as HTMLElement | null)?.closest('[data-course-menu-root="true"]')) return;
+                      if (renamingId === c.id) return;
+                      if ((e.target as HTMLElement | null)?.closest('[data-course-menu-root="true"], [data-course-rename-root="true"]')) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         onOpenCourseSpace(c.id);
@@ -313,9 +360,55 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-                      <div style={{ minWidth: 0 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginBottom: 4 }}>课程名称</div>
-                        <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.3 }}>{c.title}</div>
+                        {renamingId === c.id ? (
+                          <div
+                            data-course-rename-root="true"
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              className="input"
+                              autoFocus
+                              value={renameDraft}
+                              style={{ height: 32, fontSize: 14, fontWeight: 700, flex: '1 1 180px' }}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  void handleSaveCourseRename(c);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setRenamingId(null);
+                                }
+                              }}
+                              data-testid={`course-rename-input-${c.id}`}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={!renameDraft.trim() || savingRename}
+                              onClick={() => void handleSaveCourseRename(c)}
+                              data-testid={`course-rename-save-${c.id}`}
+                            >
+                              {savingRename ? '保存中…' : '保存'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={savingRename}
+                              onClick={() => setRenamingId(null)}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.3 }}>{c.title}</div>
+                        )}
                       </div>
                       <div
                         style={{ position: 'relative' }}
@@ -359,6 +452,20 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                               }}
                             >
                               <span>进入课程空间</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="hk-popover-row"
+                              onClick={() => {
+                                setMenuId(null);
+                                setConfirmDeleteId(null);
+                                setRenamingId(c.id);
+                                setRenameDraft(c.title);
+                              }}
+                              data-testid={`course-menu-rename-${c.id}`}
+                            >
+                              <span>✎ 重命名课程</span>
                             </button>
                             <button
                               type="button"

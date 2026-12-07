@@ -1358,6 +1358,132 @@ def test_v85_thread_rename_and_weak_topic_dismiss() -> None:
             conn.execute("DELETE FROM learner_memory WHERE id = ?", (weak_id,))
 
 
+def test_v87_marketplace_syllabus_and_studio_record_deletes() -> None:
+    import time as _time
+    from core.database import get_conn, new_id, upsert_artifact
+
+    with TestClient(app) as client:
+        # 1. Marketplace returns syllabus_preview and keywords without jargon
+        mkt = client.get("/api/courses/marketplace").json()
+        assert mkt["ok"] is True
+        assert len(mkt["featured_bento"]) >= 6
+        assert all(len(b.get("syllabus_preview") or []) >= 2 for b in mkt["featured_bento"])
+        assert all(len(it.get("syllabus_preview") or []) >= 2 for it in mkt["items"][:10])
+        assert all(len(it.get("keywords") or []) >= 1 for it in mkt["items"][:10])
+        for entry in list(mkt["featured_bento"]) + list(mkt["items"]):
+            for field_txt in [
+                entry.get("title", ""),
+                entry.get("description", ""),
+                *(entry.get("syllabus_preview") or []),
+                *(entry.get("keywords") or []),
+            ]:
+                assert field_txt.count("$") % 2 == 0, f"Unclosed math in marketplace: {field_txt}"
+                assert "  " not in field_txt, f"Blank hole in marketplace text: {field_txt}"
+
+        # 2. Insert temporary lesson, ppt deck, exam, and analytics report + artifacts, then DELETE via API
+        now = _time.time()
+        les_id = new_id("les_tmp")
+        deck_id = new_id("deck_tmp")
+        exam_id = new_id("exam_tmp")
+        ana_id = new_id("ana_tmp")
+
+        les_art = upsert_artifact(
+            None,
+            title="临时测试教案",
+            category="docx_lesson",
+            module="lesson",
+            filename="tmp_lesson.docx",
+            file_path="tmp_lesson.docx",
+            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            size_bytes=128,
+            meta={"lesson_id": les_id},
+        )
+        deck_art = upsert_artifact(
+            None,
+            title="临时测试课件",
+            category="pptx",
+            module="ppt",
+            filename="tmp_deck.pptx",
+            file_path="tmp_deck.pptx",
+            mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            size_bytes=256,
+            meta={"deck_id": deck_id},
+        )
+        exam_art = upsert_artifact(
+            None,
+            title="临时测试试卷",
+            category="docx_exam_student",
+            module="exam",
+            filename="tmp_exam.docx",
+            file_path="tmp_exam.docx",
+            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            size_bytes=192,
+            meta={"exam_id": exam_id},
+        )
+        ana_art = upsert_artifact(
+            None,
+            title="临时测试学情报告",
+            category="docx_analytics",
+            module="analytics",
+            filename="tmp_ana.docx",
+            file_path="tmp_ana.docx",
+            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            size_bytes=160,
+            meta={"report_id": ana_id},
+        )
+
+        temp_crs_id = "crs_tmp_v87_unlink"
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO lessons (id, title, subject, grade_level, lesson_type, content_json, artifact_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (les_id, "临时教案", "高中数学", "高二年级", "45分钟新授课", "{}", les_art["id"], now, now),
+            )
+            conn.execute(
+                "INSERT INTO ppt_decks (id, title, subject, grade_level, theme_id, project_dir, slides_json, pptx_artifact_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (deck_id, "临时课件", "高中数学", "高二年级", "porcelain_daylight", "", "[]", deck_art["id"], now, now),
+            )
+            conn.execute(
+                "INSERT INTO exams (id, title, subject, grade_level, exam_json, student_artifact_id, teacher_artifact_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (exam_id, "临时试卷", "高中数学", "高二年级", '{"questions":[]}', exam_art["id"], "", now, now),
+            )
+            conn.execute(
+                "INSERT INTO analytics_reports (id, title, dataset_name, stats_json, ai_narrative_json, desensitize_summary_json, artifact_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (ana_id, "临时学情", "测试集", "{}", "{}", "{}", ana_art["id"], now, now),
+            )
+            conn.execute(
+                "INSERT INTO courses (id, title, subject, grade_level, units_json, linked_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    temp_crs_id,
+                    "临时关联课程",
+                    "高中数学",
+                    "高二年级",
+                    "[]",
+                    json.dumps({"lesson_id": les_id, "deck_id": deck_id, "exam_id": exam_id}),
+                    now,
+                    now,
+                ),
+            )
+
+        try:
+            assert client.delete(f"/api/lesson/{les_id}").status_code == 200
+            assert client.delete(f"/api/ppt/decks/{deck_id}").status_code == 200
+            assert client.delete(f"/api/exam/{exam_id}").status_code == 200
+            assert client.delete(f"/api/analytics/reports/{ana_id}").status_code == 200
+
+            art_ids_after = {a["id"] for a in client.get("/api/artifacts").json()["artifacts"]}
+            assert les_art["id"] not in art_ids_after
+            assert deck_art["id"] not in art_ids_after
+            assert exam_art["id"] not in art_ids_after
+            assert ana_art["id"] not in art_ids_after
+
+            unlinked_crs = client.get(f"/api/courses/{temp_crs_id}").json()["course"]
+            assert unlinked_crs["linked_ids"] == {}
+        finally:
+            client.delete(f"/api/courses/{temp_crs_id}")
+
+
+
+
 
 
 

@@ -67,6 +67,12 @@ FEATURED_BENTO_SPEC: list[dict[str, Any]] = [
         "description": "从几何切线直观出发，贯穿导数符号判定、含参分类讨论、极值与最值辨析及典型反例检验的完整进阶课程。",
         "visualizer_preset": "cubic",
         "topic_id": "zhihu_deriv_mono",
+        "syllabus_preview": [
+            "单元 1：切线斜率直观与导数正负判据（定义域先行规范）",
+            "单元 2：驻点、极值点与不可导尖点反例辨析",
+            "单元 3：含参函数分类讨论临界点与闭区间最值闭环",
+        ],
+        "keywords": ["导数判号", "驻点反例", "含参讨论", "极值与最值"],
     },
     {
         "market_id": "mkt_alg_group",
@@ -82,6 +88,12 @@ FEATURED_BENTO_SPEC: list[dict[str, Any]] = [
         "description": "用几何对称与陪集切分建立群论直观，梳理拉格朗日定理、正规子群与同态基本定理的证明脉络。",
         "visualizer_preset": "group_z6",
         "topic_id": "zhihu_abstract_coset",
+        "syllabus_preview": [
+            "单元 1：群公理、循环群与对称变换直观图景",
+            "单元 2：左右陪集等势切分与拉格朗日定理证明",
+            "单元 3：正规子群判据、商群良定义与同态基本定理",
+        ],
+        "keywords": ["循环群", "陪集切分", "正规子群", "商群同态"],
     },
     {
         "market_id": "mkt_ai_data",
@@ -97,6 +109,12 @@ FEATURED_BENTO_SPEC: list[dict[str, Any]] = [
         "description": "从决策树切分与信息熵指标讲起，结合泛化误差分解与可视化诊断，掌握实用机器学习与统计思维。",
         "visualizer_preset": "mindmap",
         "topic_id": "",
+        "syllabus_preview": [
+            "单元 1：特征划分、信息熵与决策树建树准则",
+            "单元 2：偏差与方差权衡、过拟合诊断与交叉验证",
+            "单元 3：分类评价指标辨析与真实数据建模案例",
+        ],
+        "keywords": ["信息熵", "决策树", "泛化误差", "交叉验证"],
     },
     {
         "market_id": "mkt_complex_map",
@@ -112,6 +130,12 @@ FEATURED_BENTO_SPEC: list[dict[str, Any]] = [
         "description": "结合几何保角变换与多叶曲面直观，拆解柯西-黎曼方程、复积分与留数计算边界。",
         "visualizer_preset": "riemann",
         "topic_id": "",
+        "syllabus_preview": [
+            "单元 1：复平面旋转伸缩直观与柯西-黎曼可微条件",
+            "单元 2：围道复积分、柯西积分定理与高阶导数公式",
+            "单元 3：孤立奇点分类、留数定理与实积分转化应用",
+        ],
+        "keywords": ["保角映射", "解析条件", "围道积分", "留数计算"],
     },
     {
         "market_id": "mkt_astro_ladder",
@@ -127,6 +151,12 @@ FEATURED_BENTO_SPEC: list[dict[str, Any]] = [
         "description": "由地月潮汐锁定与开普勒面积定律入手，依次构建三角视差、造父变星周光律到深空测距体系。",
         "visualizer_preset": "kepler",
         "topic_id": "",
+        "syllabus_preview": [
+            "单元 1：开普勒三定律、万有引力与潮汐演化直观",
+            "单元 2：周年三角视差与近邻恒星几何测距边界",
+            "单元 3：标准烛光周光关系与深空宇宙距离阶梯",
+        ],
+        "keywords": ["开普勒定律", "潮汐作用", "三角视差", "标准烛光"],
     },
     {
         "market_id": "mkt_humanities_pbl",
@@ -142,6 +172,12 @@ FEATURED_BENTO_SPEC: list[dict[str, Any]] = [
         "description": "围绕 15 分钟微格试讲节奏、板书设计金句与论证结构组织，提升课堂讲授清晰度与材料驾驭力。",
         "visualizer_preset": "",
         "topic_id": "",
+        "syllabus_preview": [
+            "单元 1：15 分钟微格导入钩子与认知冲突设问设计",
+            "单元 2：主副双栏结构化板书布局与时间节点分配",
+            "单元 3：课堂追问回应话术与学术论证段落闭环",
+        ],
+        "keywords": ["微格试讲", "双栏板书", "设问引导", "论证结构"],
     },
 ]
 
@@ -674,6 +710,83 @@ async def list_courses_endpoint(status: str = "all", q: str = "") -> dict[str, A
     return {"ok": True, "courses": filtered, "weekly_tracker": tracker}
 
 
+_MKT_SAFE_GUARD_RE = re.compile(
+    r"OmniEdu|DeepSeek|SymPy|KaTeX|LaTeX|Draw\.io|ReAct|Stage-6|MathFish|ErrorRadar|"
+    r"PBL|VSEPR|PPV|Yaw|Pitch|Rubric|Logistic|Rayleigh|Lotka-Volterra|"
+    r"CSV|XML|RAG|LLM|Prompt|PII|SSE|算力|双核|微指令协议|思维链|智能体",
+    re.IGNORECASE,
+)
+
+
+_INLINE_MATH_TOKEN_RE = re.compile(r"\$[^$]+\$")
+
+
+def _truncate_outside_math(raw_text: str, max_len: int) -> str:
+    txt = re.sub(r"\*\*|`", "", str(raw_text or ""))
+    txt = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    if not txt:
+        return ""
+    if txt.count("$") % 2 == 1:
+        last_idx = txt.rfind("$")
+        txt = (txt[:last_idx] + txt[last_idx + 1 :]).strip()
+    if len(txt) <= max_len:
+        return txt
+
+    tokens: list[tuple[bool, str]] = []
+    pos = 0
+    for m in _INLINE_MATH_TOKEN_RE.finditer(txt):
+        if m.start() > pos:
+            for ch in txt[pos : m.start()]:
+                tokens.append((False, ch))
+        tokens.append((True, m.group(0)))
+        pos = m.end()
+    if pos < len(txt):
+        for ch in txt[pos:]:
+            tokens.append((False, ch))
+
+    out_parts: list[str] = []
+    cur_len = 0
+    truncated = False
+    for idx_tok, (is_math, seg) in enumerate(tokens):
+        seg_len = len(seg)
+        if is_math:
+            if cur_len + seg_len > max_len + 12 and cur_len >= 10:
+                truncated = True
+                break
+            out_parts.append(seg)
+            cur_len += seg_len
+        else:
+            if cur_len + 1 > max_len:
+                truncated = idx_tok < len(tokens)
+                break
+            out_parts.append(seg)
+            cur_len += 1
+
+    res = "".join(out_parts).rstrip(" ,，、；;：:·—-")
+    plain_outside = _INLINE_MATH_TOKEN_RE.sub("", res)
+    if plain_outside.count("“") > plain_outside.count("”"):
+        res += "”"
+    if plain_outside.count("（") > plain_outside.count("）"):
+        res += "）"
+    if plain_outside.count("(") > plain_outside.count(")"):
+        res += ")"
+    if truncated and not res.endswith("…"):
+        res += "…"
+    return res
+
+
+def _clean_mkt_phrase(raw: Any, max_len: int = 56) -> str:
+    txt = re.sub(r"^\s*\d+[\.\、\)]\s*", "", str(raw or "")).strip()
+    if not txt or _MKT_SAFE_GUARD_RE.search(txt):
+        return ""
+    cleaned = _truncate_outside_math(txt, max_len)
+    plain_probe = re.sub(r"\$[^$]*\$|[\s，,。、；;：:（）()“”\"'·—\-…]", "", cleaned)
+    if not plain_probe and "$" not in cleaned:
+        return ""
+    return cleaned
+
+
 @router.get("/marketplace")
 async def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: str = "curated") -> dict[str, Any]:
     topics = load_pedagogy_corpus()
@@ -705,12 +818,15 @@ async def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: s
                 "featured": True,
                 "size": b["size"],
                 "mode": "teaching" if is_teaching else "self_study",
+                "syllabus_preview": list(b.get("syllabus_preview") or []),
+                "keywords": list(b.get("keywords") or []),
             }
         )
 
     for idx, t in enumerate(topics):
-        clean_title = str(t.get("title") or "").split("：")[0][:36]
-        if not clean_title or clean_title in seen_titles:
+        raw_title_head = str(t.get("title") or "").split("：")[0]
+        clean_title = _truncate_outside_math(raw_title_head, 36)
+        if not clean_title or _MKT_SAFE_GUARD_RE.search(clean_title) or clean_title in seen_titles:
             continue
         seen_titles.add(clean_title)
         dom = str(t.get("domain_id") or "math")
@@ -719,7 +835,24 @@ async def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: s
             cat_extra = "考试备考"
         else:
             cat_extra = cat
-        raw_desc = str(t.get("board_punchline") or t.get("micro_teaching_hook") or "")[:88]
+        raw_desc_src = str(t.get("board_punchline") or t.get("micro_teaching_hook") or "")
+        if _MKT_SAFE_GUARD_RE.search(raw_desc_src):
+            raw_desc = f"围绕{clean_title}展开直观建构、标准分步推演与高频易错反例辨析。"
+        else:
+            raw_desc = _truncate_outside_math(raw_desc_src, 88)
+        flow_steps = [s for s in (_clean_mkt_phrase(x, 56) for x in (t.get("teaching_flow") or [])[:3]) if s]
+        syllabus_preview = (
+            [f"单元 {si + 1}：{st}" for si, st in enumerate(flow_steps)]
+            if len(flow_steps) >= 2
+            else [
+                f"单元 1：{clean_title}直观引入与前提边界",
+                "单元 2：核心关系分步推演与典型例题",
+                "单元 3：高频易错反例辨析与变式迁移",
+            ]
+        )
+        kw_list = [k for k in (_clean_mkt_phrase(x, 24) for x in (t.get("keywords") or [])) if k][:4]
+        if not kw_list:
+            kw_list = [str(t.get("subject") or "核心专题"), "直观建构", "反例辨析"]
         items.append(
             {
                 "market_id": f"topic_{t['id']}",
@@ -737,6 +870,8 @@ async def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: s
                 "size": "card",
                 "topic_id": t["id"],
                 "mode": "teaching" if is_teaching else "self_study",
+                "syllabus_preview": syllabus_preview,
+                "keywords": kw_list,
             }
         )
 

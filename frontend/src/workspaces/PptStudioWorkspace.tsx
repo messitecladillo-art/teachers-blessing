@@ -1093,6 +1093,30 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             </div>
           )}
 
+          {!activeDeck && !loadingDecks && !isStreaming && (
+            <div className="paper-folio hk-stage-swap" style={{ textAlign: 'center', padding: '56px 24px' }} data-testid="ppt-empty-state">
+              <div className="serif-heading" style={{ fontSize: 18, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 8 }}>
+                当前暂无演示课件
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', maxWidth: 440, margin: '0 auto 18px', lineHeight: 1.65 }}>
+                在左侧填写授课主题并选择版式主题，即可生成 16:9 矢量课件画布、配套试讲逐字稿与可编辑演示文稿。
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setFocusStage(false);
+                  setMobilePane('input');
+                  window.requestAnimationFrame(() => {
+                    document.querySelector<HTMLElement>('.pane-intent input, .pane-intent textarea')?.focus();
+                  });
+                }}
+              >
+                开始新建课件
+              </button>
+            </div>
+          )}
+
           {activeDeck && currentSlide && (
             <>
               {/* Audit & Theme Header Bar */}

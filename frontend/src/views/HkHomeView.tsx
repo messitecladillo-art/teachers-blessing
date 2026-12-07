@@ -241,7 +241,25 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         closeAllPopovers();
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const openMenus = Array.from(document.querySelectorAll<HTMLElement>('[data-hk-popover-root="true"] .hk-popover-menu'));
+        const activeMenu = openMenus[openMenus.length - 1];
+        if (!activeMenu) return;
+        const rows = Array.from(activeMenu.querySelectorAll<HTMLButtonElement>('button.hk-popover-row:not(:disabled)'));
+        if (!rows.length) return;
+        e.preventDefault();
+        const curIdx = rows.indexOf(document.activeElement as HTMLButtonElement);
+        const nextIdx =
+          curIdx < 0
+            ? e.key === 'ArrowDown'
+              ? 0
+              : rows.length - 1
+            : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+        rows[nextIdx]?.focus();
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -1737,17 +1755,17 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   }}
                 >
                   <div style={{ height: 138, overflow: 'hidden', background: 'var(--bg-subtle)' }}>
-                    <img src={assetUrl(item.cover_image)} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    <img src={assetUrl(item.cover_image)} alt={item.title.replace(/\$/g, '')} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                   </div>
                   <div style={{ padding: '14px 16px' }}>
                     <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
                       {item.curator} · {item.hours}
                     </div>
                     <div className="serif-heading" style={{ fontSize: 16, fontWeight: 700, marginTop: 4, color: 'var(--ink-primary)' }}>
-                      {item.title}
+                      <MathText inline text={item.title} />
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      {item.description}
+                      <MathText inline text={item.description} />
                     </div>
                   </div>
                 </button>

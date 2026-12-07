@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { MathText } from '../components/MathText';
 import { apiJson } from '../services/api';
 import { CourseRecord, MarketplaceCourse } from '../types';
 import { assetUrl } from '../utils/assets';
@@ -7,6 +8,10 @@ import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
 
 function normCourseTitle(s: string): string {
   return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
+}
+
+function plainAttrText(s: string): string {
+  return (s || '').replace(/\$/g, '');
 }
 
 interface HkMarketplaceViewProps {
@@ -30,6 +35,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [enrollingId, setEnrollingId] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(24);
   const [previewItem, setPreviewItem] = useState<MarketplaceCourse | null>(null);
   const [cachedPreview, setCachedPreview] = useState<MarketplaceCourse | null>(null);
   const { mounted: previewMounted, phase: previewPhase } = useAnimatedPresence(Boolean(previewItem));
@@ -93,6 +99,21 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [query]);
 
+  const showBento = !query.trim() && !debouncedQuery.trim() && category === '全部';
+
+  const previewPool = useMemo(() => {
+    const map = new Map<string, MarketplaceCourse>();
+    if (showBento) {
+      for (const b of bento.slice(0, 6)) {
+        map.set(b.market_id, b);
+      }
+    }
+    for (const it of items) {
+      map.set(it.market_id, it);
+    }
+    return Array.from(map.values());
+  }, [bento, items, showBento]);
+
   useEffect(() => {
     if (!previewItem) return;
     const onKey = (e: KeyboardEvent) => {
@@ -101,11 +122,21 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
         e.preventDefault();
         e.stopImmediatePropagation();
         setPreviewItem(null);
+        return;
+      }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && previewPool.length > 1) {
+        const curIdx = previewPool.findIndex((x) => x.market_id === previewItem.market_id);
+        if (curIdx === -1) return;
+        const nextItem = e.key === 'ArrowLeft' ? previewPool[curIdx - 1] : previewPool[curIdx + 1];
+        if (nextItem) {
+          e.preventDefault();
+          setPreviewItem(nextItem);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [previewItem, enrollingId]);
+  }, [previewItem, enrollingId, previewPool]);
 
   const loadMarketplace = async (cat: string, qText: string, mode: 'curated' | 'teaching') => {
     const seq = ++reqSeqRef.current;
@@ -133,6 +164,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
   };
 
   useEffect(() => {
+    setVisibleLimit(24);
     void loadMarketplace(category, debouncedQuery, tabMode);
   }, [category, debouncedQuery, tabMode]);
 
@@ -254,7 +286,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
       )}
 
       {/* Bento Featured Grid */}
-      {bento.length > 0 && !query.trim() && category === '全部' && (
+      {bento.length > 0 && showBento && (
         <div style={{ marginBottom: 28 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
             <span className="badge badge-neutral">精选</span>
@@ -271,7 +303,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   className={`hk-bento-card size-${b.size || 'medium'}`}
                   onClick={() => setPreviewItem(b)}
                 >
-                  <img src={assetUrl(b.cover_image)} alt={b.title} />
+                  <img src={assetUrl(b.cover_image)} alt={plainAttrText(b.title)} />
                   <div className="hk-bento-overlay">
                     <div className="hk-bento-meta-row">
                       <span className="hk-frosted-tag">{b.level}</span>
@@ -279,11 +311,11 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                       {enrolledBento && <span className="hk-frosted-tag">✓ 已加入</span>}
                     </div>
                     <div style={{ fontSize: b.size === 'hero' ? 22 : 15, fontWeight: 700, lineHeight: 1.3 }}>
-                      {b.title}
+                      <MathText inline text={b.title} />
                     </div>
                     {b.size === 'hero' && (
                       <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.88)', marginTop: 6, lineHeight: 1.5 }}>
-                        {b.description}
+                        <MathText inline text={b.description} />
                       </div>
                     )}
                   </div>
@@ -413,18 +445,24 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
           </button>
         </div>
       ) : (
-        <div
-          key={`${tabMode}-${category}-${debouncedQuery}`}
-          className="hk-stage-swap"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
-            gap: 18,
-            opacity: loading ? 0.56 : 1,
-            transition: 'opacity 160ms var(--ease-out-expo)',
-          }}
-        >
-          {items.slice(0, 24).map((it) => {
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            <span className="tabular-nums" data-testid="market-total-count">
+              共 {items.length} 门课程{items.length > visibleLimit ? `（已展示前 ${visibleLimit} 门）` : ''}
+            </span>
+          </div>
+          <div
+            key={`${tabMode}-${category}-${debouncedQuery}`}
+            className="hk-stage-swap"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
+              gap: 18,
+              opacity: loading ? 0.56 : 1,
+              transition: 'opacity 160ms var(--ease-out-expo)',
+            }}
+          >
+            {items.slice(0, visibleLimit).map((it) => {
             const enrolled = findEnrolled(it.title);
             const canDirectOpen = Boolean(enrolled && enrolled.mode === desiredMode && onOpenExistingCourse);
             const isCompleted =
@@ -437,7 +475,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                 className="hk-market-card"
                 role="button"
                 tabIndex={0}
-                aria-label={`预览课程：${it.title}`}
+                aria-label={`预览课程：${plainAttrText(it.title)}`}
                 data-testid={`market-card-${it.market_id}`}
                 onClick={(e) => {
                   if ((e.target as HTMLElement | null)?.closest('button, a')) return;
@@ -466,7 +504,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   <div style={{ height: 148, overflow: 'hidden', background: 'var(--bg-subtle)' }}>
                     <img
                       src={assetUrl(it.cover_image)}
-                      alt={it.title}
+                      alt={plainAttrText(it.title)}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                   </div>
@@ -482,10 +520,10 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                       </span>
                     </div>
                     <div className="serif-heading" style={{ fontSize: 17, fontWeight: 700, marginTop: 6, color: 'var(--ink-primary)' }}>
-                      {it.title}
+                      <MathText inline text={it.title} />
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.5 }}>
-                      {it.description}
+                      <MathText inline text={it.description} />
                     </div>
                   </div>
                 </div>
@@ -529,13 +567,39 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
               </div>
             );
           })}
-        </div>
+          </div>
+          {items.length > visibleLimit && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 22 }}>
+              <button
+                type="button"
+                className="btn btn-surface"
+                onClick={() => setVisibleLimit((n) => n + 24)}
+                data-testid="market-load-more-btn"
+              >
+                展开更多课程（剩余 {items.length - visibleLimit} 门）
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {/* Course Preview Modal (portaled to body for true viewport fixed positioning) */}
       {previewMounted && cachedPreview && typeof document !== 'undefined' && createPortal((() => {
         const previewEnrolled = findEnrolled(cachedPreview.title);
         const previewDirectOpen = Boolean(previewEnrolled && previewEnrolled.mode === desiredMode && onOpenExistingCourse);
+        const previewIdx = previewPool.findIndex((x) => x.market_id === cachedPreview.market_id);
+        const prevMarketItem = previewIdx > 0 ? previewPool[previewIdx - 1] : null;
+        const nextMarketItem = previewIdx >= 0 && previewIdx < previewPool.length - 1 ? previewPool[previewIdx + 1] : null;
+        const previewSyllabus =
+          previewEnrolled?.units && previewEnrolled.units.length > 0
+            ? previewEnrolled.units.slice(0, 4).map((u) => `单元 ${u.unit_index} · ${u.title}`)
+            : cachedPreview.syllabus_preview && cachedPreview.syllabus_preview.length > 0
+            ? cachedPreview.syllabus_preview
+            : [
+                `单元 1 · ${cachedPreview.title}核心直观与前提边界`,
+                '单元 2 · 标准分步推演与典型例题板书',
+                '单元 3 · 高频易错反例辨析与随堂微测',
+              ];
         return (
           <div
             className={`modal-backdrop ${previewPhase}`}
@@ -547,10 +611,58 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
               className={`modal-panel ${previewPhase}`}
               role="dialog"
               aria-modal="true"
-              aria-label={cachedPreview.title}
+              aria-label={plainAttrText(cachedPreview.title)}
               style={{ maxWidth: 580, position: 'relative' }}
               onClick={(e) => e.stopPropagation()}
             >
+              {previewPool.length > 1 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 14,
+                    left: 14,
+                    zIndex: 2,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="hk-circle-btn"
+                    aria-label="上一门课程"
+                    title={prevMarketItem ? `上一门：${plainAttrText(prevMarketItem.title)}` : '已是第一门'}
+                    disabled={!prevMarketItem || Boolean(enrollingId)}
+                    onClick={() => prevMarketItem && setPreviewItem(prevMarketItem)}
+                    data-testid="market-preview-prev"
+                    style={{
+                      width: 30,
+                      height: 30,
+                      background: 'var(--bg-elevated)',
+                      boxShadow: 'var(--shadow-paper)',
+                    }}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="hk-circle-btn"
+                    aria-label="下一门课程"
+                    title={nextMarketItem ? `下一门：${plainAttrText(nextMarketItem.title)}` : '已是最后一门'}
+                    disabled={!nextMarketItem || Boolean(enrollingId)}
+                    onClick={() => nextMarketItem && setPreviewItem(nextMarketItem)}
+                    data-testid="market-preview-next"
+                    style={{
+                      width: 30,
+                      height: 30,
+                      background: 'var(--bg-elevated)',
+                      boxShadow: 'var(--shadow-paper)',
+                    }}
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
               <button
                 ref={previewCloseBtnRef}
                 type="button"
@@ -576,7 +688,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
               <div style={{ height: 190, borderRadius: 12, overflow: 'hidden', marginBottom: 16 }}>
                 <img
                   src={assetUrl(cachedPreview.cover_image)}
-                  alt={cachedPreview.title}
+                  alt={plainAttrText(cachedPreview.title)}
                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                 />
               </div>
@@ -590,9 +702,11 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   </span>
                 )}
               </div>
-              <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>{cachedPreview.title}</h2>
+              <h2 style={{ margin: '0 0 8px', fontSize: 22 }}>
+                <MathText inline text={cachedPreview.title} />
+              </h2>
               <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
-                {cachedPreview.description}
+                <MathText inline text={cachedPreview.description} />
               </p>
               <div
                 style={{
@@ -611,17 +725,21 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   <span>适用学段：<strong>{cachedPreview.grade_level}</strong></span>
                   <span>课程策划：<strong>{cachedPreview.curator}</strong></span>
                 </div>
-                {previewEnrolled?.units && previewEnrolled.units.length > 0 ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                    {previewEnrolled.units.slice(0, 4).map((u) => (
-                      <span key={u.unit_index} className="badge badge-neutral">
-                        单元 {u.unit_index} · {u.title}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }} data-testid="market-preview-syllabus">
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-primary)' }}>课程单元大纲预览</div>
+                  {previewSyllabus.map((line, idx) => (
+                    <div key={idx} style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                      • <MathText inline text={line} />
+                    </div>
+                  ))}
+                </div>
+                {cachedPreview.keywords && cachedPreview.keywords.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }} data-testid="market-preview-keywords">
+                    {cachedPreview.keywords.map((kw) => (
+                      <span key={kw} className="badge badge-neutral">
+                        <MathText inline text={kw} />
                       </span>
                     ))}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    加入后自动配置互动白板讲堂、分步板书大纲、随堂微测与学科速查表。
                   </div>
                 )}
               </div>

@@ -15,6 +15,7 @@ interface SurveyInsightsModalProps {
   open: boolean;
   onClose: () => void;
   onPurged: () => void;
+  onOpenVault?: () => void;
 }
 
 interface TelemetryResp {
@@ -30,7 +31,7 @@ interface TelemetryResp {
   };
 }
 
-export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, onClose, onPurged }) => {
+export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, onClose, onPurged, onOpenVault }) => {
   const { mounted, phase } = useAnimatedPresence(open);
   const [data, setData] = useState<TelemetryResp | null>(null);
   const [purgingKind, setPurgingKind] = useState<'restore' | 'purge' | null>(null);
@@ -180,8 +181,37 @@ export const SurveyInsightsModal: React.FC<SurveyInsightsModalProps> = ({ open, 
             marginBottom: 20,
           }}
         >
-          <div className="card-compact" style={{ background: 'var(--accent-soft)' }}>
-            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>已生成文件</div>
+          <div
+            className="card-compact"
+            role={onOpenVault ? 'button' : undefined}
+            tabIndex={onOpenVault ? 0 : undefined}
+            aria-label={onOpenVault ? '打开已生成文件库' : undefined}
+            onClick={
+              onOpenVault
+                ? () => {
+                    onClose();
+                    onOpenVault();
+                  }
+                : undefined
+            }
+            onKeyDown={
+              onOpenVault
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onClose();
+                      onOpenVault();
+                    }
+                  }
+                : undefined
+            }
+            style={{ background: 'var(--accent-soft)', cursor: onOpenVault ? 'pointer' : undefined }}
+            data-testid="insights-open-vault-card"
+          >
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>已生成文件</span>
+              {onOpenVault && <span style={{ color: 'var(--accent)', fontWeight: 700 }}>查看 →</span>}
+            </div>
             <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--accent)', marginTop: 4 }} className="mono-num tabular-nums">
               {data ? animTotalArts : '—'}
             </div>

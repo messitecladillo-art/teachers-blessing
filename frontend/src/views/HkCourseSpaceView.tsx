@@ -61,6 +61,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [noticeLink, setNoticeLink] = useState<{ kind: 'lesson' | 'ppt' | 'exam'; id: string } | null>(null);
   const [noticeSeq, setNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
+  const [undoMastery, setUndoMastery] = useState<{ lecId: string; title: string; prev: LectureMastery } | null>(null);
+  const [undoMasterySeq, setUndoMasterySeq] = useState(0);
   useAutoDismiss(
     notice,
     () => {
@@ -70,6 +72,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     4500,
     noticeSeq
   );
+  useAutoDismiss(undoMastery?.lecId || '', () => setUndoMastery(null), 4500, undoMasterySeq);
 
   // Course Material Chapter Preview Modal state
   const [previewDoc, setPreviewDoc] = useState<SourceDocMeta | null>(null);
@@ -202,11 +205,25 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         } else {
           closeDocPreview();
         }
+        return;
+      }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && materials.length > 1 && !loadingPreviewChunks) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() || '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+        const curIdx = materials.findIndex((m) => m.id === previewDoc.id);
+        if (curIdx === -1) return;
+        const nextDoc = e.key === 'ArrowLeft' ? materials[curIdx - 1] : materials[curIdx + 1];
+        if (nextDoc) {
+          e.preventDefault();
+          void handleOpenDocPreview(nextDoc);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [previewDoc, previewChunkFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewDoc, previewChunkFilter, materials, loadingPreviewChunks]);
 
   const handleOpenDocPreview = async (doc: SourceDocMeta) => {
     const reqId = ++previewReqRef.current;
@@ -264,6 +281,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     setQuizErrorSavedMap({});
     setNotice('');
     setNoticeLink(null);
+    setUndoMastery(null);
     setErrorMsg('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course.id]);
@@ -277,13 +295,16 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const activeUnit = course.units.find((u) => u.unit_index === activeUnitIdx) || course.units[0];
 
   const handleCycleMastery = async (lec: CourseLecture) => {
-    const idx = MASTERY_CYCLE.indexOf(lec.mastery);
+    const prevM = lec.mastery;
+    const idx = MASTERY_CYCLE.indexOf(prevM);
     const nextM = MASTERY_CYCLE[(idx + 1) % MASTERY_CYCLE.length];
     const optimisticUnits = course.units.map((u) => ({
       ...u,
       lectures: u.lectures.map((l) => (l.id === lec.id ? { ...l, mastery: nextM } : l)),
     }));
     onCourseUpdated({ ...course, units: optimisticUnits });
+    setUndoMastery({ lecId: lec.id, title: lec.title, prev: prevM });
+    setUndoMasterySeq((n) => n + 1);
     pushNotice(`「${lec.title}」已切换为：${MASTERY_LABEL[nextM]}`);
     try {
       const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
@@ -292,7 +313,29 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
       });
       if (res.course) onCourseUpdated(res.course);
     } catch {
+      setUndoMastery(null);
       onCourseUpdated(course);
+    }
+  };
+
+  const handleUndoMastery = async () => {
+    if (!undoMastery) return;
+    const snapUndo = undoMastery;
+    setUndoMastery(null);
+    const restoredUnits = course.units.map((u) => ({
+      ...u,
+      lectures: u.lectures.map((l) => (l.id === snapUndo.lecId ? { ...l, mastery: snapUndo.prev } : l)),
+    }));
+    onCourseUpdated({ ...course, units: restoredUnits });
+    pushNotice(`已撤回「${snapUndo.title}」为：${MASTERY_LABEL[snapUndo.prev]}`);
+    try {
+      const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
+        method: 'PATCH',
+        body: JSON.stringify({ lecture_id: snapUndo.lecId, mastery: snapUndo.prev }),
+      });
+      if (res.course) onCourseUpdated(res.course);
+    } catch {
+      setErrorMsg('撤回掌握度状态失败，请稍后重试');
     }
   };
 
@@ -622,9 +665,13 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             className="card-compact hk-stage-swap"
             style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Escape') {
                 e.stopPropagation();
                 setEditingMeta(false);
+              } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                void handleSaveMeta();
               }
             }}
           >
@@ -696,14 +743,32 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', fontWeight: 600, marginBottom: 8 }}>面板</div>
           <div
             className="hk-segmented"
+            role="tablist"
+            aria-label="课程空间侧栏面板"
             style={{
               width: '100%',
               '--seg-count': 3,
               '--seg-index': leftTab === 'units' ? 0 : leftTab === 'materials' ? 1 : 2,
             } as React.CSSProperties}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+              e.preventDefault();
+              const order: ('units' | 'materials' | 'practice')[] = ['units', 'materials', 'practice'];
+              const curIdx = order.indexOf(leftTab);
+              const next = order[(curIdx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+              setLeftTab(next);
+              const container = e.currentTarget;
+              window.requestAnimationFrame(() => {
+                container.querySelector<HTMLButtonElement>(`[data-left-tab="${next}"]`)?.focus();
+              });
+            }}
           >
             <button
               type="button"
+              role="tab"
+              data-left-tab="units"
+              aria-selected={leftTab === 'units'}
+              tabIndex={leftTab === 'units' ? 0 : -1}
               className={`hk-segmented-btn ${leftTab === 'units' ? 'active' : ''}`}
               style={{ padding: '6px 8px', fontSize: 12.5 }}
               onClick={() => setLeftTab('units')}
@@ -712,6 +777,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             </button>
             <button
               type="button"
+              role="tab"
+              data-left-tab="materials"
+              aria-selected={leftTab === 'materials'}
+              tabIndex={leftTab === 'materials' ? 0 : -1}
               className={`hk-segmented-btn ${leftTab === 'materials' ? 'active' : ''}`}
               style={{ padding: '6px 8px', fontSize: 12.5 }}
               onClick={() => setLeftTab('materials')}
@@ -720,6 +789,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             </button>
             <button
               type="button"
+              role="tab"
+              data-left-tab="practice"
+              aria-selected={leftTab === 'practice'}
+              tabIndex={leftTab === 'practice' ? 0 : -1}
               className={`hk-segmented-btn ${leftTab === 'practice' ? 'active' : ''}`}
               style={{ padding: '6px 8px', fontSize: 12.5 }}
               onClick={() => setLeftTab('practice')}
@@ -991,17 +1064,30 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             }}
           >
             <span>{notice}</span>
-            {noticeLink && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ padding: '3px 11px', fontSize: 12 }}
-                onClick={() => onOpenLinkedTool(noticeLink.kind, noticeLink.id)}
-                data-testid="course-notice-open-btn"
-              >
-                立即打开 →
-              </button>
-            )}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              {undoMastery && (
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ padding: '3px 10px', fontSize: 12 }}
+                  onClick={() => void handleUndoMastery()}
+                  data-testid="course-mastery-undo-btn"
+                >
+                  ↶ 撤回
+                </button>
+              )}
+              {noticeLink && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ padding: '3px 11px', fontSize: 12 }}
+                  onClick={() => onOpenLinkedTool(noticeLink.kind, noticeLink.id)}
+                  data-testid="course-notice-open-btn"
+                >
+                  立即打开 →
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1113,6 +1199,21 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               return (
                 <div
                   key={lec.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`进入课堂：讲次 ${lIdx + 1} ${lec.title}`}
+                  data-testid={`course-lecture-card-${lec.id}`}
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                    onOpenWhiteboard(lec.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenWhiteboard(lec.id);
+                    }
+                  }}
                   style={{
                     background: 'var(--bg-elevated)',
                     border: '1px solid var(--border-hairline)',
@@ -1122,6 +1223,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 14,
+                    cursor: 'pointer',
+                    transition: 'border-color 160ms var(--ease-out-expo), box-shadow 160ms var(--ease-out-expo)',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
@@ -1199,6 +1302,54 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 </div>
               );
             })}
+
+            {course.units.length > 1 && (() => {
+              const curPos = course.units.findIndex((u) => u.unit_index === activeUnit.unit_index);
+              const prevU = curPos > 0 ? course.units[curPos - 1] : null;
+              const nextU = curPos >= 0 && curPos < course.units.length - 1 ? course.units[curPos + 1] : null;
+              const switchUnit = (uIdx: number) => {
+                setActiveUnitIdx(uIdx);
+                document.querySelector<HTMLElement>('.hk-main-column')?.scrollTo?.({ top: 0, behavior: smoothScrollBehavior() });
+                window.scrollTo?.({ top: 0, behavior: smoothScrollBehavior() });
+              };
+              return (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    paddingTop: 6,
+                  }}
+                >
+                  {prevU ? (
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={() => switchUnit(prevU.unit_index)}
+                      data-testid="course-prev-unit-btn"
+                    >
+                      ← 上一单元：{prevU.title}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {nextU ? (
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={() => switchUnit(nextU.unit_index)}
+                      data-testid="course-next-unit-btn"
+                    >
+                      下一单元：{nextU.title} →
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
       </section>
@@ -1215,9 +1366,46 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
-              <div>
-                <span className="badge badge-info">课程参考资料</span>
-                <h2 style={{ margin: '6px 0 0', fontSize: 19 }}>{cachedPreviewDoc.title}</h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                {materials.length > 1 && (() => {
+                  const curIdx = materials.findIndex((m) => m.id === cachedPreviewDoc.id);
+                  const prevMat = curIdx > 0 ? materials[curIdx - 1] : null;
+                  const nextMat = curIdx >= 0 && curIdx < materials.length - 1 ? materials[curIdx + 1] : null;
+                  return (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="hk-circle-btn"
+                        style={{ width: 28, height: 28 }}
+                        disabled={!prevMat || loadingPreviewChunks}
+                        title={prevMat ? `上一份：${prevMat.title}` : '已是第一份'}
+                        aria-label="上一份参考资料"
+                        onClick={() => prevMat && void handleOpenDocPreview(prevMat)}
+                        data-testid="course-doc-prev"
+                      >
+                        ‹
+                      </button>
+                      <button
+                        type="button"
+                        className="hk-circle-btn"
+                        style={{ width: 28, height: 28 }}
+                        disabled={!nextMat || loadingPreviewChunks}
+                        title={nextMat ? `下一份：${nextMat.title}` : '已是最后一份'}
+                        aria-label="下一份参考资料"
+                        onClick={() => nextMat && void handleOpenDocPreview(nextMat)}
+                        data-testid="course-doc-next"
+                      >
+                        ›
+                      </button>
+                    </span>
+                  );
+                })()}
+                <div style={{ minWidth: 0 }}>
+                  <span className="badge badge-info">课程参考资料</span>
+                  <h2 style={{ margin: '6px 0 0', fontSize: 19, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {cachedPreviewDoc.title}
+                  </h2>
+                </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
@@ -1519,30 +1707,47 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                             <strong>正确答案：{q.answer}</strong>
                             {!isCorrect && (
-                              errSaveState === 'saved' ? (
-                                <span
-                                  className="badge badge-verified"
-                                  data-testid={`course-quiz-auto-err-saved-${q.id}`}
-                                >
-                                  ✓ 已自动记入错题本
-                                </span>
-                              ) : errSaveState === 'saving' ? (
-                                <span className="badge badge-neutral">正在记入错题本…</span>
-                              ) : (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 <button
                                   type="button"
                                   className="btn btn-surface btn-sm"
                                   style={{ padding: '2px 8px', fontSize: 11.5 }}
                                   onClick={() => {
-                                    void saveQuizItemToErrorBook(cachedQuizLecture, q, quizAnswers[q.id] || '').then((ok) => {
-                                      if (ok) onArtifactsChanged?.();
-                                    });
+                                    const chosen = quizAnswers[q.id] || '未作答';
+                                    closeQuickQuiz();
+                                    onAskInstantHelp(
+                                      `我在《${course.title} · ${cachedQuizLecture.title}》随堂微测做错了这道题：\n题目：${q.question}\n选项：${(q.options || []).join(' / ')}\n我的选择：${chosen}，正确答案：${q.answer}。请帮我剖析错因并出一道同类巩固变式。`
+                                    );
                                   }}
-                                  data-testid={`course-quiz-retry-err-btn-${q.id}`}
+                                  data-testid={`course-quiz-ask-btn-${q.id}`}
                                 >
-                                  + 收入错题本
+                                  💬 追问这道题
                                 </button>
-                              )
+                                {errSaveState === 'saved' ? (
+                                  <span
+                                    className="badge badge-verified"
+                                    data-testid={`course-quiz-auto-err-saved-${q.id}`}
+                                  >
+                                    ✓ 已自动记入错题本
+                                  </span>
+                                ) : errSaveState === 'saving' ? (
+                                  <span className="badge badge-neutral">正在记入错题本…</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-surface btn-sm"
+                                    style={{ padding: '2px 8px', fontSize: 11.5 }}
+                                    onClick={() => {
+                                      void saveQuizItemToErrorBook(cachedQuizLecture, q, quizAnswers[q.id] || '').then((ok) => {
+                                        if (ok) onArtifactsChanged?.();
+                                      });
+                                    }}
+                                    data-testid={`course-quiz-retry-err-btn-${q.id}`}
+                                  >
+                                    + 收入错题本
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
                           <div style={{ marginTop: 4 }}>

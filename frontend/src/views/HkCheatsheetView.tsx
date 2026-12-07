@@ -106,7 +106,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
     if (hasSections(course?.cheatsheet)) return course.cheatsheet;
     return DEFAULT_CHEATSHEET(course?.title || initialTopic);
   });
-  const [cols, setCols] = useState<2 | 3>(3);
+  const [cols, setCols] = useState<1 | 2 | 3>(3);
   const [focusUnit, setFocusUnit] = useState<number | null>(null);
   const [topicInput, setTopicInput] = useState(initialTopic);
   const [speakingSheet, setSpeakingSheet] = useState(false);
@@ -385,14 +385,36 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
           )}
           <div
             className="hk-segmented"
-            style={{ '--seg-count': 2, '--seg-index': cols === 2 ? 0 : 1 } as React.CSSProperties}
+            role="tablist"
+            aria-label="速查表分栏布局"
+            style={{ '--seg-count': 3, '--seg-index': cols - 1 } as React.CSSProperties}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+              e.preventDefault();
+              const order: (1 | 2 | 3)[] = [1, 2, 3];
+              const idx = order.indexOf(cols);
+              const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+              setCols(next);
+              const container = e.currentTarget;
+              window.requestAnimationFrame(() => {
+                container.querySelector<HTMLButtonElement>(`[data-cs-cols="${next}"]`)?.focus();
+              });
+            }}
           >
-            <button type="button" className={`hk-segmented-btn ${cols === 2 ? 'active' : ''}`} onClick={() => setCols(2)}>
-              2 栏视图
-            </button>
-            <button type="button" className={`hk-segmented-btn ${cols === 3 ? 'active' : ''}`} onClick={() => setCols(3)}>
-              3 栏视图
-            </button>
+            {([1, 2, 3] as const).map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="tab"
+                data-cs-cols={n}
+                aria-selected={cols === n}
+                tabIndex={cols === n ? 0 : -1}
+                className={`hk-segmented-btn ${cols === n ? 'active' : ''}`}
+                onClick={() => setCols(n)}
+              >
+                {n} 栏
+              </button>
+            ))}
           </div>
           <button type="button" className="btn btn-surface btn-sm" disabled={generating} onClick={handleRegenerate}>
             {generating ? '生成中…' : selectedCourse ? '刷新本课速查' : '生成主题速查'}
@@ -438,6 +460,23 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             </button>
           )}
           <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
+          <button
+            type="button"
+            className="btn btn-surface btn-sm"
+            onClick={() => {
+              const md = formatCheatsheetMarkdown(data);
+              const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `${(data.title || '重点速查表').replace(/[\\/:*?"<>|]/g, '_')}.md`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            data-testid="btn-cs-export-md"
+          >
+            导出 .md
+          </button>
           {typeof window !== 'undefined' && 'speechSynthesis' in window && (
             <button
               type="button"
