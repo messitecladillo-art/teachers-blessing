@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CalendarTaskItem, LearnerWeakTopic, StudyPlanRecord } from '../types';
 import { HkIcon } from '../components/HkAssets';
-import { useAutoDismiss } from '../utils/motion';
+import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 
 interface HkLearningFeedViewProps {
   onStartRemediationExam: (examId: string) => void;
@@ -38,6 +38,14 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [remediatingKey, setRemediatingKey] = useState<string | null>(null);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState('');
+  const [editTaskMinutes, setEditTaskMinutes] = useState(30);
+  const [savingTaskEdit, setSavingTaskEdit] = useState(false);
+  const [rollingOver, setRollingOver] = useState(false);
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
+  const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
   const [undoTaskInfo, setUndoTaskInfo] = useState<{ id: string; title: string } | null>(null);
   const [undoTaskSeq, setUndoTaskSeq] = useState(0);
   const [planTopic, setPlanTopic] = useState('导数单调性与含参极值');
@@ -46,9 +54,11 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const calCellRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pendingFocusIsoRef = useRef<string | null>(null);
+  const [focusCellSeq, setFocusCellSeq] = useState(0);
   const togglingTaskIdsRef = useRef<Set<string>>(new Set());
   useAutoDismiss(feedNotice, () => setFeedNotice(''), 3600, feedNoticeSeq);
-  useAutoDismiss(confirmDeleteTaskId || '', () => setConfirmDeleteTaskId(null), 4000);
+  useAutoDismiss(confirmDeleteTaskId, () => setConfirmDeleteTaskId(null), 4000);
+  useAutoDismiss(confirmDeletePlanId, () => setConfirmDeletePlanId(null), 4000);
   useAutoDismiss(undoTaskInfo?.id || '', () => setUndoTaskInfo(null), 4000, undoTaskSeq);
 
   const loadFeed = async () => {
@@ -59,7 +69,11 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
         apiJson<{ weak_topics: LearnerWeakTopic[] }>('/api/agent/memory'),
       ]);
       setCalendarTasks(tRes.tasks || []);
-      setPlans(pRes.plans || []);
+      const nextPlans = pRes.plans || [];
+      setPlans(nextPlans);
+      setSelectedPlanId((prev) =>
+        prev && nextPlans.some((p) => p.id === prev) ? prev : nextPlans[0]?.id || null
+      );
       setWeakTopics(mRes.weak_topics || []);
     } catch {
       /* ignore */
@@ -81,6 +95,21 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     setViewMonth(now.getMonth());
     setSelectedDay(now.getDate());
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() !== 't') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() || '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
+      e.preventDefault();
+      jumpToToday();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const handleAddTask = async () => {
     const titleVal = newTaskTitle.trim();
@@ -139,11 +168,86 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   const handleDeleteTask = async (taskId: string) => {
     setErrorMsg('');
     if (undoTaskInfo?.id === taskId) setUndoTaskInfo(null);
+    if (editingTaskId === taskId) setEditingTaskId(null);
     try {
       await apiJson(`/api/tutor/calendar-tasks/${taskId}`, { method: 'DELETE' });
       setCalendarTasks((prev) => prev.filter((t) => t.id !== taskId));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '删除待办失败');
+    }
+  };
+
+  const beginEditTask = (tk: CalendarTaskItem) => {
+    setConfirmDeleteTaskId(null);
+    setEditingTaskId(tk.id);
+    setEditTaskTitle(tk.title);
+    setEditTaskMinutes(tk.minutes || 30);
+  };
+
+  const handleSaveTaskEdit = async (taskId: string) => {
+    const nextTitle = editTaskTitle.trim();
+    if (!nextTitle || savingTaskEdit) return;
+    setSavingTaskEdit(true);
+    setErrorMsg('');
+    try {
+      const res = await apiJson<{ task: CalendarTaskItem }>(`/api/tutor/calendar-tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: nextTitle, minutes: editTaskMinutes }),
+      });
+      if (res.task) {
+        setCalendarTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+      }
+      setEditingTaskId(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '修改待办失败，请稍后重试');
+    } finally {
+      setSavingTaskEdit(false);
+    }
+  };
+
+  const handleRolloverOverdue = async (items: CalendarTaskItem[]) => {
+    if (!items.length || rollingOver) return;
+    setRollingOver(true);
+    setErrorMsg('');
+    const now = new Date();
+    const targetIso = formatIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
+    try {
+      const results = await Promise.all(
+        items.map((tk) =>
+          apiJson<{ task: CalendarTaskItem }>(`/api/tutor/calendar-tasks/${tk.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ date_str: targetIso }),
+          })
+        )
+      );
+      const updatedMap = new Map(results.filter((r) => r.task).map((r) => [r.task.id, r.task]));
+      setCalendarTasks((prev) => prev.map((t) => updatedMap.get(t.id) || t));
+      setTaskTab('confirmed');
+      jumpToToday();
+      setFeedNotice(`✓ 已将 ${items.length} 项未完成待办顺延至今天`);
+      setFeedNoticeSeq((n) => n + 1);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '顺延待办失败，请稍后重试');
+    } finally {
+      setRollingOver(false);
+    }
+  };
+
+  const handleDeleteStudyPlan = async (plan: StudyPlanRecord) => {
+    if (deletingPlanId) return;
+    setDeletingPlanId(plan.id);
+    setErrorMsg('');
+    try {
+      await apiJson(`/api/tutor/study-plans/${plan.id}`, { method: 'DELETE' });
+      setConfirmDeletePlanId(null);
+      await loadFeed();
+      onArtifactsChanged?.();
+      setFeedNotice(`✓ 已移除学习计划《${plan.title}》及关联待办`);
+      setFeedNoticeSeq((n) => n + 1);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '删除学习计划失败，请稍后重试');
+    } finally {
+      setDeletingPlanId(null);
     }
   };
 
@@ -159,7 +263,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
         : weakNames.length
         ? weakNames.slice(0, 3)
         : ['核心专题强化'];
-      await apiJson('/api/tutor/study-plans', {
+      const created = await apiJson<{ plan?: StudyPlanRecord }>('/api/tutor/study-plans', {
         method: 'POST',
         body: JSON.stringify({
           title: `${customTopic || topics[0] || '阶段复习'} · 7日计划`,
@@ -169,6 +273,9 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
         }),
       });
       await loadFeed();
+      if (created.plan?.id) {
+        setSelectedPlanId(created.plan.id);
+      }
       onArtifactsChanged?.();
       setTaskTab('confirmed');
       jumpToToday();
@@ -205,7 +312,14 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     }
   };
 
-  const activePlan = plans[0] || null;
+  const activePlan = useMemo(
+    () => plans.find((p) => p.id === selectedPlanId) || plans[0] || null,
+    [plans, selectedPlanId]
+  );
+  const overdueTasks = useMemo(
+    () => calendarTasks.filter((t) => t.date_str < todayIso && !t.completed),
+    [calendarTasks, todayIso]
+  );
 
   const tasksByDate = useMemo(() => {
     const map: Record<string, CalendarTaskItem[]> = {};
@@ -252,6 +366,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
     const d = Number(m[3]);
     if (focusCell) {
       pendingFocusIsoRef.current = iso;
+      setFocusCellSeq((n) => n + 1);
     }
     setViewYear(y);
     setViewMonth(m0);
@@ -259,13 +374,16 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
   };
 
   useEffect(() => {
+    if (taskTab !== 'confirmed') return;
     const targetIso = pendingFocusIsoRef.current;
     if (!targetIso) return;
     pendingFocusIsoRef.current = null;
     window.requestAnimationFrame(() => {
-      calCellRefs.current[`${viewYear}-${viewMonth}:${targetIso}`]?.focus();
+      const el = calCellRefs.current[`${viewYear}-${viewMonth}:${targetIso}`];
+      el?.focus();
+      el?.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'nearest' });
     });
-  }, [viewYear, viewMonth, selectedDay]);
+  }, [viewYear, viewMonth, selectedDay, taskTab, focusCellSeq]);
 
   const visibleCalendarCells = useMemo(() => {
     if (calRange === 'month') return calendarCells;
@@ -393,94 +511,188 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                         transition: 'background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => void toggleTaskDone(tk)}
-                        aria-pressed={tk.completed}
-                        style={{
-                          flex: 1,
-                          border: 'none',
-                          background: 'transparent',
-                          padding: 0,
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 8,
-                          color: tk.completed ? 'var(--ink-faint)' : 'var(--ink-primary)',
-                        }}
-                      >
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: 17,
-                            height: 17,
-                            marginTop: 2,
-                            borderRadius: '999px',
-                            border: tk.completed ? '1.5px solid var(--success)' : '1.5px solid var(--border-strong)',
-                            background: tk.completed ? 'var(--success)' : 'transparent',
-                            color: '#ffffff',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 10.5,
-                            fontWeight: 800,
-                            flexShrink: 0,
-                            transform: tk.completed ? 'scale(1)' : 'scale(0.94)',
-                            transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
+                      {editingTaskId === tk.id ? (
+                        <div
+                          className="hk-stage-swap"
+                          style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6 }}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingTaskId(null);
+                            } else if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveTaskEdit(tk.id);
+                            }
                           }}
                         >
-                          {tk.completed ? '✓' : ''}
-                        </span>
-                        <span style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 600, textDecoration: tk.completed ? 'line-through' : 'none' }}>
-                            {tk.title}
+                          <input
+                            className="input"
+                            autoFocus
+                            style={{ height: 30, fontSize: 12.5, padding: '0 8px' }}
+                            value={editTaskTitle}
+                            onChange={(e) => setEditTaskTitle(e.target.value)}
+                            data-testid={`cal-edit-input-${tk.id}`}
+                          />
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                            <select
+                              className="select"
+                              style={{ width: 76, height: 28, fontSize: 11.5, padding: '0 4px' }}
+                              value={editTaskMinutes}
+                              onChange={(e) => setEditTaskMinutes(Number(e.target.value))}
+                              aria-label="修改任务时长"
+                            >
+                              {![15, 30, 45, 60].includes(editTaskMinutes) && (
+                                <option value={editTaskMinutes}>{editTaskMinutes}分</option>
+                              )}
+                              <option value={15}>15分</option>
+                              <option value={30}>30分</option>
+                              <option value={45}>45分</option>
+                              <option value={60}>60分</option>
+                            </select>
+                            <div style={{ display: 'flex', gap: 5 }}>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ padding: '2px 8px', fontSize: 11 }}
+                                disabled={!editTaskTitle.trim() || savingTaskEdit}
+                                onClick={() => void handleSaveTaskEdit(tk.id)}
+                                data-testid={`cal-save-edit-${tk.id}`}
+                              >
+                                {savingTaskEdit ? '保存中…' : '保存'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 6px', fontSize: 11 }}
+                                onClick={() => setEditingTaskId(null)}
+                              >
+                                取消
+                              </button>
+                            </div>
                           </div>
-                          <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                            {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
-                          </div>
-                        </span>
-                      </button>
-                      {confirmDeleteTaskId === tk.id ? (
-                        <span className="hk-inline-confirm">
+                        </div>
+                      ) : (
+                        <>
                           <button
                             type="button"
-                            className="btn btn-danger-soft btn-sm"
-                            style={{ padding: '1px 7px', fontSize: 11 }}
-                            onClick={() => {
-                              setConfirmDeleteTaskId(null);
-                              void handleDeleteTask(tk.id);
+                            onClick={() => void toggleTaskDone(tk)}
+                            onDoubleClick={(e) => {
+                              if (!tk.completed) {
+                                e.preventDefault();
+                                beginEditTask(tk);
+                              }
+                            }}
+                            aria-pressed={tk.completed}
+                            style={{
+                              flex: 1,
+                              border: 'none',
+                              background: 'transparent',
+                              padding: 0,
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: 8,
+                              color: tk.completed ? 'var(--ink-faint)' : 'var(--ink-primary)',
+                              minWidth: 0,
                             }}
                           >
-                            删除
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 17,
+                                height: 17,
+                                marginTop: 2,
+                                borderRadius: '999px',
+                                border: tk.completed ? '1.5px solid var(--success)' : '1.5px solid var(--border-strong)',
+                                background: tk.completed ? 'var(--success)' : 'transparent',
+                                color: '#ffffff',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: 10.5,
+                                fontWeight: 800,
+                                flexShrink: 0,
+                                transform: tk.completed ? 'scale(1)' : 'scale(0.94)',
+                                transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), border-color 150ms var(--ease-out-expo)',
+                              }}
+                            >
+                              {tk.completed ? '✓' : ''}
+                            </span>
+                            <span style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 13, fontWeight: 600, textDecoration: tk.completed ? 'line-through' : 'none' }}>
+                                {tk.title}
+                              </div>
+                              <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                                {tk.course_title ? `${tk.course_title} · ` : ''}约 {tk.minutes} 分钟
+                              </div>
+                            </span>
                           </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            style={{ padding: '1px 6px', fontSize: 11 }}
-                            onClick={() => setConfirmDeleteTaskId(null)}
-                          >
-                            取消
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          title="删除待办"
-                          aria-label="删除待办"
-                          onClick={() => setConfirmDeleteTaskId(tk.id)}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: 'var(--ink-faint)',
-                            cursor: 'pointer',
-                            fontSize: 14,
-                            lineHeight: 1,
-                            padding: '2px 5px',
-                          }}
-                        >
-                          ×
-                        </button>
+                          {confirmDeleteTaskId === tk.id ? (
+                            <span className="hk-inline-confirm">
+                              <button
+                                type="button"
+                                className="btn btn-danger-soft btn-sm"
+                                style={{ padding: '1px 7px', fontSize: 11 }}
+                                onClick={() => {
+                                  setConfirmDeleteTaskId(null);
+                                  void handleDeleteTask(tk.id);
+                                }}
+                              >
+                                删除
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '1px 6px', fontSize: 11 }}
+                                onClick={() => setConfirmDeleteTaskId(null)}
+                              >
+                                取消
+                              </button>
+                            </span>
+                          ) : (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                              {!tk.completed && (
+                                <button
+                                  type="button"
+                                  title="修改待办内容与时长"
+                                  aria-label="修改待办"
+                                  onClick={() => beginEditTask(tk)}
+                                  data-testid={`cal-edit-task-${tk.id}`}
+                                  style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: 'var(--ink-faint)',
+                                    cursor: 'pointer',
+                                    fontSize: 12,
+                                    lineHeight: 1,
+                                    padding: '3px 4px',
+                                  }}
+                                >
+                                  ✎
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                title="删除待办"
+                                aria-label="删除待办"
+                                onClick={() => setConfirmDeleteTaskId(tk.id)}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: 'var(--ink-faint)',
+                                  cursor: 'pointer',
+                                  fontSize: 14,
+                                  lineHeight: 1,
+                                  padding: '2px 5px',
+                                }}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   ))}
@@ -573,10 +785,25 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div
                 className="hk-segmented"
+                role="tablist"
+                aria-label="学习日程分类"
                 style={{ '--seg-count': 2, '--seg-index': taskTab === 'confirmed' ? 0 : 1 } as React.CSSProperties}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                  e.preventDefault();
+                  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                  if (tabs.length < 2) return;
+                  const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                  const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                  tabs[nextIdx]?.click();
+                  tabs[nextIdx]?.focus();
+                }}
               >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={taskTab === 'confirmed'}
+                  tabIndex={taskTab === 'confirmed' ? 0 : -1}
                   className={`hk-segmented-btn ${taskTab === 'confirmed' ? 'active' : ''}`}
                   onClick={() => setTaskTab('confirmed')}
                 >
@@ -584,6 +811,9 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={taskTab === 'pending'}
+                  tabIndex={taskTab === 'pending' ? 0 : -1}
                   className={`hk-segmented-btn tabular-nums ${taskTab === 'pending' ? 'active' : ''}`}
                   onClick={() => setTaskTab('pending')}
                 >
@@ -615,6 +845,16 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                   role="tablist"
                   aria-label="日历时间范围视图"
                   style={{ '--seg-count': 2, '--seg-index': calRange === 'month' ? 0 : 1, padding: 2 } as React.CSSProperties}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                    e.preventDefault();
+                    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+                    if (tabs.length < 2) return;
+                    const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+                    const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                    tabs[nextIdx]?.click();
+                    tabs[nextIdx]?.focus();
+                  }}
                 >
                   <button
                     type="button"
@@ -687,6 +927,127 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
           {feedNotice && (
             <div className="callout-verified hk-stage-swap" style={{ marginBottom: 12, fontSize: 12.5 }}>
               {feedNotice}
+            </div>
+          )}
+
+          {overdueTasks.length > 0 && (
+            <div
+              className="callout-warn hk-stage-swap"
+              data-testid="calendar-overdue-banner"
+              style={{
+                marginBottom: 12,
+                fontSize: 12.5,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+              }}
+            >
+              <span className="tabular-nums" style={{ fontWeight: 600 }}>
+                有 {overdueTasks.length} 项前序待办尚未完成，可一键顺延至今天继续推进
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ padding: '3px 10px', fontSize: 11.5 }}
+                  onClick={() => {
+                    setTaskTab('confirmed');
+                    jumpToIsoDate(overdueTasks[0].date_str, true);
+                  }}
+                  data-testid="btn-locate-overdue"
+                >
+                  定位查看
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ padding: '3px 10px', fontSize: 11.5 }}
+                  disabled={rollingOver}
+                  onClick={() => void handleRolloverOverdue(overdueTasks)}
+                  data-testid="btn-rollover-overdue"
+                >
+                  {rollingOver ? '顺延中…' : '一键顺延到今天'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {plans.length > 0 && activePlan && (
+            <div
+              className="hk-stage-swap"
+              data-testid="calendar-plan-strip"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '8px 12px',
+                marginBottom: 12,
+                borderRadius: 12,
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+                <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>当前计划：</span>
+                {plans.length > 1 ? (
+                  plans.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`hk-chip-btn ${activePlan.id === p.id ? 'active' : ''}`}
+                      style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                      onClick={() => {
+                        setConfirmDeletePlanId(null);
+                        setSelectedPlanId(p.id);
+                      }}
+                      data-testid={`cal-plan-pill-${p.id}`}
+                    >
+                      {p.title}
+                    </button>
+                  ))
+                ) : (
+                  <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{activePlan.title}</span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {confirmDeletePlanId === activePlan.id ? (
+                  <span className="hk-inline-confirm">
+                    <button
+                      type="button"
+                      className="btn btn-danger-soft btn-sm"
+                      style={{ padding: '2px 8px', fontSize: 11.5 }}
+                      disabled={deletingPlanId === activePlan.id}
+                      onClick={() => void handleDeleteStudyPlan(activePlan)}
+                      data-testid={`cal-confirm-delete-plan-${activePlan.id}`}
+                    >
+                      {deletingPlanId === activePlan.id ? '移除中…' : '确认移除计划'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 6px', fontSize: 11.5 }}
+                      onClick={() => setConfirmDeletePlanId(null)}
+                    >
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 8px', fontSize: 11.5, color: 'var(--seal)' }}
+                    onClick={() => setConfirmDeletePlanId(activePlan.id)}
+                    data-testid={`cal-delete-plan-${activePlan.id}`}
+                  >
+                    删除此计划
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

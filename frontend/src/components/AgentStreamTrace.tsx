@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { IconCrossCircle, IconSpinnerOrbit } from './EduIcons';
 
 interface AgentStreamTraceProps {
@@ -20,11 +20,28 @@ export const AgentStreamTrace: React.FC<AgentStreamTraceProps> = ({
   stopNote,
   onStop,
 }) => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!isStreaming) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isStreaming]);
+
   if (!isStreaming && !errorMessage && !stopNote) return null;
 
   return (
     <div
       className="stream-trace hk-view-enter"
+      role={errorMessage ? 'alert' : 'status'}
+      aria-live={errorMessage ? 'assertive' : 'polite'}
       style={
         !isStreaming && !errorMessage && stopNote
           ? { color: 'var(--ink-secondary)', borderLeftColor: 'var(--border-strong)', background: 'var(--bg-subtle)' }
@@ -55,7 +72,9 @@ export const AgentStreamTrace: React.FC<AgentStreamTraceProps> = ({
 
         {isStreaming && !errorMessage && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            <span className="stamp-badge stamp-accent mono-num">进行中</span>
+            <span className="stamp-badge stamp-accent mono-num tabular-nums" data-testid="stream-trace-elapsed">
+              已用 {elapsedSec}s
+            </span>
             {onStop && (
               <button
                 type="button"

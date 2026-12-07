@@ -10,6 +10,7 @@ interface HkMyCoursesViewProps {
   onOpenCourseSpace: (courseId: string) => void;
   onOpenWhiteboard: (courseId: string, lectureId: string) => void;
   onOpenCheatsheet: (courseId: string) => void;
+  onOpenCalendar?: () => void;
   onOpenMarketplace: () => void;
   onGoCreateCourse: () => void;
   onCourseDeleted?: (courseId: string) => void;
@@ -27,6 +28,7 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   onOpenCourseSpace,
   onOpenWhiteboard,
   onOpenCheatsheet,
+  onOpenCalendar,
   onOpenMarketplace,
   onGoCreateCourse,
   onCourseDeleted,
@@ -51,6 +53,13 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
   const { value: animatedWeeklySessions } = useAnimatedNumber(weeklyTracker?.total_sessions ?? 0, 320);
   useAutoDismiss(deleteError, () => setDeleteError(''), 4500);
   useAutoDismiss(deleteNotice, () => setDeleteNotice(''), 3800, deleteNoticeSeq);
+  useAutoDismiss(
+    confirmDeleteId,
+    () => {
+      if (!deletingId) setConfirmDeleteId(null);
+    },
+    4000
+  );
 
   useEffect(() => {
     if (menuId) setCachedMenuId(menuId);
@@ -500,7 +509,31 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
           <div className="paper-folio" style={{ padding: '18px 20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
               <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>本周</span>
-              <HkIcon name="calendar" size={16} />
+              {onOpenCalendar ? (
+                <button
+                  type="button"
+                  onClick={onOpenCalendar}
+                  data-testid="courses-open-calendar-btn"
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    padding: 0,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: 'var(--accent)',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  <HkIcon name="calendar" size={14} />
+                  <span>查看日历 →</span>
+                </button>
+              ) : (
+                <HkIcon name="calendar" size={16} />
+              )}
             </div>
             <div className="tabular-nums" style={{ fontSize: 22, fontWeight: 700, color: 'var(--ink-primary)' }}>
               已学 {animatedWeeklySessions} 个学习单元
@@ -509,7 +542,19 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
               完成白板课堂或随堂测验即可累计本周学习节次。
             </div>
 
-            <div className="hk-week-tiles">
+            <div
+              className="hk-week-tiles"
+              role={onOpenCalendar ? 'button' : undefined}
+              tabIndex={onOpenCalendar ? 0 : undefined}
+              style={onOpenCalendar ? { cursor: 'pointer' } : undefined}
+              onClick={onOpenCalendar}
+              onKeyDown={(e) => {
+                if (onOpenCalendar && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  onOpenCalendar();
+                }
+              }}
+            >
               {(weeklyTracker?.days || [
                 { label: '一', date: '1', count: 0, is_today: false },
                 { label: '二', date: '2', count: 0, is_today: false },

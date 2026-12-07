@@ -57,14 +57,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v8.3"
+        aria-label="版本更新 · v8.4"
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v8.3</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.3 更新说明</h2>
+            <span className="badge badge-info">版本更新 · v8.4</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.4 更新说明</h2>
           </div>
           <button ref={closeBtnRef} type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 白板课堂实时变速换声、单笔橡皮擦与可撤回清空、顶栏上下讲直切</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 课程空间随堂微测自动归档错题、配套资源一键直达与日历待办顺延/原地编辑</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              讲课途中调节语速或切换讲师音色即刻生效无需重头再来；手写批注新增单笔橡皮擦（快捷键 E）与「撤回清空」防误删保护；逐段模式下点击未展开板书块即可直接揭示，顶栏支持 ‹ / › 一键切换前后讲次。
+              课程空间随堂微测支持 A–D 键选答案，答错题目自动记入错题本并定位提醒未答题目；生成配套教案/课件/测验卷后通知栏支持「立即打开 →」直达；学习日历自动提示前序未完待办并支持「一键顺延到今天」、原地修改任务时长及多计划切换。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 草稿配图点击放大灯箱、变式自测入错题本、掌握星级筛选与日历直达</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 公式安全的关键词高亮标记、速查表「自测 / 转课件」与知识库上下篇直切</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              答疑与白板上传的手写草稿缩略图支持点击高清放大预览；同类梯度变式题作答后支持一键收入错题本，错题本新增「待巩固 / 较熟悉 / 已掌握」星级快筛，7 日复习计划支持一键打开学习日历。
+              学科速查表、个人知识库与课程资料章节检索全面支持不破坏数学公式的关键词高亮；速查表新增「自测本页考点」与「转为课件」出口，知识库章节预览弹窗新增 ‹ / › 上下篇切换与整篇提问入口。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 首页建课四阶段实时进度卡、输入框自适应增高与全站深色/触控/打印精修</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 历史归档全卡片点击直达与细分筛选、顶栏头像菜单快捷签到与全站焦点归位</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              打造课程实时呈现四阶段进度与计时，输入框随行数自然增高并在「+」菜单支持多选个人知识库讲义；全面优化深色模式标签对比度、移动端触控热区、打印讲义纯净排版与减少动态效果适配。
+              历史页支持按「试卷 / 学情诊断 / 错题记录」二次快筛、全卡片点击直达及两步防误删；顶栏头像菜单支持一键每日签到（手机端同样顺手）且点击外部操作不再被遮罩拦截；收起侧边栏自动悬浮显示功能提示。
             </div>
           </div>
 

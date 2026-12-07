@@ -181,10 +181,51 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   const [kbNoticeSeq, setKbNoticeSeq] = useState(0);
   const [chunkFilter, setChunkFilter] = useState('');
   useAutoDismiss(kbNotice, () => setKbNotice(''), 3800, kbNoticeSeq);
+  useAutoDismiss(
+    confirmDeleteId,
+    () => {
+      if (!deletingId) setConfirmDeleteId(null);
+    },
+    4000
+  );
   const fileRef = useRef<HTMLInputElement | null>(null);
   const chunkRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const searchReqRef = useRef(0);
   const inspectReqRef = useRef(0);
+  const modalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const modalPrevFocusRef = useRef<HTMLElement | null>(null);
+  const modalFocusedOnOpenRef = useRef(false);
+  const modalWasOpenRef = useRef(false);
+  const suppressModalRestoreRef = useRef(false);
+
+  useEffect(() => {
+    const isOpen = Boolean(activeDoc);
+    if (isOpen && !modalWasOpenRef.current) {
+      modalPrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      modalFocusedOnOpenRef.current = false;
+      suppressModalRestoreRef.current = false;
+    } else if (!isOpen && modalWasOpenRef.current) {
+      modalFocusedOnOpenRef.current = false;
+      const shouldRestore = !suppressModalRestoreRef.current;
+      suppressModalRestoreRef.current = false;
+      const returnEl = modalPrevFocusRef.current;
+      modalPrevFocusRef.current = null;
+      if (shouldRestore && returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    modalWasOpenRef.current = isOpen;
+  }, [activeDoc]);
+
+  useEffect(() => {
+    if (!activeDoc || !docMounted || modalFocusedOnOpenRef.current) return;
+    modalFocusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      modalCloseBtnRef.current?.focus();
+    });
+  }, [activeDoc, docMounted]);
 
   const closeActiveDoc = () => {
     inspectReqRef.current += 1;
@@ -545,14 +586,14 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
-                    {h.doc_title} · <MathText text={cleanSnippet(h.chapter_title)} inline />
+                    {h.doc_title} · <MathText text={cleanSnippet(h.chapter_title)} inline highlightQuery={query} />
                   </div>
                   <span style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, flexShrink: 0 }}>
                     查看所属文档 →
                   </span>
                 </div>
                 <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 6, lineHeight: 1.6 }}>
-                  <MathText text={truncateMathSafe(cleanSnippet(h.content), 260)} />
+                  <MathText text={truncateMathSafe(cleanSnippet(h.content), 260)} highlightQuery={query} />
                 </div>
               </button>
             ))}
@@ -648,16 +689,74 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
             style={{ maxWidth: 680 }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <h2 style={{ margin: 0, fontSize: 19 }}>{cachedDoc.title} · 分章内容</h2>
-              <button
-                type="button"
-                className="hk-collapse-btn"
-                aria-label="关闭"
-                onClick={closeActiveDoc}
-              >
-                ✕
-              </button>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                {docs.length > 1 && (() => {
+                  const curIdx = docs.findIndex((d) => d.id === cachedDoc.id);
+                  const prevDoc = curIdx > 0 ? docs[curIdx - 1] : null;
+                  const nextDoc = curIdx >= 0 && curIdx < docs.length - 1 ? docs[curIdx + 1] : null;
+                  return (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="hk-circle-btn"
+                        style={{ width: 28, height: 28 }}
+                        disabled={!prevDoc || loadingChunks}
+                        title={prevDoc ? `上一篇：${prevDoc.title}` : '已是第一篇'}
+                        aria-label="上一篇文档"
+                        onClick={() => prevDoc && void handleInspectDoc(prevDoc)}
+                        data-testid="kb-modal-prev-doc"
+                      >
+                        ‹
+                      </button>
+                      <button
+                        type="button"
+                        className="hk-circle-btn"
+                        style={{ width: 28, height: 28 }}
+                        disabled={!nextDoc || loadingChunks}
+                        title={nextDoc ? `下一篇：${nextDoc.title}` : '已是最后一篇'}
+                        aria-label="下一篇文档"
+                        onClick={() => nextDoc && void handleInspectDoc(nextDoc)}
+                        data-testid="kb-modal-next-doc"
+                      >
+                        ›
+                      </button>
+                    </span>
+                  );
+                })()}
+                <h2 style={{ margin: 0, fontSize: 19, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {cachedDoc.title} · 分章内容
+                </h2>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                {onAskFromChunk && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const summarySnippet = chunks
+                        .slice(0, 2)
+                        .map((c) => cleanSnippet(c.content))
+                        .join('\n');
+                      suppressModalRestoreRef.current = true;
+                      closeActiveDoc();
+                      onAskFromChunk(cachedDoc.title, '整篇核心脉络', summarySnippet || cachedDoc.title);
+                    }}
+                    data-testid="kb-modal-ask-doc-btn"
+                  >
+                    围绕此资料提问
+                  </button>
+                )}
+                <button
+                  ref={modalCloseBtnRef}
+                  type="button"
+                  className="hk-collapse-btn"
+                  aria-label="关闭"
+                  onClick={closeActiveDoc}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
             {loadingChunks ? (
               <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
@@ -764,7 +863,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                           >
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
                               <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
-                                <MathText text={cleanedTitle} inline />
+                                <MathText text={cleanedTitle} inline highlightQuery={chunkFilter} />
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
@@ -774,6 +873,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                                     className="btn btn-surface btn-sm"
                                     style={{ padding: '2px 9px', fontSize: 11.5 }}
                                     onClick={() => {
+                                      suppressModalRestoreRef.current = true;
                                       closeActiveDoc();
                                       onAskFromChunk(cachedDoc.title, cleanedTitle, cleanedBody);
                                     }}
@@ -784,7 +884,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                               </div>
                             </div>
                             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
-                              <MathText text={cleanedBody} />
+                              <MathText text={cleanedBody} highlightQuery={chunkFilter} />
                             </div>
                           </div>
                         );

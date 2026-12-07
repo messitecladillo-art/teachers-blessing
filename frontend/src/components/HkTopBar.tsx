@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { HkRoute, HomeTab, LLMStatusSummary } from '../types';
+import { apiJson } from '../services/api';
+import { BillingSummary, HkRoute, HomeTab, LLMStatusSummary } from '../types';
 import { UI_LABELS } from '../utils/i18n';
 import { applyThemePreference, getSavedThemePreference, useAnimatedNumber, useAnimatedPresence } from '../utils/motion';
 import { HkScholarAvatar } from './HkAssets';
@@ -22,6 +23,7 @@ interface HkTopBarProps {
   onOpenInsights: () => void;
   onBackFromTool?: () => void;
   onOpenCommandPalette?: () => void;
+  onLlmUpdated?: (next: LLMStatusSummary) => void;
 }
 
 export const HkTopBar: React.FC<HkTopBarProps> = ({
@@ -42,9 +44,12 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   onOpenInsights,
   onBackFromTool,
   onOpenCommandPalette,
+  onLlmUpdated,
 }) => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
   const { mounted: avatarMenuMounted, phase: avatarMenuPhase } = useAnimatedPresence(avatarMenuOpen, 140, false);
+  const avatarMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const avatarBtnRef = useRef<HTMLButtonElement | null>(null);
   const avatarMenuRef = useRef<HTMLDivElement | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -95,7 +100,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
         avatarBtnRef.current?.focus();
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const items = Array.from(
-          avatarMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') || []
+          avatarMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') || []
         );
         if (!items.length) return;
         e.preventDefault();
@@ -109,9 +114,34 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
         items[nextIdx]?.focus();
       }
     };
+    const onMouseDown = (e: MouseEvent) => {
+      if (!avatarMenuWrapRef.current?.contains(e.target as Node | null)) {
+        setAvatarMenuOpen(false);
+      }
+    };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
   }, [avatarMenuOpen]);
+
+  const handleQuickCheckin = async () => {
+    if (checkingIn || llmStatus?.billing?.checked_in_today) return;
+    setCheckingIn(true);
+    try {
+      const res = await apiJson<{ billing?: BillingSummary }>('/api/system/billing/checkin', { method: 'POST' });
+      if (res.billing && llmStatus && onLlmUpdated) {
+        onLlmUpdated({ ...llmStatus, billing: res.billing });
+      }
+    } catch {
+      onOpenSettings('model');
+      setAvatarMenuOpen(false);
+    } finally {
+      setCheckingIn(false);
+    }
+  };
 
   const toggleTheme = () => {
     const next = isDark ? 'light' : 'dark';
@@ -164,6 +194,16 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             role="tablist"
             aria-label="首页工作模式"
             style={{ '--seg-count': 2, '--seg-index': homeTab === 'craft' ? 0 : 1 } as React.CSSProperties}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+              e.preventDefault();
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+              if (tabs.length < 2) return;
+              const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+              const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+              tabs[nextIdx]?.click();
+              tabs[nextIdx]?.focus();
+            }}
           >
             <button
               type="button"
@@ -271,7 +311,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           </span>
         </button>
 
-        <div style={{ position: 'relative' }}>
+        <div ref={avatarMenuWrapRef} style={{ position: 'relative' }}>
           <button
             ref={avatarBtnRef}
             type="button"
@@ -302,30 +342,45 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           </button>
 
           {avatarMenuMounted && (
-            <>
-              <div
-                style={{ position: 'fixed', inset: 0, zIndex: 55 }}
-                onClick={() => setAvatarMenuOpen(false)}
-              />
-              <div ref={avatarMenuRef} role="menu" className={`hk-popover-menu right ${avatarMenuPhase}`} style={{ minWidth: 215 }}>
-                <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-hairline)', marginBottom: 4 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>知学研习者</div>
-                  <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {animatedCredits} 积分
-                  </div>
+            <div ref={avatarMenuRef} role="menu" className={`hk-popover-menu right ${avatarMenuPhase}`} style={{ minWidth: 220 }}>
+              <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-hairline)', marginBottom: 4 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>知学研习者</div>
+                <div className="tabular-nums" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                  {llmStatus?.billing?.plan_name || '免费体验版'} · 剩余 {animatedCredits} 积分
                 </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="hk-popover-row"
-                  style={{ color: 'var(--accent)', fontWeight: 600 }}
-                  onClick={() => {
-                    setAvatarMenuOpen(false);
-                    onOpenSettings('model');
-                  }}
-                >
-                  <span>💎 会员权益与学习积分</span>
-                </button>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                className="hk-popover-row tabular-nums"
+                disabled={checkingIn || Boolean(llmStatus?.billing?.checked_in_today)}
+                style={{
+                  color: llmStatus?.billing?.checked_in_today ? 'var(--success)' : 'var(--accent)',
+                  fontWeight: 600,
+                }}
+                onClick={() => void handleQuickCheckin()}
+                data-testid="topbar-menu-checkin-btn"
+              >
+                <span>
+                  {checkingIn
+                    ? '正在签到…'
+                    : llmStatus?.billing?.checked_in_today
+                    ? '✓ 今日已签到 (+30)'
+                    : '📅 每日签到领 +30 积分'}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="hk-popover-row"
+                style={{ color: 'var(--accent)', fontWeight: 600 }}
+                onClick={() => {
+                  setAvatarMenuOpen(false);
+                  onOpenSettings('model');
+                }}
+              >
+                <span>💎 会员权益与学习积分</span>
+              </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -397,8 +452,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 >
                   <span>隐私清理与使用统计</span>
                 </button>
-              </div>
-            </>
+            </div>
           )}
         </div>
       </div>

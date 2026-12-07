@@ -6,7 +6,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
-import { useAnimatedPresence, useAutoDismiss } from '../utils/motion';
+import { smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { cleanSnippet } from './HkKnowledgeBaseView';
 
 interface HkCourseSpaceViewProps {
@@ -58,9 +58,18 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [isExpandDrag, setIsExpandDrag] = useState(false);
   const [generatingCompanion, setGeneratingCompanion] = useState<'lesson' | 'ppt' | 'exam' | null>(null);
   const [notice, setNotice] = useState('');
+  const [noticeLink, setNoticeLink] = useState<{ kind: 'lesson' | 'ppt' | 'exam'; id: string } | null>(null);
   const [noticeSeq, setNoticeSeq] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
-  useAutoDismiss(notice, () => setNotice(''), 3800, noticeSeq);
+  useAutoDismiss(
+    notice,
+    () => {
+      setNotice('');
+      setNoticeLink(null);
+    },
+    4500,
+    noticeSeq
+  );
 
   // Course Material Chapter Preview Modal state
   const [previewDoc, setPreviewDoc] = useState<SourceDocMeta | null>(null);
@@ -71,10 +80,16 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [previewChunksError, setPreviewChunksError] = useState('');
   const [previewChunkFilter, setPreviewChunkFilter] = useState('');
   const previewReqRef = useRef(0);
+  const previewDocCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previewPrevFocusRef = useRef<HTMLElement | null>(null);
+  const previewFocusedOnOpenRef = useRef(false);
+  const previewWasOpenRef = useRef(false);
+  const suppressPreviewRestoreRef = useRef(false);
 
-  const pushNotice = (msg: string) => {
+  const pushNotice = (msg: string, link: { kind: 'lesson' | 'ppt' | 'exam'; id: string } | null = null) => {
     setErrorMsg('');
     setNotice(msg);
+    setNoticeLink(link);
     setNoticeSeq((n) => n + 1);
   };
 
@@ -86,6 +101,68 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [confirmIncompleteQuiz, setConfirmIncompleteQuiz] = useState(false);
   const [submittingQuiz, setSubmittingQuiz] = useState(false);
+  const [quizErrorSavedMap, setQuizErrorSavedMap] = useState<Record<string, 'saving' | 'saved' | 'failed'>>({});
+  const quizCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const quizCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const quizPrevFocusRef = useRef<HTMLElement | null>(null);
+  const quizFocusedOnOpenRef = useRef(false);
+  const quizWasOpenRef = useRef(false);
+  useAutoDismiss(confirmIncompleteQuiz, () => setConfirmIncompleteQuiz(false), 4000);
+
+  useEffect(() => {
+    const isOpen = Boolean(previewDoc);
+    if (isOpen && !previewWasOpenRef.current) {
+      previewPrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      previewFocusedOnOpenRef.current = false;
+      suppressPreviewRestoreRef.current = false;
+    } else if (!isOpen && previewWasOpenRef.current) {
+      previewFocusedOnOpenRef.current = false;
+      const shouldRestore = !suppressPreviewRestoreRef.current;
+      suppressPreviewRestoreRef.current = false;
+      const returnEl = previewPrevFocusRef.current;
+      previewPrevFocusRef.current = null;
+      if (shouldRestore && returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    previewWasOpenRef.current = isOpen;
+  }, [previewDoc]);
+
+  useEffect(() => {
+    if (!previewDoc || !previewDocMounted || previewFocusedOnOpenRef.current) return;
+    previewFocusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      previewDocCloseBtnRef.current?.focus();
+    });
+  }, [previewDoc, previewDocMounted]);
+
+  useEffect(() => {
+    const isOpen = Boolean(quizLecture);
+    if (isOpen && !quizWasOpenRef.current) {
+      quizPrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      quizFocusedOnOpenRef.current = false;
+    } else if (!isOpen && quizWasOpenRef.current) {
+      quizFocusedOnOpenRef.current = false;
+      const returnEl = quizPrevFocusRef.current;
+      quizPrevFocusRef.current = null;
+      if (returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    quizWasOpenRef.current = isOpen;
+  }, [quizLecture]);
+
+  useEffect(() => {
+    if (!quizLecture || !quizMounted || quizFocusedOnOpenRef.current) return;
+    quizFocusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      quizCloseBtnRef.current?.focus();
+    });
+  }, [quizLecture, quizMounted]);
 
   useEffect(() => {
     if (quizLecture) setCachedQuizLecture(quizLecture);
@@ -184,7 +261,9 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     closeDocPreview();
     setQuizAnswers({});
     setQuizSubmitted(false);
+    setQuizErrorSavedMap({});
     setNotice('');
+    setNoticeLink(null);
     setErrorMsg('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course.id]);
@@ -307,10 +386,19 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         onCourseUpdated(res.course);
         onArtifactsChanged?.();
         const label = kind === 'lesson' ? '配套教学教案' : kind === 'ppt' ? '同步演示课件' : '配套随堂测验卷';
-        pushNotice(`已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`);
-        const newExamId = res.course.linked_ids?.exam_id || res.linked_item?.id;
-        if (openOnReady && kind === 'exam' && newExamId) {
-          onOpenLinkedTool('exam', newExamId);
+        const createdId =
+          res.linked_item?.id ||
+          (kind === 'lesson'
+            ? res.course.linked_ids?.lesson_id
+            : kind === 'ppt'
+            ? res.course.linked_ids?.deck_id
+            : res.course.linked_ids?.exam_id);
+        pushNotice(
+          `已生成${label}${res.linked_item?.title ? `《${res.linked_item.title}》` : ''}`,
+          createdId ? { kind, id: createdId } : null
+        );
+        if (openOnReady && kind === 'exam' && createdId) {
+          onOpenLinkedTool('exam', createdId);
         }
       }
     } catch (err) {
@@ -322,6 +410,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
   const handleOpenQuiz = (lec: CourseLecture) => {
     setConfirmIncompleteQuiz(false);
+    setQuizErrorSavedMap({});
     if (lec.quiz_items && lec.quiz_items.length > 0) {
       setQuizLecture(lec);
       setQuizAnswers({});
@@ -337,6 +426,33 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     setQuizSubmitted(false);
   };
 
+  const saveQuizItemToErrorBook = async (
+    lec: CourseLecture,
+    q: NonNullable<CourseLecture['quiz_items']>[number],
+    userChoice: string
+  ) => {
+    setQuizErrorSavedMap((prev) => ({ ...prev, [q.id]: 'saving' }));
+    try {
+      await apiJson('/api/tutor/error-book', {
+        method: 'POST',
+        body: JSON.stringify({
+          subject: course.subject || '高中数学',
+          grade_level: course.grade_level || '高二年级',
+          topic_tag: `${course.title} · ${lec.title}`,
+          question_text: q.question,
+          my_mistake: userChoice ? `作答 ${userChoice}，标准答案 ${q.answer}` : `未作答，标准答案 ${q.answer}`,
+          key_takeaway: q.explanation || `正确答案：${q.answer}`,
+          solution_json: { steps: [], final_answer: q.answer },
+        }),
+      });
+      setQuizErrorSavedMap((prev) => ({ ...prev, [q.id]: 'saved' }));
+      return true;
+    } catch {
+      setQuizErrorSavedMap((prev) => ({ ...prev, [q.id]: 'failed' }));
+      return false;
+    }
+  };
+
   const handleSubmitQuickQuiz = async (forceSubmit = false) => {
     if (!quizLecture || submittingQuiz) return;
     const items = quizLecture.quiz_items || [];
@@ -344,21 +460,67 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
     if (answered === 0) return;
     if (answered < items.length && !forceSubmit) {
       setConfirmIncompleteQuiz(true);
+      const firstUnanswered = items.find((it) => !quizAnswers[it.id]);
+      if (firstUnanswered) {
+        window.requestAnimationFrame(() => {
+          quizCardRefs.current[firstUnanswered.id]?.scrollIntoView({
+            behavior: smoothScrollBehavior(),
+            block: 'center',
+          });
+        });
+      }
       return;
     }
     setConfirmIncompleteQuiz(false);
     setSubmittingQuiz(true);
     setQuizSubmitted(true);
     const correctCount = items.filter((it) => quizAnswers[it.id] === it.answer).length;
-    const nextMastery: LectureMastery = correctCount === items.length && items.length > 0 ? 'mastered' : 'familiar';
+    const wrongItems = items.filter((it) => quizAnswers[it.id] !== it.answer);
+    const order: Record<LectureMastery, number> = {
+      unstarted: 0,
+      attempted: 1,
+      familiar: 2,
+      proficient: 3,
+      mastered: 4,
+    };
+    const earnedMastery: LectureMastery =
+      correctCount === items.length && items.length > 0
+        ? 'mastered'
+        : items.length > 0 && correctCount / items.length >= 0.6
+        ? 'proficient'
+        : correctCount > 0
+        ? 'familiar'
+        : 'attempted';
+    const latestQuizLec =
+      allLectures.find((x) => x.lecture.id === quizLecture.id)?.lecture || quizLecture;
+    const baselineMastery: LectureMastery =
+      order[latestQuizLec.mastery] > order[quizLecture.mastery]
+        ? latestQuizLec.mastery
+        : quizLecture.mastery;
+    const nextMastery: LectureMastery =
+      order[earnedMastery] > order[baselineMastery] ? earnedMastery : baselineMastery;
     try {
-      const res = await apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
-        method: 'PATCH',
-        body: JSON.stringify({ lecture_id: quizLecture.id, mastery: nextMastery }),
-      });
-      if (res.course) onCourseUpdated(res.course);
-    } catch {
-      /* ignore */
+      const [progressRes, savedFlags] = await Promise.all([
+        apiJson<{ course: CourseRecord }>(`/api/courses/${course.id}/progress`, {
+          method: 'PATCH',
+          body: JSON.stringify({ lecture_id: quizLecture.id, mastery: nextMastery }),
+        }).catch(() => null),
+        wrongItems.length > 0
+          ? Promise.all(wrongItems.map((q) => saveQuizItemToErrorBook(quizLecture, q, quizAnswers[q.id] || '')))
+          : Promise.resolve([] as boolean[]),
+      ]);
+      if (progressRes?.course) {
+        onCourseUpdated(progressRes.course);
+        const refreshedLec = progressRes.course.units
+          .flatMap((u) => u.lectures)
+          .find((l) => l.id === quizLecture.id);
+        if (refreshedLec) {
+          setQuizLecture((cur) => (cur && cur.id === refreshedLec.id ? refreshedLec : cur));
+        }
+      }
+      if (savedFlags.some(Boolean)) {
+        onArtifactsChanged?.();
+      }
     } finally {
       setSubmittingQuiz(false);
     }
@@ -806,7 +968,32 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         </div>
 
         {errorMsg && <div className="callout-danger hk-stage-swap" style={{ fontSize: 13 }}>{errorMsg}</div>}
-        {notice && <div className="callout-verified hk-stage-swap" style={{ fontSize: 13 }}>{notice}</div>}
+        {notice && (
+          <div
+            className="callout-verified hk-stage-swap"
+            style={{
+              fontSize: 13,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <span>{notice}</span>
+            {noticeLink && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ padding: '3px 11px', fontSize: 12 }}
+                onClick={() => onOpenLinkedTool(noticeLink.kind, noticeLink.id)}
+                data-testid="course-notice-open-btn"
+              >
+                立即打开 →
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Mastery Legend + Horizontal Path + Next Step CTA */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1028,13 +1215,20 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                   className="btn btn-primary btn-sm"
                   onClick={() => {
                     const docTitle = cachedPreviewDoc.title;
+                    suppressPreviewRestoreRef.current = true;
                     closeDocPreview();
                     onAskInstantHelp(`请结合课程《${course.title}》的参考资料《${docTitle}》帮我梳理核心脉络与易错反例。`);
                   }}
                 >
                   围绕此资料提问
                 </button>
-                <button type="button" className="hk-collapse-btn" aria-label="关闭资料预览" onClick={closeDocPreview}>
+                <button
+                  ref={previewDocCloseBtnRef}
+                  type="button"
+                  className="hk-collapse-btn"
+                  aria-label="关闭资料预览"
+                  onClick={closeDocPreview}
+                >
                   ✕
                 </button>
               </div>
@@ -1124,7 +1318,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                           <div key={ch.id} className="card-compact">
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
                               <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
-                                <MathText text={cleanedTitle} inline />
+                                <MathText text={cleanedTitle} inline highlightQuery={previewChunkFilter} />
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                 <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
@@ -1133,6 +1327,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                                   className="btn btn-surface btn-sm"
                                   style={{ padding: '2px 9px', fontSize: 11.5 }}
                                   onClick={() => {
+                                    suppressPreviewRestoreRef.current = true;
                                     closeDocPreview();
                                     onAskInstantHelp(
                                       `我在学习《${course.title}》参考资料《${cachedPreviewDoc.title}》的「${cleanedTitle}」，请帮我深入讲解：\n${cleanedBody.slice(0, 220)}`
@@ -1144,7 +1339,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                               </div>
                             </div>
                             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
-                              <MathText text={cleanedBody} />
+                              <MathText text={cleanedBody} highlightQuery={previewChunkFilter} />
                             </div>
                           </div>
                         );
@@ -1170,11 +1365,39 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             style={{ maxWidth: 620 }}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !quizSubmitted) {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !quizSubmitted) {
                 const answered = (cachedQuizLecture.quiz_items || []).filter((it) => Boolean(quizAnswers[it.id])).length;
                 if (answered > 0) {
                   e.preventDefault();
                   void handleSubmitQuickQuiz();
+                }
+                return;
+              }
+              if (!quizSubmitted && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const targetEl = e.target as HTMLElement | null;
+                const tag = targetEl?.tagName?.toLowerCase() || '';
+                if (tag === 'input' || tag === 'textarea' || tag === 'select' || targetEl?.isContentEditable) return;
+                const keyUpper = e.key.toUpperCase();
+                const letterIdx = 'ABCDEF'.indexOf(keyUpper);
+                const numIdx = '123456'.indexOf(keyUpper);
+                const optIdx = letterIdx !== -1 ? letterIdx : numIdx;
+                if (optIdx !== -1) {
+                  const qItems = cachedQuizLecture.quiz_items || [];
+                  const focusedCardId = targetEl?.closest('[data-quiz-card-id]')?.getAttribute('data-quiz-card-id');
+                  const targetQ =
+                    (focusedCardId ? qItems.find((it) => it.id === focusedCardId) : undefined) ||
+                    qItems.find((it) => !quizAnswers[it.id]) ||
+                    (qItems.length === 1 ? qItems[0] : undefined);
+                  if (targetQ && targetQ.options[optIdx]) {
+                    e.preventDefault();
+                    const chosenLetter = targetQ.options[optIdx].trim().charAt(0);
+                    setConfirmIncompleteQuiz(false);
+                    setQuizAnswers((prev) => ({
+                      ...prev,
+                      [targetQ.id]: prev[targetQ.id] === chosenLetter ? '' : chosenLetter,
+                    }));
+                  }
                 }
               }
             }}
@@ -1191,7 +1414,14 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 </div>
                 <h2 style={{ margin: '6px 0 0', fontSize: 19 }}>{cachedQuizLecture.title}</h2>
               </div>
-              <button type="button" className="hk-collapse-btn" aria-label="关闭随堂微测" disabled={submittingQuiz} onClick={closeQuickQuiz}>
+              <button
+                ref={quizCloseBtnRef}
+                type="button"
+                className="hk-collapse-btn"
+                aria-label="关闭随堂微测"
+                disabled={submittingQuiz}
+                onClick={closeQuickQuiz}
+              >
                 ✕
               </button>
             </div>
@@ -1214,48 +1444,105 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                     </div>
                   );
                 })()}
-                {cachedQuizLecture.quiz_items.map((q, qi) => (
-                  <div key={q.id} className="card-compact">
-                    <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>
-                      <MathText text={`${qi + 1}. ${q.question}`} />
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {q.options.map((opt) => {
-                        const letter = opt.trim().charAt(0);
-                        const selected = quizAnswers[q.id] === letter;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            className={`btn ${selected ? 'btn-primary' : 'btn-surface'}`}
-                            style={{ justifyContent: 'flex-start', borderRadius: 10, padding: '8px 12px', textAlign: 'left' }}
-                            disabled={quizSubmitted}
-                            onClick={() => {
-                              setConfirmIncompleteQuiz(false);
-                              setQuizAnswers((prev) => ({
-                                ...prev,
-                                [q.id]: prev[q.id] === letter ? '' : letter,
-                              }));
-                            }}
-                          >
-                            <MathText text={opt} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {quizSubmitted && (
-                      <div
-                        className={`${quizAnswers[q.id] === q.answer ? 'callout-verified' : 'callout-warn'} hk-stage-swap`}
-                        style={{ marginTop: 10, fontSize: 12.5 }}
-                      >
-                        <strong>正确答案：{q.answer}</strong>
-                        <div style={{ marginTop: 4 }}>
-                          <MathText text={q.explanation} />
+                {cachedQuizLecture.quiz_items.map((q, qi) => {
+                  const isUnansweredWarn = !quizSubmitted && confirmIncompleteQuiz && !quizAnswers[q.id];
+                  const isCorrect = quizAnswers[q.id] === q.answer;
+                  const errSaveState = quizErrorSavedMap[q.id];
+                  return (
+                    <div
+                      key={q.id}
+                      ref={(el) => {
+                        quizCardRefs.current[q.id] = el;
+                      }}
+                      data-quiz-card-id={q.id}
+                      tabIndex={-1}
+                      className="card-compact"
+                      style={
+                        isUnansweredWarn
+                          ? {
+                              borderColor: 'var(--warn)',
+                              boxShadow: '0 0 0 2px var(--warn-soft)',
+                              transition: 'border-color 180ms var(--ease-out-expo), box-shadow 180ms var(--ease-out-expo)',
+                            }
+                          : undefined
+                      }
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+                        <div style={{ fontWeight: 600, fontSize: 14 }}>
+                          <MathText text={`${qi + 1}. ${q.question}`} />
                         </div>
+                        {isUnansweredWarn && (
+                          <span className="badge badge-warn" style={{ flexShrink: 0 }}>
+                            待作答
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
-                ))}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {q.options.map((opt) => {
+                          const letter = opt.trim().charAt(0);
+                          const selected = quizAnswers[q.id] === letter;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              className={`btn ${selected ? 'btn-primary' : 'btn-surface'}`}
+                              style={{ justifyContent: 'flex-start', borderRadius: 10, padding: '8px 12px', textAlign: 'left' }}
+                              disabled={quizSubmitted}
+                              onClick={() => {
+                                setConfirmIncompleteQuiz(false);
+                                setQuizAnswers((prev) => ({
+                                  ...prev,
+                                  [q.id]: prev[q.id] === letter ? '' : letter,
+                                }));
+                              }}
+                            >
+                              <MathText text={opt} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {quizSubmitted && (
+                        <div
+                          className={`${isCorrect ? 'callout-verified' : 'callout-warn'} hk-stage-swap`}
+                          style={{ marginTop: 10, fontSize: 12.5 }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                            <strong>正确答案：{q.answer}</strong>
+                            {!isCorrect && (
+                              errSaveState === 'saved' ? (
+                                <span
+                                  className="badge badge-verified"
+                                  data-testid={`course-quiz-auto-err-saved-${q.id}`}
+                                >
+                                  ✓ 已自动记入错题本
+                                </span>
+                              ) : errSaveState === 'saving' ? (
+                                <span className="badge badge-neutral">正在记入错题本…</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-surface btn-sm"
+                                  style={{ padding: '2px 8px', fontSize: 11.5 }}
+                                  onClick={() => {
+                                    void saveQuizItemToErrorBook(cachedQuizLecture, q, quizAnswers[q.id] || '').then((ok) => {
+                                      if (ok) onArtifactsChanged?.();
+                                    });
+                                  }}
+                                  data-testid={`course-quiz-retry-err-btn-${q.id}`}
+                                >
+                                  + 收入错题本
+                                </button>
+                              )
+                            )}
+                          </div>
+                          <div style={{ marginTop: 4 }}>
+                            <MathText text={q.explanation} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   {!quizSubmitted ? (
@@ -1298,15 +1585,22 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                       <button
                         type="button"
                         className="btn btn-surface"
+                        disabled={submittingQuiz}
                         onClick={() => {
                           setQuizAnswers({});
                           setQuizSubmitted(false);
                           setConfirmIncompleteQuiz(false);
+                          setQuizErrorSavedMap({});
                         }}
                       >
                         再做一遍
                       </button>
-                      <button type="button" className="btn btn-primary" onClick={() => setQuizLecture(null)}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={submittingQuiz}
+                        onClick={closeQuickQuiz}
+                      >
                         完成练习
                       </button>
                     </>

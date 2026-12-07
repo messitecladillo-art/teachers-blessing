@@ -1929,6 +1929,20 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+mark.hk-search-mark {
+  background: var(--marker-yellow, #fef08a);
+  color: #181a1f;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] mark.hk-search-mark {
+  background: rgba(250, 204, 21, 0.28);
+  color: #fef08a;
+  box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.35);
+}
+
 .chalkboard-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3295,6 +3309,12 @@ body,
   .hk-cs-term-yellow {
     background: #fef08a !important;
     color: #181a1f !important;
+  }
+  mark.hk-search-mark {
+    background: transparent !important;
+    color: inherit !important;
+    padding: 0 !important;
+    box-shadow: none !important;
   }
   .paper-folio,
   .paper-folio-sheet {

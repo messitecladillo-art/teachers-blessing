@@ -15,6 +15,8 @@ interface HkCheatsheetViewProps {
   onSelectCourse?: (courseId: string | null) => void;
   onBack: () => void;
   onCourseUpdated?: (c: CourseRecord) => void;
+  onPracticeSheet?: (subject: string, gradeLevel: string, prompt: string) => void;
+  onExportToPpt?: (title: string, subject: string, gradeLevel: string, material: string) => void;
 }
 
 const DEFAULT_CHEATSHEET = (topic: string): CheatsheetData => ({
@@ -94,6 +96,8 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   onSelectCourse,
   onBack,
   onCourseUpdated,
+  onPracticeSheet,
+  onExportToPpt,
 }) => {
   const [selectedCourse, setSelectedCourse] = useState<CourseRecord | null>(course);
   const [data, setData] = useState<CheatsheetData>(() => {
@@ -376,6 +380,46 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
           <button type="button" className="btn btn-surface btn-sm" disabled={generating} onClick={handleRegenerate}>
             {generating ? '生成中…' : selectedCourse ? '刷新本课速查' : '生成主题速查'}
           </button>
+          {onPracticeSheet && (
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              onClick={() => {
+                const subj = selectedCourse?.subject || '高中数学';
+                const grade = selectedCourse?.grade_level || '高二年级';
+                const terms = (data.sections || [])
+                  .flatMap((s) => (s.items || []).map((it) => it.term))
+                  .filter(Boolean)
+                  .slice(0, 4);
+                onPracticeSheet(
+                  subj,
+                  grade,
+                  `请围绕《${data.title}》的核心考点（${terms.join('、') || topicInput}）出 1 道典型综合辨析题，并附三级启发提示与变式自测。`
+                );
+              }}
+              data-testid="btn-cs-practice"
+            >
+              🎯 自测本页考点
+            </button>
+          )}
+          {onExportToPpt && (
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              onClick={() => {
+                const cleanTitle = (data.title || topicInput || '重点速查').replace(/\s*·\s*.*$/, '').trim();
+                onExportToPpt(
+                  cleanTitle,
+                  selectedCourse?.subject || '高中数学',
+                  selectedCourse?.grade_level || '高二年级',
+                  formatCheatsheetMarkdown(data)
+                );
+              }}
+              data-testid="btn-cs-to-ppt"
+            >
+              🎞️ 转为课件
+            </button>
+          )}
           <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
           <button type="button" className="btn btn-primary btn-sm" onClick={handleSafePrint} data-testid="cheatsheet-print-btn">
             打印 / 导出 PDF
@@ -516,7 +560,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--border-hairline)', paddingBottom: 8, marginBottom: 10 }}>
                 <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>
-                  <MathText text={sec.title} inline />
+                  <MathText text={sec.title} inline highlightQuery={filterQuery} />
                 </strong>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   {sec.badge && <span className="badge badge-info">{sec.badge}</span>}
@@ -551,14 +595,14 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
                             }),
                       }}
                     >
-                      <MathText text={it.term} inline />
+                      <MathText text={it.term} inline highlightQuery={filterQuery} />
                     </div>
                     <div style={{ color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                      <MathText text={it.formula_or_rule} />
+                      <MathText text={it.formula_or_rule} highlightQuery={filterQuery} />
                     </div>
                     {it.trap_note && (
                       <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>
-                        注意：<MathText text={it.trap_note} inline />
+                        注意：<MathText text={it.trap_note} inline highlightQuery={filterQuery} />
                       </div>
                     )}
                   </div>

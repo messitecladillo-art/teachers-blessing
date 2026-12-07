@@ -75,7 +75,19 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
       <aside className={`hk-sidebar ${collapsed ? 'collapsed' : ''} ${mobileMounted ? 'mobile-animating' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div>
           <div className="hk-sidebar-brand">
-            <div className="hk-brand-left" onClick={() => handleNav('home')}>
+            <div
+              className="hk-brand-left"
+              role="button"
+              tabIndex={0}
+              aria-label={`${t.brandName} · 返回首页`}
+              onClick={() => handleNav('home')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleNav('home');
+                }
+              }}
+            >
               <HkBrandLogo size={26} />
               <span className="hk-brand-title">{t.brandName}</span>
             </div>
@@ -97,6 +109,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
           <nav className="hk-nav-list" aria-label="主导航">
             <button
               type="button"
+              title={collapsed ? t.navHome : undefined}
               className={`hk-nav-item ${navActive(['home']) ? 'active' : ''}`}
               onClick={() => handleNav('home')}
             >
@@ -108,6 +121,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
             <button
               type="button"
+              title={collapsed ? t.navCourses : undefined}
               className={`hk-nav-item ${navActive(['courses', 'course_space', 'whiteboard']) ? 'active' : ''}`}
               onClick={() => handleNav('courses')}
             >
@@ -119,6 +133,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
             <button
               type="button"
+              title={collapsed ? t.navMarket : undefined}
               className={`hk-nav-item ${navActive(['marketplace']) ? 'active' : ''}`}
               onClick={() => handleNav('marketplace')}
             >
@@ -130,6 +145,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
             <button
               type="button"
+              title={collapsed ? t.navCalendar : undefined}
               className={`hk-nav-item ${navActive(['calendar']) ? 'active' : ''}`}
               onClick={() => handleNav('calendar')}
             >
@@ -141,6 +157,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
 
             <button
               type="button"
+              title={collapsed ? t.navKb : undefined}
               className={`hk-nav-item ${navActive(['kb']) ? 'active' : ''}`}
               onClick={() => handleNav('kb')}
             >
@@ -180,6 +197,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
                     <button
                       key={item.route}
                       type="button"
+                      title={collapsed ? item.label : undefined}
                       className={`hk-studio-item ${route === item.route ? 'active' : ''}`}
                       onClick={() => handleNav(item.route)}
                     >
@@ -307,6 +325,7 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
         <div className="hk-sidebar-footer">
           <button
             type="button"
+            title={collapsed ? t.changelogBtn : undefined}
             className="hk-nav-item"
             style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '7px 10px' }}
             onClick={() => {

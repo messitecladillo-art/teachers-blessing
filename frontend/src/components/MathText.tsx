@@ -6,27 +6,84 @@ interface MathTextProps {
   text: string;
   className?: string;
   inline?: boolean;
+  highlightQuery?: string;
 }
 
-function formatPlainSegment(raw: string): string {
-  const escaped = raw
-    .replace(/\\\$/g, '$')
+function escapeHtml(str: string): string {
+  return str
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  return escaped
-    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br/>');
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function highlightEscapedLine(line: string, highlightRe: RegExp | null): string {
+  if (!highlightRe || !line) return escapeHtml(line);
+  highlightRe.lastIndex = 0;
+  const parts: string[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = highlightRe.exec(line)) !== null) {
+    if (m[0].length === 0) {
+      highlightRe.lastIndex += 1;
+      continue;
+    }
+    if (m.index > last) {
+      parts.push(escapeHtml(line.slice(last, m.index)));
+    }
+    parts.push(`<mark class="hk-search-mark">${escapeHtml(m[0])}</mark>`);
+    last = m.index + m[0].length;
+  }
+  if (last < line.length) {
+    parts.push(escapeHtml(line.slice(last)));
+  }
+  return parts.join('');
+}
+
+function formatTextWithLinesAndMarks(raw: string, highlightRe: RegExp | null): string {
+  return raw
+    .split('\n')
+    .map((ln) => highlightEscapedLine(ln, highlightRe))
+    .join('<br/>');
+}
+
+function formatPlainSegment(raw: string, highlightRe: RegExp | null = null): string {
+  const unescaped = raw.replace(/\\\$/g, '$');
+  const boldRe = /\*\*([^*\n]+?)\*\*/g;
+  const out: string[] = [];
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = boldRe.exec(unescaped)) !== null) {
+    if (m.index > lastIdx) {
+      out.push(formatTextWithLinesAndMarks(unescaped.slice(lastIdx, m.index), highlightRe));
+    }
+    out.push(`<strong>${highlightEscapedLine(m[1], highlightRe)}</strong>`);
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < unescaped.length) {
+    out.push(formatTextWithLinesAndMarks(unescaped.slice(lastIdx), highlightRe));
+  }
+  return out.join('');
 }
 
 /**
  * Splits text into math tokens ($$...$$, \[...\], \(...\), and unescaped $...$) and plain text tokens
- * so HTML line breaks and bold rules never corrupt KaTeX inline <svg><path d="..."/></svg> geometry.
+ * so HTML line breaks, bold rules, and search highlights never corrupt KaTeX inline <svg><path d="..."/></svg> geometry.
  */
-export const MathText: React.FC<MathTextProps> = ({ text, className = '', inline = false }) => {
+export const MathText: React.FC<MathTextProps> = ({
+  text,
+  className = '',
+  inline = false,
+  highlightQuery = '',
+}) => {
   const html = useMemo(() => {
     if (!text) return '';
     const input = String(text);
+    const trimmedQuery = highlightQuery.trim();
+    const highlightRe = trimmedQuery ? new RegExp(escapeRegExp(trimmedQuery), 'gi') : null;
     const tokenRe =
       /((?<!\\)\$\$[\s\S]+?(?<!\\)\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^\\\n$])+?(?<!\\)\$)/g;
     const out: string[] = [];
@@ -35,7 +92,7 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = '', inline
 
     while ((m = tokenRe.exec(input)) !== null) {
       if (m.index > lastIdx) {
-        out.push(formatPlainSegment(input.slice(lastIdx, m.index)));
+        out.push(formatPlainSegment(input.slice(lastIdx, m.index), highlightRe));
       }
       const rawTok = m[0];
       const isDisplay = rawTok.startsWith('$$') || rawTok.startsWith('\\[');
@@ -53,16 +110,16 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = '', inline
             : rendered
         );
       } catch {
-        out.push(`<code>${formatPlainSegment(tex)}</code>`);
+        out.push(`<code>${formatPlainSegment(tex, highlightRe)}</code>`);
       }
       lastIdx = m.index + rawTok.length;
     }
 
     if (lastIdx < input.length) {
-      out.push(formatPlainSegment(input.slice(lastIdx)));
+      out.push(formatPlainSegment(input.slice(lastIdx), highlightRe));
     }
     return out.join('');
-  }, [text, inline]);
+  }, [text, inline, highlightQuery]);
 
   const Tag = inline ? 'span' : 'div';
   return (

@@ -27,11 +27,25 @@ export const TrustBadgeBar: React.FC<TrustBadgeBarProps> = ({ verification, unce
       : rawBadge;
 
   const hasChecks = Boolean(verification.checks && verification.checks.length > 0);
+  const cleanedDetail = verification.detail ? cleanUserFacingText(verification.detail) : '';
+  const hasExpandable = hasChecks || Boolean(cleanedDetail);
 
   return (
     <div className={isOk ? 'callout-verified' : isMismatch ? 'callout-danger' : 'callout-warn'}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 8,
+          cursor: hasExpandable ? 'pointer' : undefined,
+        }}
+        onClick={() => {
+          if (hasExpandable) setShowChecks((v) => !v);
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           {isOk ? (
             <IconShieldLock size={17} color="var(--success)" />
           ) : (
@@ -42,16 +56,23 @@ export const TrustBadgeBar: React.FC<TrustBadgeBarProps> = ({ verification, unce
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {hasChecks && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} onClick={(e) => e.stopPropagation()}>
+          {hasExpandable && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() => setShowChecks((v) => !v)}
               aria-expanded={showChecks}
               style={{ padding: '2px 8px', fontSize: 11.5 }}
+              data-testid="trust-badge-expand-btn"
             >
-              <span>{showChecks ? '收起核对明细' : `查看核对明细 (${verification.checks!.length})`}</span>
+              <span>
+                {showChecks
+                  ? '收起核对明细'
+                  : hasChecks
+                  ? `查看核对明细 (${verification.checks!.length})`
+                  : '查看核对详情'}
+              </span>
               <span className={`hk-chevron-rot ${showChecks ? 'open' : ''}`}>
                 <IconChevronRight size={12} />
               </span>
@@ -63,36 +84,55 @@ export const TrustBadgeBar: React.FC<TrustBadgeBarProps> = ({ verification, unce
         </div>
       </div>
 
-      {hasChecks && (
+      {hasExpandable && (
         <div className={`hk-accordion-wrap ${showChecks ? 'open' : ''}`}>
           <div className="hk-accordion-inner">
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {verification.checks!.map((chk, idx) => (
+              {cleanedDetail && (
                 <div
-                  key={idx}
                   style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 7,
                     fontSize: 12.5,
+                    lineHeight: 1.6,
                     color: 'var(--ink-secondary)',
                     background: 'var(--bg-paper)',
-                    padding: '6px 10px',
+                    padding: '8px 10px',
                     borderRadius: 8,
                     border: '1px solid var(--border-hairline)',
+                    wordBreak: 'break-word',
                   }}
                 >
-                  {chk.passed ? (
-                    <IconVerifyCheck size={15} color="var(--success)" style={{ marginTop: 2, flexShrink: 0 }} />
-                  ) : (
-                    <IconCrossCircle size={15} color="var(--seal)" style={{ marginTop: 2, flexShrink: 0 }} />
-                  )}
-                  <div style={{ minWidth: 0 }}>
-                    <strong>{cleanUserFacingText(chk.label)}：</strong>
-                    <MathText inline text={cleanUserFacingText(chk.detail)} />
-                  </div>
+                  <MathText text={cleanedDetail} />
                 </div>
-              ))}
+              )}
+              {hasChecks &&
+                verification.checks!.map((chk, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 7,
+                      fontSize: 12.5,
+                      lineHeight: 1.55,
+                      color: 'var(--ink-secondary)',
+                      background: 'var(--bg-paper)',
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border-hairline)',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {chk.passed ? (
+                      <IconVerifyCheck size={15} color="var(--success)" style={{ marginTop: 2, flexShrink: 0 }} />
+                    ) : (
+                      <IconCrossCircle size={15} color="var(--seal)" style={{ marginTop: 2, flexShrink: 0 }} />
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <strong>{cleanUserFacingText(chk.label)}：</strong>
+                      <MathText inline text={cleanUserFacingText(chk.detail)} />
+                    </div>
+                  </div>
+                ))}
             </div>
           </div>
         </div>

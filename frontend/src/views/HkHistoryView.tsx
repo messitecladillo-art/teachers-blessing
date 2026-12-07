@@ -10,9 +10,27 @@ interface HkHistoryViewProps {
   onNewChat: () => void;
   onOpenThread: (tid: string) => void;
   onThreadDeleted?: (tid: string) => void;
+  onCourseDeleted?: (courseId: string) => void;
+  onArtifactsChanged?: () => void;
   onOpenCourseSpace?: (courseId: string) => void;
   onOpenCourseWhiteboard: (courseId: string, lectureId: string) => void;
   onOpenSpecialist: (route: HkRoute, itemId?: string, viewMode?: 'take' | 'teacher' | 'student') => void;
+}
+
+function formatRelativeTimeZh(ts?: number): string {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return '';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)} 天前`;
+  const d = new Date(ts * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function isNestedActionTarget(target: EventTarget | null): boolean {
+  return Boolean((target as HTMLElement | null)?.closest('button, a, .hk-inline-confirm'));
 }
 
 export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
@@ -21,11 +39,14 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   onNewChat,
   onOpenThread,
   onThreadDeleted,
+  onCourseDeleted,
+  onArtifactsChanged,
   onOpenCourseSpace,
   onOpenCourseWhiteboard,
   onOpenSpecialist,
 }) => {
   const [subTab, setSubTab] = useState<'chat' | 'courses' | 'teach' | 'exams'>('chat');
+  const [examSubFilter, setExamSubFilter] = useState<'all' | 'exam' | 'report' | 'error'>('all');
   const [q, setQ] = useState('');
   const [lessons, setLessons] = useState<LessonRecord[]>([]);
   const [decks, setDecks] = useState<PptDeck[]>([]);
@@ -36,6 +57,10 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const [loadError, setLoadError] = useState('');
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
+  const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
+  const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
+  const [confirmDeleteErrorId, setConfirmDeleteErrorId] = useState<string | null>(null);
+  const [deletingErrorId, setDeletingErrorId] = useState<string | null>(null);
   const [historyNotice, setHistoryNotice] = useState('');
   const [historyNoticeSeq, setHistoryNoticeSeq] = useState(0);
   const subTabRefs = useRef<Record<'chat' | 'courses' | 'teach' | 'exams', HTMLButtonElement | null>>({
@@ -46,12 +71,61 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   });
   useAutoDismiss(historyNotice, () => setHistoryNotice(''), 3600, historyNoticeSeq);
   useAutoDismiss(
-    confirmDeleteThreadId || '',
+    confirmDeleteThreadId,
     () => {
       if (!deletingThreadId) setConfirmDeleteThreadId(null);
     },
-    3800
+    4000
   );
+  useAutoDismiss(
+    confirmDeleteCourseId,
+    () => {
+      if (!deletingCourseId) setConfirmDeleteCourseId(null);
+    },
+    4000
+  );
+  useAutoDismiss(
+    confirmDeleteErrorId,
+    () => {
+      if (!deletingErrorId) setConfirmDeleteErrorId(null);
+    },
+    4000
+  );
+
+  const handleDeleteCourse = async (courseId: string, title: string) => {
+    if (deletingCourseId) return;
+    setDeletingCourseId(courseId);
+    setLoadError('');
+    try {
+      await apiJson(`/api/courses/${courseId}`, { method: 'DELETE' });
+      setConfirmDeleteCourseId(null);
+      setHistoryNotice(`✓ 已从课程记录中移除《${title}》`);
+      setHistoryNoticeSeq((n) => n + 1);
+      onCourseDeleted?.(courseId);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '移除课程记录失败，请稍后重试');
+    } finally {
+      setDeletingCourseId(null);
+    }
+  };
+
+  const handleDeleteErrorEntry = async (errId: string, topicTag: string) => {
+    if (deletingErrorId) return;
+    setDeletingErrorId(errId);
+    setLoadError('');
+    try {
+      await apiJson(`/api/tutor/error-book/${errId}`, { method: 'DELETE' });
+      setConfirmDeleteErrorId(null);
+      setErrors((prev) => prev.filter((x) => x.id !== errId));
+      setHistoryNotice(`✓ 已从错题本移除「${topicTag}」`);
+      setHistoryNoticeSeq((n) => n + 1);
+      onArtifactsChanged?.();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '删除错题记录失败，请稍后重试');
+    } finally {
+      setDeletingErrorId(null);
+    }
+  };
 
   const handleDeleteThread = async (tid: string, title: string) => {
     if (deletingThreadId) return;
@@ -365,8 +439,10 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                 }}
               >
                 <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{t.title}</div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+                <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
                   状态：{t.status === 'completed' ? '已完成' : '可继续追问'}
+                  {(t.messages?.length || 0) > 0 ? ` · ${t.messages!.length} 条消息` : ''}
+                  {formatRelativeTimeZh(t.updated_at || t.created_at) ? ` · ${formatRelativeTimeZh(t.updated_at || t.created_at)}` : ''}
                 </div>
               </button>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -417,16 +493,40 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
             {filteredCourses.map((c) => {
               const lid = c.last_lecture_id || c.units?.[0]?.lectures?.[0]?.id || '';
+              const openCardCourse = () => {
+                if (lid) onOpenCourseWhiteboard(c.id, lid);
+                else onOpenCourseSpace?.(c.id);
+              };
               return (
-                <div key={c.id} className="paper-folio" style={{ padding: 16 }}>
+                <div
+                  key={c.id}
+                  className="paper-folio"
+                  role="button"
+                  tabIndex={0}
+                  style={{ padding: 16, cursor: 'pointer' }}
+                  onClick={(e) => {
+                    if (isNestedActionTarget(e.target)) return;
+                    openCardCourse();
+                  }}
+                  onKeyDown={(e) => {
+                    if (isNestedActionTarget(e.target)) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openCardCourse();
+                    }
+                  }}
+                >
                   <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>{c.subject}</div>
                   <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>{c.title}</div>
                   <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>进度 {c.progress_pct}%</div>
-                  <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() => lid && onOpenCourseWhiteboard(c.id, lid)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openCardCourse();
+                      }}
                     >
                       恢复白板课堂
                     </button>
@@ -434,9 +534,45 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                       <button
                         type="button"
                         className="btn btn-surface btn-sm"
-                        onClick={() => onOpenCourseSpace(c.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenCourseSpace(c.id);
+                        }}
                       >
                         进入课程空间
+                      </button>
+                    )}
+                    {confirmDeleteCourseId === c.id ? (
+                      <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="btn btn-danger-soft btn-sm"
+                          disabled={deletingCourseId === c.id}
+                          onClick={() => void handleDeleteCourse(c.id, c.title)}
+                          data-testid={`history-confirm-delete-course-${c.id}`}
+                        >
+                          {deletingCourseId === c.id ? '移除中…' : '确认移除'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setConfirmDeleteCourseId(null)}
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: 'var(--seal)', marginLeft: 'auto' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteCourseId(c.id);
+                        }}
+                        data-testid={`history-delete-course-${c.id}`}
+                      >
+                        移除
                       </button>
                     )}
                   </div>
@@ -462,21 +598,73 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
             {filteredDecks.map((d) => (
-              <div key={d.id} className="paper-folio" style={{ padding: 16 }}>
+              <div
+                key={d.id}
+                className="paper-folio"
+                role="button"
+                tabIndex={0}
+                style={{ padding: 16, cursor: 'pointer' }}
+                onClick={(e) => {
+                  if (isNestedActionTarget(e.target)) return;
+                  onOpenSpecialist('tool_ppt', d.id);
+                }}
+                onKeyDown={(e) => {
+                  if (isNestedActionTarget(e.target)) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenSpecialist('tool_ppt', d.id);
+                  }
+                }}
+                data-testid={`history-deck-card-${d.id}`}
+              >
                 <span className="badge badge-info">演示课件 · {d.slides.length} 页</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{d.title}</div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{d.subject} · {d.grade_level}</div>
-                <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_ppt', d.id)}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ marginTop: 12 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSpecialist('tool_ppt', d.id);
+                  }}
+                >
                   打开课件编辑器
                 </button>
               </div>
             ))}
             {filteredLessons.map((l) => (
-              <div key={l.id} className="paper-folio" style={{ padding: 16 }}>
+              <div
+                key={l.id}
+                className="paper-folio"
+                role="button"
+                tabIndex={0}
+                style={{ padding: 16, cursor: 'pointer' }}
+                onClick={(e) => {
+                  if (isNestedActionTarget(e.target)) return;
+                  onOpenSpecialist('tool_lesson', l.id);
+                }}
+                onKeyDown={(e) => {
+                  if (isNestedActionTarget(e.target)) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenSpecialist('tool_lesson', l.id);
+                  }
+                }}
+                data-testid={`history-lesson-card-${l.id}`}
+              >
                 <span className="badge badge-verified">教学教案 · {l.lesson_type}</span>
                 <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{l.title}</div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{l.subject} · {l.grade_level}</div>
-                <button type="button" className="btn btn-surface btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_lesson', l.id)}>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ marginTop: 12 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSpecialist('tool_lesson', l.id);
+                  }}
+                >
                   打开教案编辑器
                 </button>
               </div>
@@ -484,96 +672,257 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
           </div>
         ))}
 
-      {subTab === 'exams' &&
-        (loadingRecords && exams.length + reports.length + errors.length === 0 ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
-            {[0, 1, 2].map((k) => (
-              <div key={k} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ width: 92, height: 18, borderRadius: 999, background: 'var(--bg-subtle)' }} />
-                <div style={{ width: '72%', height: 20, borderRadius: 4, background: 'var(--bg-subtle)' }} />
-                <div style={{ width: '48%', height: 14, borderRadius: 4, background: 'var(--bg-subtle)' }} />
-              </div>
+      {subTab === 'exams' && (
+        <>
+          <div
+            role="tablist"
+            aria-label="试卷与学情细分类型"
+            data-testid="history-exams-subfilter"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+              e.preventDefault();
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+              if (tabs.length < 2) return;
+              const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+              const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+              tabs[nextIdx]?.click();
+              tabs[nextIdx]?.focus();
+            }}
+          >
+            {(
+              [
+                { id: 'all', label: `全部 (${filteredExams.length + filteredReports.length + filteredErrors.length})` },
+                { id: 'exam', label: `试卷 (${filteredExams.length})` },
+                { id: 'report', label: `学情诊断 (${filteredReports.length})` },
+                { id: 'error', label: `错题记录 (${filteredErrors.length})` },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={examSubFilter === opt.id}
+                tabIndex={examSubFilter === opt.id ? 0 : -1}
+                className={`hk-chip-btn tabular-nums ${examSubFilter === opt.id ? 'active' : ''}`}
+                style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                onClick={() => setExamSubFilter(opt.id)}
+                data-testid={`history-subfilter-${opt.id}`}
+              >
+                {opt.label}
+              </button>
             ))}
           </div>
-        ) : filteredExams.length + filteredReports.length + filteredErrors.length === 0 ? (
-          renderEmptyState('暂无试卷、错题与学情诊断记录')
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
-            {filteredExams.map((ex) => (
-              <div key={ex.id} className="paper-folio" style={{ padding: 16 }}>
-                <span className="badge badge-info">试卷 · {ex.exam.questions.length} 题</span>
-                <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{ex.title}</div>
-                <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{ex.subject} · 满分 {ex.exam.total_score} 分</div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onOpenSpecialist('tool_exam', ex.id, 'take')}
-                    data-testid={`history-exam-take-${ex.id}`}
-                  >
-                    开始在线作答
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-sm"
-                    onClick={() => onOpenSpecialist('tool_exam', ex.id, 'teacher')}
-                    data-testid={`history-exam-teacher-${ex.id}`}
-                  >
-                    查看解析卷
-                  </button>
+          {loadingRecords && exams.length + reports.length + errors.length === 0 ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
+              {[0, 1, 2].map((k) => (
+                <div key={k} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ width: 92, height: 18, borderRadius: 999, background: 'var(--bg-subtle)' }} />
+                  <div style={{ width: '72%', height: 20, borderRadius: 4, background: 'var(--bg-subtle)' }} />
+                  <div style={{ width: '48%', height: 14, borderRadius: 4, background: 'var(--bg-subtle)' }} />
                 </div>
-              </div>
-            ))}
-            {filteredReports.map((rp) => (
-              <div key={rp.id} className="paper-folio" style={{ padding: 16 }}>
-                <span className="badge badge-verified">学情脱敏报告</span>
-                <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{rp.title}</div>
-                <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-                  样本 {rp.stats.student_count} 人 · 均分 {rp.stats.summary.mean}
-                </div>
-                <button type="button" className="btn btn-surface btn-sm" style={{ marginTop: 12 }} onClick={() => onOpenSpecialist('tool_analytics', rp.id)}>
-                  查看学情看板
-                </button>
-              </div>
-            ))}
-            {filteredErrors.map((er) => (
-              <div key={er.id} className="paper-folio" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                <div>
-                  <span className={`badge ${er.mastery_level >= 3 ? 'badge-verified' : er.mastery_level === 2 ? 'badge-info' : 'badge-warn'}`}>
-                    错题本 · {er.mastery_level >= 3 ? '已掌握' : er.mastery_level === 2 ? '较熟悉' : '待巩固'}
-                  </span>
-                  <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: 'var(--ink-primary)' }}>{er.topic_tag}</div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
-                    {er.subject} · {er.grade_level}
+              ))}
+            </div>
+          ) : (() => {
+            const visExams = examSubFilter === 'all' || examSubFilter === 'exam' ? filteredExams : [];
+            const visReports = examSubFilter === 'all' || examSubFilter === 'report' ? filteredReports : [];
+            const visErrors = examSubFilter === 'all' || examSubFilter === 'error' ? filteredErrors : [];
+            if (visExams.length + visReports.length + visErrors.length === 0) {
+              if (examSubFilter !== 'all' && filteredExams.length + filteredReports.length + filteredErrors.length > 0) {
+                return (
+                  <div className="paper-folio hk-stage-swap" style={{ padding: '32px 20px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink-primary)', marginBottom: 8 }}>
+                      当前子分类暂无匹配记录
+                    </div>
+                    <button type="button" className="btn btn-surface btn-sm" onClick={() => setExamSubFilter('all')}>
+                      显示全部类型
+                    </button>
                   </div>
+                );
+              }
+              return renderEmptyState('暂无试卷、错题与学情诊断记录');
+            }
+            return (
+              <div key={examSubFilter} className="hk-stage-swap" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
+                {visExams.map((ex) => (
                   <div
-                    style={{
-                      fontSize: 12.5,
-                      color: 'var(--ink-secondary)',
-                      marginTop: 6,
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
+                    key={ex.id}
+                    className="paper-folio"
+                    role="button"
+                    tabIndex={0}
+                    style={{ padding: 16, cursor: 'pointer' }}
+                    onClick={(e) => {
+                      if (isNestedActionTarget(e.target)) return;
+                      onOpenSpecialist('tool_exam', ex.id, 'take');
+                    }}
+                    onKeyDown={(e) => {
+                      if (isNestedActionTarget(e.target)) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenSpecialist('tool_exam', ex.id, 'take');
+                      }
                     }}
                   >
-                    <MathText text={er.question_text} inline />
+                    <span className="badge badge-info">试卷 · {ex.exam.questions.length} 题</span>
+                    <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{ex.title}</div>
+                    <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>{ex.subject} · 满分 {ex.exam.total_score} 分</div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSpecialist('tool_exam', ex.id, 'take');
+                        }}
+                        data-testid={`history-exam-take-${ex.id}`}
+                      >
+                        开始在线作答
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSpecialist('tool_exam', ex.id, 'teacher');
+                        }}
+                        data-testid={`history-exam-teacher-${ex.id}`}
+                      >
+                        查看解析卷
+                      </button>
+                    </div>
                   </div>
-                </div>
-                <div style={{ marginTop: 12 }}>
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-sm"
-                    onClick={() => onOpenSpecialist('tool_tutor', er.id)}
-                    data-testid={`history-open-error-${er.id}`}
+                ))}
+                {visReports.map((rp) => (
+                  <div
+                    key={rp.id}
+                    className="paper-folio"
+                    role="button"
+                    tabIndex={0}
+                    style={{ padding: 16, cursor: 'pointer' }}
+                    onClick={(e) => {
+                      if (isNestedActionTarget(e.target)) return;
+                      onOpenSpecialist('tool_analytics', rp.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (isNestedActionTarget(e.target)) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenSpecialist('tool_analytics', rp.id);
+                      }
+                    }}
                   >
-                    打开错题本复盘
-                  </button>
-                </div>
+                    <span className="badge badge-verified">学情脱敏报告</span>
+                    <div style={{ fontSize: 15.5, fontWeight: 700, marginTop: 8 }}>{rp.title}</div>
+                    <div className="tabular-nums" style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                      样本 {rp.stats.student_count} 人 · 均分 {rp.stats.summary.mean}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      style={{ marginTop: 12 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenSpecialist('tool_analytics', rp.id);
+                      }}
+                    >
+                      查看学情看板
+                    </button>
+                  </div>
+                ))}
+                {visErrors.map((er) => (
+                  <div
+                    key={er.id}
+                    className="paper-folio"
+                    role="button"
+                    tabIndex={0}
+                    style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
+                    onClick={(e) => {
+                      if (isNestedActionTarget(e.target)) return;
+                      onOpenSpecialist('tool_tutor', er.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (isNestedActionTarget(e.target)) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenSpecialist('tool_tutor', er.id);
+                      }
+                    }}
+                  >
+                    <div>
+                      <span className={`badge ${er.mastery_level >= 3 ? 'badge-verified' : er.mastery_level === 2 ? 'badge-info' : 'badge-warn'}`}>
+                        错题本 · {er.mastery_level >= 3 ? '已掌握' : er.mastery_level === 2 ? '较熟悉' : '待巩固'}
+                      </span>
+                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8, color: 'var(--ink-primary)' }}>{er.topic_tag}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
+                        {er.subject} · {er.grade_level}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          color: 'var(--ink-secondary)',
+                          marginTop: 6,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <MathText text={er.question_text} inline />
+                      </div>
+                    </div>
+                    <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSpecialist('tool_tutor', er.id);
+                        }}
+                        data-testid={`history-open-error-${er.id}`}
+                      >
+                        打开错题本复盘
+                      </button>
+                      {confirmDeleteErrorId === er.id ? (
+                        <span className="hk-inline-confirm" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="btn btn-danger-soft btn-sm"
+                            disabled={deletingErrorId === er.id}
+                            onClick={() => void handleDeleteErrorEntry(er.id, er.topic_tag)}
+                            data-testid={`history-confirm-delete-error-${er.id}`}
+                          >
+                            {deletingErrorId === er.id ? '删除中…' : '确认删除'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setConfirmDeleteErrorId(null)}
+                          >
+                            取消
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--seal)' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteErrorId(er.id);
+                          }}
+                          data-testid={`history-delete-error-${er.id}`}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ))}
+            );
+          })()}
+        </>
+      )}
       </div>
     </div>
   );

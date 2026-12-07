@@ -35,7 +35,41 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
   const { mounted: previewMounted, phase: previewPhase } = useAnimatedPresence(Boolean(previewItem));
   const reqSeqRef = useRef(0);
   const catBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const previewCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previewPrevFocusRef = useRef<HTMLElement | null>(null);
+  const previewFocusedOnOpenRef = useRef(false);
+  const previewWasOpenRef = useRef(false);
+  const suppressPreviewRestoreRef = useRef(false);
   const desiredMode = tabMode === 'teaching' ? 'teaching' : 'self_study';
+
+  useEffect(() => {
+    const isOpen = Boolean(previewItem);
+    if (isOpen && !previewWasOpenRef.current) {
+      previewPrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      previewFocusedOnOpenRef.current = false;
+      suppressPreviewRestoreRef.current = false;
+    } else if (!isOpen && previewWasOpenRef.current) {
+      previewFocusedOnOpenRef.current = false;
+      const shouldRestore = !suppressPreviewRestoreRef.current;
+      suppressPreviewRestoreRef.current = false;
+      const returnEl = previewPrevFocusRef.current;
+      previewPrevFocusRef.current = null;
+      if (shouldRestore && returnEl) {
+        window.requestAnimationFrame(() => {
+          if (returnEl.isConnected) returnEl.focus();
+        });
+      }
+    }
+    previewWasOpenRef.current = isOpen;
+  }, [previewItem]);
+
+  useEffect(() => {
+    if (!previewItem || !previewMounted || previewFocusedOnOpenRef.current) return;
+    previewFocusedOnOpenRef.current = true;
+    window.requestAnimationFrame(() => {
+      previewCloseBtnRef.current?.focus();
+    });
+  }, [previewItem, previewMounted]);
 
   const findEnrolled = useCallback(
     (title: string): CourseRecord | undefined => {
@@ -111,6 +145,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
         body: JSON.stringify({ market_id: marketId, mode: tabMode === 'teaching' ? 'teaching' : 'self_study' }),
       });
       if (res.course) {
+        suppressPreviewRestoreRef.current = true;
         setPreviewItem(null);
         onCourseEnrolled(res.course);
       }
@@ -137,6 +172,16 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
             role="tablist"
             aria-label="课程集市模式切换"
             style={{ '--seg-count': 2, '--seg-index': tabMode === 'curated' ? 0 : 1 } as React.CSSProperties}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+              e.preventDefault();
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
+              if (tabs.length < 2) return;
+              const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+              const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+              tabs[nextIdx]?.click();
+              tabs[nextIdx]?.focus();
+            }}
           >
             <button
               type="button"
@@ -507,6 +552,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <button
+                ref={previewCloseBtnRef}
                 type="button"
                 className="hk-circle-btn"
                 aria-label="关闭预览"
@@ -596,6 +642,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   disabled={enrollingId === cachedPreview.market_id}
                   onClick={() => {
                     if (previewDirectOpen && previewEnrolled && onOpenExistingCourse) {
+                      suppressPreviewRestoreRef.current = true;
                       setPreviewItem(null);
                       onOpenExistingCourse(previewEnrolled);
                     } else {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DISCIPLINE_TAXONOMY } from '../data/disciplineTaxonomy';
 import { DisciplineDomain } from '../types';
 import { IconChevronRight } from './EduIcons';
@@ -29,9 +29,35 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
   onChange,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const activeDomain = domains.find((d) => d.id === domainId) || domains[0];
   const branches = activeDomain?.branches || [];
   const activeBranchObj = branches.find((b) => b.name === branch) || branches[0];
+
+  useEffect(() => {
+    if (!expanded || defaultExpanded) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node | null)) {
+        setExpanded(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== 'Escape') return;
+      if (rootRef.current?.contains(document.activeElement)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setExpanded(false);
+        toggleBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [expanded, defaultExpanded]);
 
   const handleDomainChange = (nextDomainId: string) => {
     const dom = domains.find((d) => d.id === nextDomainId) || domains[0];
@@ -67,12 +93,13 @@ export const DisciplineCascadePicker: React.FC<DisciplineCascadePickerProps> = (
   const summaryText = `${activeBranchObj?.name || branch || activeDomain?.short_name || subject} · ${gradeLevel || '全学段'}`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <span className="field-label" style={{ margin: 0 }}>
           适用学科与学段
         </span>
         <button
+          ref={toggleBtnRef}
           type="button"
           className="hk-chip-btn"
           style={{ height: 28, padding: '0 10px', fontSize: 12 }}

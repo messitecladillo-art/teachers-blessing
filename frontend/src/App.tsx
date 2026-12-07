@@ -297,6 +297,7 @@ export const App: React.FC = () => {
         }
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.defaultPrevented) return;
         const target = e.target;
         if (
           target instanceof HTMLButtonElement &&
@@ -721,6 +722,7 @@ export const App: React.FC = () => {
               setCmdkShortcutsNonce(0);
               setCmdkOpen(true);
             }}
+            onLlmUpdated={setLlmStatus}
           />
         )}
 
@@ -794,6 +796,7 @@ export const App: React.FC = () => {
                 }
               }}
               onOpenMarketplace={() => navigateTo('marketplace')}
+              onOpenCalendar={() => navigateTo('calendar')}
               onGoCreateCourse={() => {
                 setHomeTab('craft');
                 navigateTo('home');
@@ -978,6 +981,22 @@ export const App: React.FC = () => {
                 setActiveCourse(updated);
                 refreshCourses();
               }}
+              onPracticeSheet={(subj, grade, prompt) => {
+                setExternalTutorPrompt({ subject: subj, grade, question: prompt });
+                setTutorTab('solve');
+                setPrevRoute('cheatsheet');
+                setRoute('tool_tutor');
+              }}
+              onExportToPpt={(title, subj, grade, material) => {
+                setPrevRoute('cheatsheet');
+                handleTransferToTeach({
+                  title,
+                  subject: subj,
+                  grade_level: grade,
+                  context_summary: material,
+                  target_tab: 'ppt',
+                });
+              }}
             />
           )}
 
@@ -1026,6 +1045,11 @@ export const App: React.FC = () => {
                 if (activeThreadId === tid) setActiveThreadId(null);
                 refreshThreads();
               }}
+              onCourseDeleted={(cid) => {
+                if (activeCourse?.id === cid) setActiveCourse(null);
+                refreshCourses();
+              }}
+              onArtifactsChanged={refreshSystemAndArtifacts}
               onOpenCourseSpace={openCourseSpace}
               onOpenCourseWhiteboard={openWhiteboard}
               onOpenSpecialist={(specRoute, itemId, viewMode) => {

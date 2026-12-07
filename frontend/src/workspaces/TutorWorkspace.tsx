@@ -1927,6 +1927,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                     target_tab: 'lesson',
                   })
                 }
+                onApplyToPpt={(ft) =>
+                  onTransferToTeach({
+                    title: ft.title.split('：')[0],
+                    subject: ft.subject,
+                    grade_level: ft.grade_level,
+                    domain: ft.domain_id || domainId,
+                    branch: ft.branch || branch,
+                    context_summary: `【专题】${ft.title}\n【分支】${ft.domain_name} · ${ft.branch}\n【直观模型】${ft.intuition_models.map((m) => `${m.name}:${m.desc}`).join('；')}\n【易错反例】${ft.pitfalls_and_counterexamples.join('；')}\n【板书金句】${ft.board_punchline}`,
+                    target_tab: 'ppt',
+                  })
+                }
                 onOpenVault={onOpenPedagogyVault}
               />
             )}

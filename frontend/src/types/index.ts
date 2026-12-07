@@ -139,6 +139,7 @@ export interface SympyCheckResult {
 export interface VerificationReport {
   status: 'verified' | 'needs_review' | 'mismatch';
   badge: string;
+  detail?: string;
   passed?: number;
   total?: number;
   checks?: SympyCheckResult[];
