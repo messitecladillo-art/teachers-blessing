@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
 import { ArtifactItem, LessonContent, LessonRecord, TeacherPreferences, TeachingTransferPayload } from '../types';
-import { isAbortError, mapPrefLessonType, resolveSubjectDomainBranch, useAutoDismiss } from '../utils/motion';
+import { isAbortError, mapPrefLessonType, resolveSubjectDomainBranch, scrollStageToTop, useAutoDismiss } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
@@ -203,6 +204,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           setErrorMsg('');
           setRewriteTarget(null);
           setViewMode('paper');
+          setMobilePane('stage');
         }
       })
       .catch((err) => {
@@ -222,13 +224,36 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       setFromTutorCtx(transferPayload.context_summary);
       setErrorMsg('');
       setSaveToast('');
+      setMobilePane('input');
       onConsumeTransfer();
     }
   }, [transferPayload, onConsumeTransfer]);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [mobilePane, setMobilePane] = useState<'stage' | 'input'>('stage');
+  const [draggingDoc, setDraggingDoc] = useState(false);
+  const [speakingBb, setSpeakingBb] = useState(false);
+  const [confirmDeleteStepIdx, setConfirmDeleteStepIdx] = useState<number | null>(null);
+  const [confirmDeleteExIdx, setConfirmDeleteExIdx] = useState<number | null>(null);
+
+  useAutoDismiss(confirmDeleteStepIdx !== null, () => setConfirmDeleteStepIdx(null), 4000);
+  useAutoDismiss(confirmDeleteExIdx !== null, () => setConfirmDeleteExIdx(null), 4000);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingBb(false);
+  }, [activeLesson?.id, viewMode]);
+
+  const ingestLessonFile = async (file: File) => {
     setErrorMsg('');
     setUploadingDoc(true);
     try {
@@ -243,6 +268,12 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     }
   };
 
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await ingestLessonFile(file);
+  };
+
   const handleGenerate = async () => {
     if (!topic.trim() || isStreaming) return;
     const prevCtrl = streamAbortRef.current;
@@ -251,6 +282,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     const controller = new AbortController();
     streamAbortRef.current = controller;
 
+    setMobilePane('stage');
     setIsStreaming(true);
     setStageMsg('正在生成教案…');
     setThinkingText('');
@@ -387,7 +419,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   };
 
   useEffect(() => {
-    stageRef.current?.scrollTo({ top: 0 });
+    scrollStageToTop(stageRef.current);
   }, [activeLesson?.id, viewMode]);
 
   const applySwitchLesson = (target: LessonRecord) => {
@@ -404,19 +436,74 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
     setErrorMsg('');
     setRewriteTarget(null);
     setPendingSwitchLesson(null);
+    setConfirmDeleteStepIdx(null);
+    setConfirmDeleteExIdx(null);
+    setMobilePane('stage');
   };
 
   const exportDownloadUrl = latestArtifact?.download_url || (activeLesson?.artifact_id ? `/api/artifacts/${activeLesson.artifact_id}/download` : '');
 
   const rawBb = String(draft?.blackboard_design || '');
-  const [bbMain, bbSub] = rawBb.includes('【副板书】')
-    ? rawBb.split('【副板书】', 2).map((s) => s.replace('【主板书】', '').trim())
-    : [rawBb.replace('【主板书】', '').trim(), String(draft?.difficult_points || '')];
+  const [bbMain, bbSub] = (() => {
+    const marker = '【副板书】';
+    const idx = rawBb.indexOf(marker);
+    if (idx === -1) {
+      return [rawBb.replace(/^【主板书】\r?\n?/, ''), String(draft?.difficult_points || '')];
+    }
+    const left = rawBb.slice(0, idx).replace(/^【主板书】\r?\n?/, '').replace(/\r?\n$/, '');
+    const right = rawBb.slice(idx + marker.length).replace(/^\r?\n/, '');
+    return [left, right];
+  })();
 
   return (
-    <div className="desk-split">
+    <>
+      <div className="mobile-tutor-toggle no-print" data-testid="lesson-mobile-pane-toggle">
+        <div
+          className="hk-segmented"
+          role="tablist"
+          aria-label="教案正文与设定切换"
+          style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = mobilePane === 'stage' ? 'input' : 'stage';
+            setMobilePane(next);
+            const container = e.currentTarget;
+            window.requestAnimationFrame(() => {
+              container.querySelector<HTMLButtonElement>(`[data-lesson-pane="${next}"]`)?.focus();
+            });
+          }}
+        >
+          <button
+            type="button"
+            role="tab"
+            data-lesson-pane="stage"
+            aria-selected={mobilePane === 'stage'}
+            tabIndex={mobilePane === 'stage' ? 0 : -1}
+            className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={() => setMobilePane('stage')}
+          >
+            教案正文与精修{isDirty ? ' ●' : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-lesson-pane="input"
+            aria-selected={mobilePane === 'input'}
+            tabIndex={mobilePane === 'input' ? 0 : -1}
+            className={`hk-segmented-btn tabular-nums ${mobilePane === 'input' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={() => setMobilePane('input')}
+          >
+            {`设定与归档 (${lessons.length})`}
+          </button>
+        </div>
+      </div>
+
+      <div className="desk-split">
       {/* Left Intent Column */}
-      <div className="pane-intent">
+      <div className={`pane-intent ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
         <div className="pane-intent-scroll">
           <div>
             <h2 className="serif-heading" style={{ margin: '0 0 10px', fontSize: 16.5 }}>教案设计与素材源</h2>
@@ -530,9 +617,27 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
             </div>
           )}
 
-          <div>
+          <div
+            onDragOver={(e) => {
+              if (!e.dataTransfer?.types?.includes('Files')) return;
+              e.preventDefault();
+              if (!draggingDoc) setDraggingDoc(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDraggingDoc(false);
+              }
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer?.files?.length) return;
+              e.preventDefault();
+              setDraggingDoc(false);
+              const f = e.dataTransfer.files[0];
+              if (f && !uploadingDoc) void ingestLessonFile(f);
+            }}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-              <label className="field-label" style={{ margin: 0 }}>参考资料（支持 Word、PDF、课件或文稿）</label>
+              <label className="field-label" style={{ margin: 0 }}>参考资料（点击上传或直接拖入文件）</label>
               {uploadedFilename && (
                 <button
                   type="button"
@@ -547,9 +652,25 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 </button>
               )}
             </div>
-            <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
+            <label
+              className="btn btn-surface btn-sm"
+              style={{
+                width: '100%',
+                cursor: 'pointer',
+                ...(draggingDoc
+                  ? { borderColor: 'var(--accent)', borderStyle: 'dashed', background: 'var(--accent-soft)' }
+                  : null),
+              }}
+              data-testid="lesson-upload-dropzone"
+            >
               <IconUploadCloud size={14} />
-              {uploadingDoc ? '正在解析资料…' : uploadedFilename ? `已导入：${uploadedFilename}` : '上传参考资料'}
+              {uploadingDoc
+                ? '正在解析资料…'
+                : draggingDoc
+                ? '松开鼠标即可导入参考资料…'
+                : uploadedFilename
+                ? `已导入：${uploadedFilename}`
+                : '上传或拖入参考资料'}
               <input
                 type="file"
                 hidden
@@ -692,7 +813,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
       </div>
 
       {/* Right Stage: Authentic A4 Paper Folio View <-> Section Edit Mode */}
-      <div ref={stageRef} className="pane-stage">
+      <div ref={stageRef} className={`pane-stage ${mobilePane === 'stage' ? '' : 'mobile-hidden-pane'}`}>
         <div className="stage-inner" style={{ maxWidth: 920 }}>
           <AgentStreamTrace
             isStreaming={isStreaming}
@@ -997,7 +1118,35 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
 
                   {/* Section 4: Authentic Dual-Column Pine Chalkboard */}
                   <section style={{ marginBottom: 22 }}>
-                    <h3 className="serif-heading" style={{ margin: '0 0 8px', fontSize: 15.5, color: 'var(--accent)' }}>四、结构化板书设计</h3>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                      <h3 className="serif-heading" style={{ margin: 0, fontSize: 15.5, color: 'var(--accent)' }}>四、结构化板书设计</h3>
+                      {(bbMain.trim() || bbSub.trim()) && typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm no-print"
+                          style={{ padding: '2px 10px', fontSize: 12 }}
+                          onClick={() => {
+                            if (speakingBb) {
+                              window.speechSynthesis.cancel();
+                              setSpeakingBb(false);
+                              return;
+                            }
+                            window.speechSynthesis.cancel();
+                            const spoken = latexToSpokenZh(`主板书要点：${bbMain}。${bbSub ? `副板书与易错提醒：${bbSub}` : ''}`);
+                            const utter = new SpeechSynthesisUtterance(spoken);
+                            utter.lang = 'zh-CN';
+                            utter.rate = 1.05;
+                            utter.onend = () => setSpeakingBb(false);
+                            utter.onerror = () => setSpeakingBb(false);
+                            setSpeakingBb(true);
+                            window.speechSynthesis.speak(utter);
+                          }}
+                          data-testid="btn-speak-blackboard"
+                        >
+                          {speakingBb ? '⏹ 停止领读' : '🔊 领读板书'}
+                        </button>
+                      )}
+                    </div>
                     <div className="chalkboard-grid" data-testid="lesson-chalkboard">
                       <div className="chalkboard-col">
                         <div className="chalkboard-label">主板书 · 核心逻辑与四步程序</div>
@@ -1123,6 +1272,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         className="btn btn-surface btn-sm"
                         style={{ padding: '3px 10px', fontSize: 12 }}
                         onClick={() => {
+                          setConfirmDeleteStepIdx(null);
                           const steps = [...(draft.teaching_steps || [])];
                           steps.push({
                             phase: `环节 ${steps.length + 1}：拓展探究`,
@@ -1183,6 +1333,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                                     aria-label={`上移第 ${idx + 1} 环节`}
                                     onClick={() => {
                                       if (idx === 0) return;
+                                      setConfirmDeleteStepIdx(null);
                                       const next = [...draft.teaching_steps];
                                       [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
                                       setDraft({ ...draft, teaching_steps: next });
@@ -1199,6 +1350,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                                     aria-label={`下移第 ${idx + 1} 环节`}
                                     onClick={() => {
                                       if (idx >= (draft.teaching_steps || []).length - 1) return;
+                                      setConfirmDeleteStepIdx(null);
                                       const next = [...draft.teaching_steps];
                                       [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
                                       setDraft({ ...draft, teaching_steps: next });
@@ -1206,21 +1358,44 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                                   >
                                     ↓
                                   </button>
-                                  {(draft.teaching_steps || []).length > 1 && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost btn-sm"
-                                      style={{ padding: '1px 6px', fontSize: 11, color: 'var(--seal)' }}
-                                      title="删除此环节"
-                                      aria-label={`删除第 ${idx + 1} 环节`}
-                                      onClick={() => {
-                                        const next = draft.teaching_steps.filter((_, si) => si !== idx);
-                                        setDraft({ ...draft, teaching_steps: next });
-                                      }}
-                                    >
-                                      删除
-                                    </button>
-                                  )}
+                                  {(draft.teaching_steps || []).length > 1 &&
+                                    (confirmDeleteStepIdx === idx ? (
+                                      <span className="hk-inline-confirm">
+                                        <button
+                                          type="button"
+                                          className="btn btn-danger-soft btn-sm"
+                                          style={{ padding: '1px 6px', fontSize: 11 }}
+                                          onClick={() => {
+                                            setConfirmDeleteStepIdx(null);
+                                            const next = draft.teaching_steps.filter((_, si) => si !== idx);
+                                            setDraft({ ...draft, teaching_steps: next });
+                                          }}
+                                          data-testid={`btn-confirm-delete-step-${idx}`}
+                                        >
+                                          确认删除
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          style={{ padding: '1px 5px', fontSize: 11 }}
+                                          onClick={() => setConfirmDeleteStepIdx(null)}
+                                        >
+                                          取消
+                                        </button>
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        style={{ padding: '1px 6px', fontSize: 11, color: 'var(--seal)' }}
+                                        title="删除此环节"
+                                        aria-label={`删除第 ${idx + 1} 环节`}
+                                        onClick={() => setConfirmDeleteStepIdx(idx)}
+                                        data-testid={`btn-delete-step-${idx}`}
+                                      >
+                                        删除
+                                      </button>
+                                    ))}
                                 </div>
                               </td>
                               <td>
@@ -1282,7 +1457,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                           onChange={(e) =>
                             setDraft({
                               ...draft,
-                              blackboard_design: `【主板书】\n${e.target.value}\n\n【副板书】\n${bbSub}`,
+                              blackboard_design: `【主板书】\n${e.target.value}\n【副板书】\n${bbSub}`,
                             })
                           }
                         />
@@ -1298,7 +1473,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                           onChange={(e) =>
                             setDraft({
                               ...draft,
-                              blackboard_design: `【主板书】\n${bbMain}\n\n【副板书】\n${e.target.value}`,
+                              blackboard_design: `【主板书】\n${bbMain}\n【副板书】\n${e.target.value}`,
                             })
                           }
                         />
@@ -1312,15 +1487,16 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         type="button"
                         className="btn btn-surface btn-sm"
                         style={{ padding: '2px 8px', fontSize: 11.5 }}
-                        onClick={() =>
+                        onClick={() => {
+                          setConfirmDeleteExIdx(null);
                           setDraft({
                             ...draft,
                             exercises: [
                               ...(draft.exercises || []),
                               { tier: '巩固变式', question: '', solution: '' },
                             ],
-                          })
-                        }
+                          });
+                        }}
                       >
                         + 新增练习题
                       </button>
@@ -1351,19 +1527,42 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                                 setDraft({ ...draft, exercises: next });
                               }}
                             />
-                            {(draft.exercises || []).length > 1 && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ fontSize: 11.5, color: 'var(--seal)' }}
-                                onClick={() => {
-                                  const next = (draft.exercises || []).filter((_, idx) => idx !== i);
-                                  setDraft({ ...draft, exercises: next });
-                                }}
-                              >
-                                删除此题
-                              </button>
-                            )}
+                            {(draft.exercises || []).length > 1 &&
+                              (confirmDeleteExIdx === i ? (
+                                <span className="hk-inline-confirm">
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger-soft btn-sm"
+                                    style={{ fontSize: 11.5 }}
+                                    onClick={() => {
+                                      setConfirmDeleteExIdx(null);
+                                      const next = (draft.exercises || []).filter((_, idx) => idx !== i);
+                                      setDraft({ ...draft, exercises: next });
+                                    }}
+                                    data-testid={`btn-confirm-delete-ex-${i}`}
+                                  >
+                                    确认删除
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ fontSize: 11.5 }}
+                                    onClick={() => setConfirmDeleteExIdx(null)}
+                                  >
+                                    取消
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ fontSize: 11.5, color: 'var(--seal)' }}
+                                  onClick={() => setConfirmDeleteExIdx(i)}
+                                  data-testid={`btn-delete-ex-${i}`}
+                                >
+                                  删除此题
+                                </button>
+                              ))}
                           </div>
                           <textarea
                             className="textarea"
@@ -1414,6 +1613,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

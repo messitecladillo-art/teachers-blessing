@@ -5,6 +5,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { HkIcon } from '../components/HkAssets';
 import { smoothScrollBehavior } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 
 interface HkCheatsheetViewProps {
   course: CourseRecord | null;
@@ -108,8 +109,24 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
   const [cols, setCols] = useState<2 | 3>(3);
   const [focusUnit, setFocusUnit] = useState<number | null>(null);
   const [topicInput, setTopicInput] = useState(initialTopic);
+  const [speakingSheet, setSpeakingSheet] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [sheetRevision, setSheetRevision] = useState(0);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingSheet(false);
+  }, [selectedCourse?.id, focusUnit, sheetRevision]);
   const [filterQuery, setFilterQuery] = useState('');
   const [flashSecIdx, setFlashSecIdx] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -421,6 +438,39 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             </button>
           )}
           <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
+          {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              onClick={() => {
+                if (speakingSheet) {
+                  window.speechSynthesis.cancel();
+                  setSpeakingSheet(false);
+                  return;
+                }
+                window.speechSynthesis.cancel();
+                const parts: string[] = [data.title];
+                for (const sec of data.sections || []) {
+                  parts.push(`${sec.title}：`);
+                  for (const it of sec.items || []) {
+                    parts.push(
+                      `${it.term}，${it.formula_or_rule}。${it.trap_note ? `注意：${it.trap_note}。` : ''}`
+                    );
+                  }
+                }
+                const utter = new SpeechSynthesisUtterance(latexToSpokenZh(parts.join(' ')));
+                utter.lang = 'zh-CN';
+                utter.rate = 1.08;
+                utter.onend = () => setSpeakingSheet(false);
+                utter.onerror = () => setSpeakingSheet(false);
+                setSpeakingSheet(true);
+                window.speechSynthesis.speak(utter);
+              }}
+              data-testid="btn-cs-speak"
+            >
+              {speakingSheet ? '⏹ 停止朗读' : '🔊 语音串讲'}
+            </button>
+          )}
           <button type="button" className="btn btn-primary btn-sm" onClick={handleSafePrint} data-testid="cheatsheet-print-btn">
             打印 / 导出 PDF
           </button>

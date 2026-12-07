@@ -6,6 +6,7 @@ import {
   isAbortError,
   mapPrefDifficultyToExam,
   resolveSubjectDomainBranch,
+  scrollStageToTop,
   smoothScrollBehavior,
   useAnimatedNumber,
   useAutoDismiss,
@@ -417,6 +418,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
           resetExamAttemptState();
           setErrorMsg('');
           setToastMsg('');
+          setMobilePane('stage');
+          scrollStageToTop(stageRef.current);
         }
         if (externalViewMode) setViewMode(externalViewMode);
       })
@@ -425,6 +428,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       })
       .finally(() => onConsumeExternalExam?.());
   }, [externalExamId, externalViewMode, onConsumeExternalExam]);
+
+  const [mobilePane, setMobilePane] = useState<'stage' | 'input'>('stage');
 
   useEffect(() => {
     if (viewMode !== 'take' || submissionResult) return;
@@ -645,6 +650,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     const dur = overrideDuration ?? bankDuration;
     if (assembling || !selectedTopics.length) return;
     cancelActiveExamStream();
+    setMobilePane('stage');
+    scrollStageToTop(stageRef.current);
     setAssembling(true);
     setErrorMsg('');
     setToastMsg('');
@@ -699,6 +706,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     const controller = new AbortController();
     streamAbortRef.current = controller;
 
+    setMobilePane('stage');
+    scrollStageToTop(stageRef.current);
     setIsStreaming(true);
     setStageMsg('正在生成试题与解析…');
     setThinkingText('');
@@ -929,9 +938,54 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   };
 
   return (
-    <div className="desk-split">
+    <>
+      <div className="mobile-tutor-toggle no-print" data-testid="exam-mobile-pane-toggle">
+        <div
+          className="hk-segmented"
+          role="tablist"
+          aria-label="试卷作答与组卷设定切换"
+          style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = mobilePane === 'stage' ? 'input' : 'stage';
+            setMobilePane(next);
+            const container = e.currentTarget;
+            window.requestAnimationFrame(() => {
+              container.querySelector<HTMLButtonElement>(`[data-exam-pane="${next}"]`)?.focus();
+            });
+          }}
+        >
+          <button
+            type="button"
+            role="tab"
+            data-exam-pane="stage"
+            aria-selected={mobilePane === 'stage'}
+            tabIndex={mobilePane === 'stage' ? 0 : -1}
+            className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={() => setMobilePane('stage')}
+          >
+            试卷作答与编辑{isExamDirty ? ' ●' : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-exam-pane="input"
+            aria-selected={mobilePane === 'input'}
+            tabIndex={mobilePane === 'input' ? 0 : -1}
+            className={`hk-segmented-btn tabular-nums ${mobilePane === 'input' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={() => setMobilePane('input')}
+          >
+            {`组卷设定与题库 (${exams.length})`}
+          </button>
+        </div>
+      </div>
+
+      <div className="desk-split">
       {/* Left Intent Column */}
-      <div className="pane-intent no-print">
+      <div className={`pane-intent no-print ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
         <div className="pane-intent-scroll">
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -1371,6 +1425,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     setToastMsg('');
                     setErrorMsg('');
                     resetExamAttemptState();
+                    setMobilePane('stage');
+                    scrollStageToTop(stageRef.current);
                   }}
                 >
                   <span className="spine-item-text" style={{ fontSize: 12.5 }}>{ex.title}</span>
@@ -1422,7 +1478,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       </div>
 
       {/* Right Stage: Exam Paper Preview */}
-      <div ref={stageRef} className="pane-stage">
+      <div ref={stageRef} className={`pane-stage ${mobilePane === 'stage' ? '' : 'mobile-hidden-pane'}`}>
         <div className="stage-inner" style={{ maxWidth: 920 }}>
           <AgentStreamTrace
             isStreaming={isStreaming}
@@ -2632,6 +2688,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

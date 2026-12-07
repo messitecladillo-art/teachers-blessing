@@ -326,6 +326,7 @@ export interface ErrorBookEntry {
   key_takeaway: string;
   mastery_level: number;
   created_at: number;
+  solution?: Record<string, unknown>;
 }
 
 export interface StudyPlanDay {

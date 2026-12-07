@@ -14,6 +14,8 @@ interface WhiteboardQuizPaneProps {
   onGenerateQuiz: () => void;
   onJumpToBlock: (blockId: string) => void;
   onBackToBoard: () => void;
+  onAskAboutWrongQuiz?: (q: LectureQuizItem, chosenLetter: string, expectedLetter: string) => void;
+  onOpenErrorBook?: () => void;
 }
 
 const MASTERY_LABEL: Record<string, { text: string; bg: string; fg: string }> = {
@@ -39,6 +41,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   onGenerateQuiz,
   onJumpToBlock,
   onBackToBoard,
+  onAskAboutWrongQuiz,
+  onOpenErrorBook,
 }) => {
   const quizItems = Array.isArray(lecture?.quiz_items) ? lecture.quiz_items : [];
   const lectureTitle = lecture?.title || '当前讲次';
@@ -73,6 +77,7 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
   const [confirmRetake, setConfirmRetake] = useState(false);
   const [confirmIncompleteSubmit, setConfirmIncompleteSubmit] = useState(false);
   useAutoDismiss(confirmRetake, () => setConfirmRetake(false), 4000);
+  useAutoDismiss(confirmIncompleteSubmit, () => setConfirmIncompleteSubmit(false), 4000);
   const { value: animatedScorePct, pulsing: scorePulsing } = useAnimatedNumber(result ? result.score_pct : 0, 460);
 
   const inFlightErrRef = useRef<Set<string>>(new Set());
@@ -413,6 +418,16 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {wrongPairs.length > 0 && unsavedWrongPairs.length === 0 && onOpenErrorBook && (
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                onClick={onOpenErrorBook}
+                data-testid="wb-open-errorbook-btn"
+              >
+                查看错题本 →
+              </button>
+            )}
             {unsavedWrongPairs.length > 0 && (
               <button
                 type="button"
@@ -625,22 +640,59 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                         {graded.correct ? '✓ 回答正确' : `✗ 正确答案 ${graded.expected}`}
                       </strong>
                       {!graded.correct && (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${savedErrIds[q.id] ? 'btn-surface' : 'btn-ghost'}`}
-                          style={{
-                            padding: '2px 10px',
-                            fontSize: 12,
-                            color: savedErrIds[q.id] ? 'var(--success)' : 'var(--danger)',
-                            borderColor: savedErrIds[q.id] ? 'var(--success)' : 'var(--danger)',
-                            background: 'var(--bg-elevated)',
-                          }}
-                          disabled={Boolean(savedErrIds[q.id] || savingErrIds[q.id] || batchSaving)}
-                          onClick={() => handleSaveSingleWrong(q, graded)}
-                          data-testid={`wb-save-err-${q.id}`}
-                        >
-                          {savedErrIds[q.id] ? '✓ 已入错题本' : savingErrIds[q.id] ? '收录中…' : '+ 加入错题本'}
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {onAskAboutWrongQuiz && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{
+                                padding: '2px 10px',
+                                fontSize: 12,
+                                color: 'var(--accent)',
+                                borderColor: 'var(--border-strong)',
+                                background: 'var(--bg-elevated)',
+                              }}
+                              onClick={() => onAskAboutWrongQuiz(q, graded.selected, graded.expected)}
+                              data-testid={`wb-ask-wrong-${q.id}`}
+                            >
+                              💬 追问错因
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${savedErrIds[q.id] ? 'btn-surface' : 'btn-ghost'}`}
+                            style={{
+                              padding: '2px 10px',
+                              fontSize: 12,
+                              color: savedErrIds[q.id] ? 'var(--success)' : 'var(--danger)',
+                              borderColor: savedErrIds[q.id] ? 'var(--success)' : 'var(--danger)',
+                              background: 'var(--bg-elevated)',
+                            }}
+                            disabled={
+                              Boolean(
+                                savingErrIds[q.id] ||
+                                  batchSaving ||
+                                  (savedErrIds[q.id] && !onOpenErrorBook)
+                              )
+                            }
+                            onClick={() => {
+                              if (savedErrIds[q.id] && onOpenErrorBook) {
+                                onOpenErrorBook();
+                              } else {
+                                void handleSaveSingleWrong(q, graded);
+                              }
+                            }}
+                            data-testid={`wb-save-err-${q.id}`}
+                          >
+                            {savedErrIds[q.id]
+                              ? onOpenErrorBook
+                                ? '✓ 已入错题本 · 查看 →'
+                                : '✓ 已入错题本'
+                              : savingErrIds[q.id]
+                              ? '收录中…'
+                              : '+ 加入错题本'}
+                          </button>
+                        </div>
                       )}
                     </div>
                     <div>

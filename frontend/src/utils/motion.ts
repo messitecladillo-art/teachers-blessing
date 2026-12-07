@@ -180,6 +180,18 @@ export function useAnimatedNumber(target: number, durationMs = 360): { value: nu
 /**
  * Scrubs any residual backend/cached technical stack names from user-facing labels.
  */
+export const CURRENT_APP_VERSION = 'v8.6';
+
+export function scrollStageToTop(stageEl: HTMLElement | null): void {
+  const behavior = smoothScrollBehavior();
+  stageEl?.scrollTo?.({ top: 0, behavior });
+  if (typeof window !== 'undefined' && window.innerWidth <= 1100) {
+    const mainCol = document.querySelector<HTMLElement>('.hk-main-column');
+    mainCol?.scrollTo?.({ top: 0, behavior });
+    window.scrollTo?.({ top: 0, behavior });
+  }
+}
+
 export function cleanUserFacingText(raw: string | undefined | null): string {
   if (!raw) return '';
   return raw
@@ -191,6 +203,11 @@ export function cleanUserFacingText(raw: string | undefined | null): string {
     .replace(/ErrorRadar/gi, '草稿诊断')
     .replace(/MathFish\s*课标锚定|MathFish/gi, '前后知识串联')
     .replace(/Stage-6\s*|ReAct\s*|DAG\s*|SSE\s*/gi, '')
+    .replace(/\bRAG\b/gi, '资料检索')
+    .replace(/\bLLM\b/gi, '智能助手')
+    .replace(/\bPrompt\b/gi, '提示指令')
+    .replace(/\bCSV\b/gi, '表格')
+    .replace(/\bXML\b/gi, '结构文件')
     .replace(/双核驱动|双核/g, '协同')
     .replace(/微指令协议/g, '互动规则')
     .replace(/PII\s*脱敏|PII/gi, '隐私脱敏')

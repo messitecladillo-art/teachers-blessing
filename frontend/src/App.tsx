@@ -898,6 +898,11 @@ export const App: React.FC = () => {
                 }}
                 onSelectLecture={(lid) => setActiveLectureId(lid)}
                 onOpenLinkedItem={handleOpenLinkedItem}
+                onOpenErrorBook={() => {
+                  setTutorTab('errorbook');
+                  setPrevRoute('whiteboard');
+                  setRoute('tool_tutor');
+                }}
                 onArtifactsChanged={refreshSystemAndArtifacts}
               />
             </Suspense>
@@ -1121,6 +1126,10 @@ export const App: React.FC = () => {
                 onOpenCalendar={() => {
                   setPrevRoute('tool_tutor');
                   setRoute('calendar');
+                }}
+                onOpenCourseWhiteboard={(cid, lid) => {
+                  setPrevRoute('tool_tutor');
+                  void openWhiteboard(cid, lid);
                 }}
                 onStartRemediationExam={(examId) => {
                   setExternalExamId(examId);

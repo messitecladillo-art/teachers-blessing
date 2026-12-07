@@ -28,10 +28,12 @@ import {
   cleanUserFacingText,
   isAbortError,
   resolveSubjectDomainBranch,
+  scrollStageToTop,
   smoothScrollBehavior,
   useAutoDismiss,
   usePersistedDraft,
 } from '../utils/motion';
+import { latexToSpokenZh } from '../utils/speechMath';
 import {
   IconUnlockStep,
   IconVerifyCheck,
@@ -71,6 +73,7 @@ interface TutorWorkspaceProps {
   onOpenPedagogyVault?: () => void;
   onStartRemediationExam?: (examId: string) => void;
   onOpenCalendar?: () => void;
+  onOpenCourseWhiteboard?: (courseId: string, lectureId?: string) => void;
   onOpenInsertedTarget?: (
     target: 'lesson' | 'ppt',
     targetId?: string,
@@ -95,6 +98,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   onOpenPedagogyVault,
   onStartRemediationExam,
   onOpenCalendar,
+  onOpenCourseWhiteboard,
   onOpenInsertedTarget,
 }) => {
   const [domainId, setDomainId] = useState('math');
@@ -124,6 +128,24 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [draftImages, setDraftImages] = useState<string[]>([]);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const draftImgInputRef = useRef<HTMLInputElement | null>(null);
+  const followupInputRef = useRef<HTMLInputElement | null>(null);
+  const [expandedErrSolIds, setExpandedErrSolIds] = useState<Record<string, boolean>>({});
+  const [speakingStepIdx, setSpeakingStepIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingStepIdx(null);
+  }, [solution, activeSubTab]);
   const [followups, setFollowups] = useState<TutorFollowupMsg[]>([]);
   const [followupInput, setFollowupInput, clearFollowupDraft] = usePersistedDraft('eduforge_draft_tutor_fu_v1', '');
   const [sendingFollowup, setSendingFollowup] = useState<boolean>(false);
@@ -530,6 +552,10 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             setPedagogyRefs(data.pedagogy_refs || []);
             setPlotData(data.plot_data || null);
             setShowFullSolution(mode === 'walkthrough');
+            const diagFirstErr = data.solution.draft_diagnosis?.first_error?.trim();
+            if (diagFirstErr) {
+              setMistakeNote((prev) => (prev.trim() ? prev : diagFirstErr));
+            }
             onSolutionReady(data.solution, question, subject, gradeLevel);
             onArtifactsChanged();
           },
@@ -705,6 +731,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         }),
       });
       setStudyPlans((prev) => [res.plan, ...prev]);
+      setMobilePane('stage');
       setPlanNotice('✓ 已生成 7 日复习计划并同步写入学习动态日历');
       setPlanNoticeSeq((n) => n + 1);
       onArtifactsChanged();
@@ -737,7 +764,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       setActivePresetNonce((n) => n + 1);
       onArtifactsChanged();
       setMobilePane('stage');
-      stageRef.current?.scrollTo({ top: 0, behavior: smoothScrollBehavior() });
+      scrollStageToTop(stageRef.current);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '生成思维导图失败，请稍后重试');
     }
@@ -745,7 +772,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   if (activeSubTab === 'mindmap') {
     return (
-      <div className="pane-stage" style={{ height: 'calc(100vh - 52px)' }} data-testid="full-mindmap-workspace">
+      <div className="pane-stage hk-mindmap-fullstage" data-testid="full-mindmap-workspace">
         <div className="stage-inner" style={{ maxWidth: 1180 }}>
           <div className="folio-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
@@ -940,7 +967,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     return (
       <>
         {tutorTopTabs}
-        <div key="sub-errorbook" className="pane-stage hk-stage-swap" style={{ height: 'calc(100vh - 102px)' }}>
+        <div key="sub-errorbook" className="pane-stage hk-stage-swap hk-tutor-substage">
         <div className="stage-inner" style={{ maxWidth: 900 }}>
           {errorMsg && (
             <div className="callout-danger" style={{ marginBottom: 12, fontSize: 12.5 }}>
@@ -1201,6 +1228,67 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           text={`【错题】${item.question_text}\n【错因】${item.my_mistake}\n【要点】${item.key_takeaway}`}
                           compact
                         />
+                        {(() => {
+                          const solObj = (item.solution || {}) as Record<string, unknown>;
+                          const wbCourseId = typeof solObj.course_id === 'string' ? solObj.course_id : '';
+                          const wbLecId = typeof solObj.lecture_id === 'string' ? solObj.lecture_id : undefined;
+                          const solSteps = Array.isArray(solObj.steps) ? solObj.steps : [];
+                          const hasOrigSol =
+                            solSteps.length > 0 ||
+                            Boolean(solObj.final_answer) ||
+                            Boolean(solObj.explanation);
+                          return (
+                            <>
+                              {wbCourseId && onOpenCourseWhiteboard && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => onOpenCourseWhiteboard(wbCourseId, wbLecId)}
+                                  data-testid={`err-open-wb-${item.id}`}
+                                >
+                                  回看课堂板书 ↗
+                                </button>
+                              )}
+                              {hasOrigSol && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  aria-expanded={Boolean(expandedErrSolIds[item.id])}
+                                  onClick={() =>
+                                    setExpandedErrSolIds((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id],
+                                    }))
+                                  }
+                                  data-testid={`err-toggle-sol-${item.id}`}
+                                >
+                                  {expandedErrSolIds[item.id] ? '收起原解析 ▴' : '查看原解析 ▾'}
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          onClick={() => {
+                            userTouchedMetaRef.current = true;
+                            setSubject(item.subject);
+                            setGradeLevel(item.grade_level);
+                            const simPrompt = `请围绕专题「${item.topic_tag}」，针对我此前出现的典型错因（${item.my_mistake.slice(
+                              0,
+                              64
+                            )}），出一道同类梯度变式题，并提供分步引导与检验。`;
+                            setQuestion(simPrompt);
+                            clearCurrentSolutionState();
+                            onSolutionReady(null, simPrompt, item.subject, item.grade_level);
+                            onChangeSubTab('solve');
+                            setMobilePane('input');
+                          }}
+                          data-testid={`err-practice-similar-${item.id}`}
+                        >
+                          练同类题 →
+                        </button>
                         <button
                           type="button"
                           className="btn btn-surface btn-sm"
@@ -1212,6 +1300,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             clearCurrentSolutionState();
                             onSolutionReady(null, item.question_text, item.subject, item.grade_level);
                             onChangeSubTab('solve');
+                            setMobilePane('input');
                           }}
                         >
                           重做此题
@@ -1304,6 +1393,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             data-testid={`err-takeaway-input-${item.id}`}
                           />
                         </div>
+                        {(/\$|\\[a-zA-Z]/.test(editMistakeVal) || /\$|\\[a-zA-Z]/.test(editTakeawayVal)) && (
+                          <div style={{ padding: '8px 10px', borderRadius: 6, background: 'var(--bg-paper)', border: '1px solid var(--border-hairline)', fontSize: 12 }}>
+                            <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>公式排版预览</div>
+                            {editMistakeVal.trim() && (
+                              <div><strong>我的错因：</strong><MathText inline text={editMistakeVal} /></div>
+                            )}
+                            {editTakeawayVal.trim() && (
+                              <div style={{ marginTop: 2 }}><strong>要点总结：</strong><MathText inline text={editTakeawayVal} /></div>
+                            )}
+                          </div>
+                        )}
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
                           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingErrId(null)}>
                             取消
@@ -1327,6 +1427,49 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         <div className="callout-verified" style={{ fontSize: 12.5 }}>
                           <strong>要点总结：</strong><MathText text={item.key_takeaway} />
                         </div>
+                        {(() => {
+                          const solObj = (item.solution || {}) as Record<string, unknown>;
+                          const solSteps = Array.isArray(solObj.steps)
+                            ? (solObj.steps as { step?: number; title?: string; derivation?: string }[])
+                            : [];
+                          const finalAns = typeof solObj.final_answer === 'string' ? solObj.final_answer : '';
+                          const expl = typeof solObj.explanation === 'string' ? solObj.explanation : '';
+                          if (!solSteps.length && !finalAns && !expl) return null;
+                          return (
+                            <div className={`hk-accordion-wrap ${expandedErrSolIds[item.id] ? 'open' : ''}`}>
+                              <div className="hk-accordion-inner">
+                                <div
+                                  style={{
+                                    marginTop: 4,
+                                    padding: '10px 12px',
+                                    borderRadius: 8,
+                                    background: 'var(--bg-subtle)',
+                                    border: '1px solid var(--border-hairline)',
+                                    fontSize: 12.5,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 6,
+                                  }}
+                                  data-testid={`err-orig-sol-${item.id}`}
+                                >
+                                  <div style={{ fontWeight: 700, color: 'var(--accent)' }}>原题参考解析</div>
+                                  {solSteps.map((st, sIdx) => (
+                                    <div key={sIdx}>
+                                      <strong>第 {st.step ?? sIdx + 1} 步（{st.title || '关键推导'}）：</strong>
+                                      <MathText text={st.derivation || ''} />
+                                    </div>
+                                  ))}
+                                  {expl && <MathText text={expl} />}
+                                  {finalAns && (
+                                    <div style={{ color: 'var(--success)', fontWeight: 700 }}>
+                                      标准结论：<MathText inline text={finalAns} />
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </>
                     )}
                   </div>
@@ -1344,8 +1487,51 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     return (
       <>
         {tutorTopTabs}
-        <div key="sub-plan" className="desk-split hk-stage-swap">
-        <div className="pane-intent">
+        <div className="mobile-tutor-toggle no-print" data-testid="plan-mobile-pane-toggle">
+          <div
+            className="hk-segmented"
+            role="tablist"
+            aria-label="复习计划详情与目标设定切换"
+            style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+              e.preventDefault();
+              const next = mobilePane === 'stage' ? 'input' : 'stage';
+              setMobilePane(next);
+              const container = e.currentTarget;
+              window.requestAnimationFrame(() => {
+                container.querySelector<HTMLButtonElement>(`[data-plan-pane="${next}"]`)?.focus();
+              });
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              data-plan-pane="stage"
+              aria-selected={mobilePane === 'stage'}
+              tabIndex={mobilePane === 'stage' ? 0 : -1}
+              className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
+              style={{ padding: '6px 10px', fontSize: 12.5 }}
+              onClick={() => setMobilePane('stage')}
+            >
+              复习计划详情{studyPlans.length > 0 ? `（${studyPlans.length}）` : ''}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-plan-pane="input"
+              aria-selected={mobilePane === 'input'}
+              tabIndex={mobilePane === 'input' ? 0 : -1}
+              className={`hk-segmented-btn ${mobilePane === 'input' ? 'active' : ''}`}
+              style={{ padding: '6px 10px', fontSize: 12.5 }}
+              onClick={() => setMobilePane('input')}
+            >
+              计划目标设定
+            </button>
+          </div>
+        </div>
+        <div key="sub-plan" className="desk-split hk-tutor-desk-split hk-stage-swap">
+        <div className={`pane-intent ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
           <div className="pane-intent-scroll">
             <div>
               <h2 className="serif-heading" style={{ margin: '0 0 6px', fontSize: 17 }}>7 日复习计划</h2>
@@ -1398,7 +1584,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="pane-stage">
+        <div className={`pane-stage ${mobilePane === 'stage' ? '' : 'mobile-hidden-pane'}`}>
           <div className="stage-inner">
             {errorMsg && (
               <div className="callout-danger" style={{ marginBottom: 12, fontSize: 12.5 }}>
@@ -1595,7 +1781,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         </div>
       </div>
 
-      <div key="sub-solve" className="desk-split hk-stage-swap">
+      <div key="sub-solve" className="desk-split hk-tutor-desk-split hk-stage-swap">
         {/* Left Intent Column: Minimalist Hairline Sections + Sticky Primary CTA */}
         <div className={`pane-intent ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
           <div className="pane-intent-scroll">
@@ -2220,13 +2406,62 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             borderBottom: '1px solid var(--border-hairline)',
                           }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 5 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 5 }}>
                             <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)' }}>
                               第 {st.step} 步：<MathText inline text={st.title} />
                             </span>
-                            <span className="stamp-badge stamp-accent">
-                              依据：<MathText inline text={st.theorem_basis} />
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span className="stamp-badge stamp-accent">
+                                依据：<MathText inline text={st.theorem_basis} />
+                              </span>
+                              {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ padding: '1px 8px', height: 24, fontSize: 11.5 }}
+                                  onClick={() => {
+                                    if (speakingStepIdx === st.step) {
+                                      window.speechSynthesis.cancel();
+                                      setSpeakingStepIdx(null);
+                                      return;
+                                    }
+                                    window.speechSynthesis.cancel();
+                                    const utter = new SpeechSynthesisUtterance(
+                                      latexToSpokenZh(`第 ${st.step} 步，${st.title}。${st.derivation}`)
+                                    );
+                                    utter.lang = 'zh-CN';
+                                    utter.rate = 1.05;
+                                    utter.onend = () => setSpeakingStepIdx(null);
+                                    utter.onerror = () => setSpeakingStepIdx(null);
+                                    setSpeakingStepIdx(st.step);
+                                    window.speechSynthesis.speak(utter);
+                                  }}
+                                  data-testid={`btn-speak-step-${st.step}`}
+                                >
+                                  {speakingStepIdx === st.step ? '⏹ 停止' : '🔊 朗读'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '1px 8px', height: 24, fontSize: 11.5, color: 'var(--accent)' }}
+                                onClick={() => {
+                                  const draftQ = `关于第 ${st.step} 步「${st.title}」，为什么可以这样推导？`;
+                                  setFollowupInput(draftQ);
+                                  window.requestAnimationFrame(() => {
+                                    const el = followupInputRef.current;
+                                    if (el) {
+                                      el.scrollIntoView({ behavior: smoothScrollBehavior(), block: 'center' });
+                                      el.focus();
+                                      el.setSelectionRange(draftQ.length, draftQ.length);
+                                    }
+                                  });
+                                }}
+                                data-testid={`btn-ask-step-${st.step}`}
+                              >
+                                💬 追问此步
+                              </button>
+                            </div>
                           </div>
                           <MathText text={st.derivation} />
                         </div>
@@ -2506,6 +2741,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
+                    ref={followupInputRef}
                     className="input"
                     value={followupInput}
                     onChange={(e) => setFollowupInput(e.target.value)}

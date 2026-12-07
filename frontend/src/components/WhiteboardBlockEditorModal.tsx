@@ -30,12 +30,23 @@ interface WhiteboardBlockEditorModalProps {
   onSubmit: (payload: BoardEditorPayload) => void;
 }
 
-const BLOCK_TYPE_OPTS: { id: BoardEditorPayload['block_type']; label: string }[] = [
-  { id: 'concept', label: '核心概念' },
-  { id: 'derivation', label: '推导步骤' },
-  { id: 'example', label: '典例演算' },
-  { id: 'trap', label: '易错反例' },
-  { id: 'summary', label: '课堂小结' },
+const BLOCK_TYPE_OPTS: { id: BoardEditorPayload['block_type']; label: string; cls: string }[] = [
+  { id: 'concept', label: '核心概念', cls: 'hk-wb-type-concept' },
+  { id: 'derivation', label: '推导步骤', cls: 'hk-wb-type-derivation' },
+  { id: 'example', label: '典例演算', cls: 'hk-wb-type-example' },
+  { id: 'trap', label: '易错反例', cls: 'hk-wb-type-trap' },
+  { id: 'summary', label: '课堂小结', cls: 'hk-wb-type-summary' },
+];
+
+const MATH_QUICK_SNIPPETS: { label: string; snippet: string; cursorOffset: number }[] = [
+  { label: '分式', snippet: '$\\frac{a}{b}$', cursorOffset: 7 },
+  { label: '根号', snippet: '$\\sqrt{x}$', cursorOffset: 7 },
+  { label: '上标', snippet: '$x^{2}$', cursorOffset: 4 },
+  { label: '下标', snippet: '$a_{n}$', cursorOffset: 4 },
+  { label: '导数', snippet: "$f'(x)$", cursorOffset: 4 },
+  { label: '求和', snippet: '$\\sum_{i=1}^{n}$', cursorOffset: 15 },
+  { label: '积分', snippet: '$\\int_{a}^{b} f(x)\\,dx$', cursorOffset: 14 },
+  { label: '≤ / ≥', snippet: '$\\le$', cursorOffset: 5 },
 ];
 
 export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProps> = ({
@@ -63,6 +74,7 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
   const initialSnapshotRef = useRef('');
   const headingInputRef = useRef<HTMLInputElement | null>(null);
   const roadmapInputRef = useRef<HTMLInputElement | null>(null);
+  const linesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const focusedOnOpenRef = useRef(false);
   const wasOpenRef = useRef(false);
@@ -196,7 +208,26 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const hasMathSyntax = [heading, linesText, highlightNote].some((s) => /\$|\\[a-zA-Z(|[]/.test(s));
+  const hasPreviewContent = Boolean(heading.trim() || lines.length > 0 || highlightNote.trim());
+  const activeTypeMeta = BLOCK_TYPE_OPTS.find((o) => o.id === blockType) || BLOCK_TYPE_OPTS[0];
+
+  const insertMathSnippet = (snippet: string, cursorOffset: number) => {
+    setConfirmDiscard(false);
+    const el = linesTextareaRef.current;
+    if (!el) {
+      setLinesText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${snippet}`);
+      return;
+    }
+    const start = el.selectionStart ?? linesText.length;
+    const end = el.selectionEnd ?? linesText.length;
+    const next = `${linesText.slice(0, start)}${snippet}${linesText.slice(end)}`;
+    setLinesText(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const pos = Math.min(next.length, start + cursorOffset);
+      el.setSelectionRange(pos, pos);
+    });
+  };
 
   const canSubmit =
     mode === 'add_page' ? Boolean(roadmapTitle.trim()) : Boolean(heading.trim() || lines.length > 0);
@@ -341,8 +372,25 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
           </div>
 
           <div>
-            <label className="field-label">板书要点（每行一条，可直接输入数学算式）</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+              <label className="field-label" style={{ margin: 0 }}>板书要点（每行一条，点按下方符号可快捷插入公式）</label>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} data-testid="wb-editor-math-toolbar">
+                {MATH_QUICK_SNIPPETS.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className="hk-chip-btn"
+                    style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                    onClick={() => insertMathSnippet(item.snippet, item.cursorOffset)}
+                    data-testid={`wb-math-pill-${item.label}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <textarea
+              ref={linesTextareaRef}
               className="textarea"
               rows={4}
               value={linesText}
@@ -409,35 +457,38 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
             />
           </div>
 
-          {hasMathSyntax && (
+          {hasPreviewContent && (
             <div
-              className="hk-stage-swap"
+              className="hk-wb-block hk-stage-swap"
               data-testid="wb-editor-math-preview"
               style={{
-                padding: '10px 12px',
-                borderRadius: 10,
+                padding: '12px 14px',
+                borderRadius: 12,
                 background: 'var(--bg-subtle)',
                 border: '1px solid var(--border-hairline)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 6,
-                fontSize: 13,
+                fontSize: 13.5,
               }}
             >
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>公式排版实时预览</div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span className={`hk-wb-type-badge ${activeTypeMeta.cls}`}>{activeTypeMeta.label}</span>
+                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>白板卡片实时预览</span>
+              </div>
               {heading.trim() && (
-                <div style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
+                <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>
                   <MathText inline text={heading.trim()} />
                 </div>
               )}
               {lines.map((ln, idx) => (
-                <div key={idx} style={{ color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                <div key={idx} style={{ color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
                   <MathText text={ln} />
                 </div>
               ))}
               {highlightNote.trim() && (
-                <div style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 600 }}>
-                  提醒：<MathText inline text={highlightNote.trim()} />
+                <div style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 600, marginTop: 2 }}>
+                  ★ 重点提醒：<MathText inline text={highlightNote.trim()} />
                 </div>
               )}
             </div>

@@ -41,6 +41,7 @@ interface HkWhiteboardViewProps {
   onOpenCheatsheet: () => void;
   onSelectLecture: (lid: string) => void;
   onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
+  onOpenErrorBook?: () => void;
   onArtifactsChanged?: () => void;
 }
 
@@ -120,6 +121,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   onOpenCheatsheet,
   onSelectLecture,
   onOpenLinkedItem,
+  onOpenErrorBook,
   onArtifactsChanged,
 }) => {
   const flatLectures = useMemo(() => course.units.flatMap((u) => u.lectures), [course.units]);
@@ -445,6 +447,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     prevCtrl?.abort();
     setSending(false);
     setLiveWbTraces([]);
+    isChatNearBottomRef.current = true;
+    setShowWbJumpBottom(false);
     try {
       const savedDraft = typeof window !== 'undefined' ? window.sessionStorage?.getItem(wbDraftStorageKey) || '' : '';
       setChatInput(savedDraft);
@@ -460,6 +464,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     canvasScrollRef.current?.scrollTo({ top: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lectureId, stopAudioPlayback]);
+
+  useEffect(() => {
+    const el = wbChatInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (chatInput) {
+      el.style.height = `${Math.min(92, el.scrollHeight)}px`;
+    }
+  }, [chatInput, drawerTab, mobileDrawerOpen, focusMode]);
 
   useEffect(() => {
     try {
@@ -507,9 +520,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     [stopAudioPlayback]
   );
 
+  const wbChatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const isChatNearBottomRef = useRef(true);
+  const [showWbJumpBottom, setShowWbJumpBottom] = useState(false);
+
   useEffect(() => {
-    if (chatScrollRef.current) {
-      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    const el = chatScrollRef.current;
+    if (!el) return;
+    if (isChatNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowWbJumpBottom(false);
+    } else if (sending || (foundLecture?.messages?.length || 0) > 0) {
+      setShowWbJumpBottom(true);
     }
   }, [foundLecture?.messages?.length, sending, liveWbTraces.length, streamingStage]);
 
@@ -1158,6 +1180,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const handleRunWhiteboardAgent = async (customPrompt?: string, quickIntent: string = '') => {
     const textToSend = (customPrompt ?? chatInput).trim();
     if ((!textToSend && !quickIntent) || sending) return;
+    isChatNearBottomRef.current = true;
+    setShowWbJumpBottom(false);
     stopAudioPlayback();
     const usedChatDraft = customPrompt === undefined;
     if (usedChatDraft) {
@@ -1278,6 +1302,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const handleSendChat = async () => {
     const q = chatInput.trim();
     if ((!q && wbImages.length === 0) || sending) return;
+    isChatNearBottomRef.current = true;
+    setShowWbJumpBottom(false);
     const isCrossArtifactIntent =
       wbImages.length === 0 &&
       /(生成|制作|出一套|出\d+题|排入|安排).*(教案|课件|PPT|试卷|巩固卷|测验|复习日历|学习计划|速查表)/i.test(q);
@@ -2185,11 +2211,27 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             {/* Dual Role Switch */}
             <div
               className="hk-segmented"
+              role="tablist"
+              aria-label="课堂角色模式切换"
               style={{ '--seg-count': 2, '--seg-index': classroomRole === 'self_study' ? 0 : 1, padding: 2, borderRadius: 999 } as React.CSSProperties}
               data-testid="wb-role-switch"
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                const next = classroomRole === 'self_study' ? 'teaching' : 'self_study';
+                setClassroomRole(next);
+                const container = e.currentTarget;
+                window.requestAnimationFrame(() => {
+                  container.querySelector<HTMLButtonElement>(`[data-wb-role="${next}"]`)?.focus();
+                });
+              }}
             >
               <button
                 type="button"
+                role="tab"
+                data-wb-role="self_study"
+                aria-selected={classroomRole === 'self_study'}
+                tabIndex={classroomRole === 'self_study' ? 0 : -1}
                 className={`hk-segmented-btn ${classroomRole === 'self_study' ? 'active' : ''}`}
                 style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 999 }}
                 onClick={() => setClassroomRole('self_study')}
@@ -2198,6 +2240,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </button>
               <button
                 type="button"
+                role="tab"
+                data-wb-role="teaching"
+                aria-selected={classroomRole === 'teaching'}
+                tabIndex={classroomRole === 'teaching' ? 0 : -1}
                 className={`hk-segmented-btn ${classroomRole === 'teaching' ? 'active' : ''}`}
                 style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 999 }}
                 onClick={() => setClassroomRole('teaching')}
@@ -2658,6 +2704,25 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 }
                 onJumpToBlock={(bid) => handleAnchorJump(bid)}
                 onBackToBoard={() => setBoardMode('board')}
+                onOpenErrorBook={onOpenErrorBook}
+                onAskAboutWrongQuiz={(q, chosenLetter, expectedLetter) => {
+                  const promptText = `我在随堂检验题「${String(q.question || '').slice(0, 42)}」中选了 ${
+                    chosenLetter || '未作答'
+                  }（正确答案为 ${expectedLetter}），请结合本讲板书帮我剖析错因并给出一道同类辨析题。`;
+                  setDrawerTab('chat');
+                  setFocusMode(false);
+                  if (typeof window !== 'undefined' && window.innerWidth <= 1100) {
+                    setMobileDrawerOpen(true);
+                  }
+                  setChatInput(promptText);
+                  window.requestAnimationFrame(() => {
+                    const el = wbChatInputRef.current;
+                    if (el) {
+                      el.focus();
+                      el.setSelectionRange(promptText.length, promptText.length);
+                    }
+                  });
+                }}
               />
             </Suspense>
           )}
@@ -2915,10 +2980,26 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           >
             <div
               className="hk-segmented"
+              role="tablist"
+              aria-label="课堂互动与大纲切换"
               style={{ '--seg-count': 2, '--seg-index': drawerTab === 'chat' ? 0 : 1, padding: 2 } as React.CSSProperties}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                const next = drawerTab === 'chat' ? 'outline' : 'chat';
+                setDrawerTab(next);
+                const container = e.currentTarget;
+                window.requestAnimationFrame(() => {
+                  container.querySelector<HTMLButtonElement>(`[data-wb-drawer-tab="${next}"]`)?.focus();
+                });
+              }}
             >
               <button
                 type="button"
+                role="tab"
+                data-wb-drawer-tab="chat"
+                aria-selected={drawerTab === 'chat'}
+                tabIndex={drawerTab === 'chat' ? 0 : -1}
                 className={`hk-segmented-btn ${drawerTab === 'chat' ? 'active' : ''}`}
                 style={{ padding: '4px 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
                 onClick={() => setDrawerTab('chat')}
@@ -2928,6 +3009,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               </button>
               <button
                 type="button"
+                role="tab"
+                data-wb-drawer-tab="outline"
+                aria-selected={drawerTab === 'outline'}
+                tabIndex={drawerTab === 'outline' ? 0 : -1}
                 className={`hk-segmented-btn tabular-nums ${drawerTab === 'outline' ? 'active' : ''}`}
                 style={{ padding: '4px 10px', fontSize: 12 }}
                 onClick={() => setDrawerTab('outline')}
@@ -3011,9 +3096,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               )}
             </div>
           ) : (
-            <div key="chat" className="hk-stage-swap" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <div key="chat" className="hk-stage-swap" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
               <div
                 ref={chatScrollRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  const near = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+                  isChatNearBottomRef.current = near;
+                  if (near && showWbJumpBottom) setShowWbJumpBottom(false);
+                }}
                 style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}
               >
                 {(foundLecture.messages || []).map((m) => (
@@ -3040,7 +3131,34 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             📷 附手写草稿/配图
                           </div>
                         )}
-                        {m.content}
+                        <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setChatInput(m.content);
+                              window.requestAnimationFrame(() => {
+                                const el = wbChatInputRef.current;
+                                if (el) {
+                                  el.focus();
+                                  el.setSelectionRange(m.content.length, m.content.length);
+                                }
+                              });
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--ink-muted)',
+                              fontSize: 11,
+                              padding: '1px 4px',
+                              cursor: 'pointer',
+                              fontFamily: 'inherit',
+                            }}
+                            data-testid={`wb-reedit-msg-${m.id}`}
+                          >
+                            ↻ 重新编辑
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <div>
@@ -3355,6 +3473,28 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 </div>
               </div>
 
+              {showWbJumpBottom && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 2px' }}>
+                  <button
+                    type="button"
+                    className="hk-pill-control hk-stage-swap"
+                    style={{ padding: '4px 12px', fontSize: 11.5, boxShadow: 'var(--shadow-paper)' }}
+                    onClick={() => {
+                      isChatNearBottomRef.current = true;
+                      setShowWbJumpBottom(false);
+                      chatScrollRef.current?.scrollTo({
+                        top: chatScrollRef.current.scrollHeight,
+                        behavior: smoothScrollBehavior(),
+                      });
+                    }}
+                    data-testid="wb-chat-scroll-bottom-pill"
+                  >
+                    <span>↓</span>
+                    <span>{sending ? '查看实时进展' : '查看最新回复'}</span>
+                  </button>
+                </div>
+              )}
+
               <div style={{ padding: '8px 12px 10px' }}>
                 {wbImages.length > 0 && (
                   <div style={{ display: 'flex', gap: 6, marginBottom: 6 }} data-testid="wb-image-preview-strip">
@@ -3460,12 +3600,19 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       e.target.value = '';
                     }}
                   />
-                  <input
+                  <textarea
+                    ref={wbChatInputRef}
+                    rows={1}
                     style={{
                       flex: 1,
                       border: 'none',
                       outline: 'none',
+                      resize: 'none',
                       fontSize: 13.5,
+                      lineHeight: 1.45,
+                      maxHeight: 92,
+                      overflowY: 'auto',
+                      padding: '4px 0',
                       fontFamily: 'inherit',
                       background: 'transparent',
                       color: 'var(--ink-primary)',
@@ -3474,8 +3621,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       focusedBlock
                         ? `针对「${focusedBlock.heading.slice(0, 12)}」提问或粘贴草稿图…`
                         : classroomRole === 'teaching'
-                        ? '输入备课需求或课堂设问…'
-                        : '输入追问、数学算式，或 Ctrl+V 粘贴手写草稿…'
+                        ? '输入备课需求或课堂设问（Shift+Enter 换行）…'
+                        : '输入追问、算式，或 Ctrl+V 粘贴草稿（Shift+Enter 换行）…'
                     }
                     value={chatInput}
                     onPaste={(e) => {
@@ -3485,14 +3632,22 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         void handleAttachWbImages(pasted);
                       }
                     }}
-                    onChange={(e) => setChatInput(e.target.value)}
+                    onChange={(e) => {
+                      setChatInput(e.target.value);
+                      e.currentTarget.style.height = 'auto';
+                      e.currentTarget.style.height = `${Math.min(92, e.currentTarget.scrollHeight)}px`;
+                    }}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
+                        isChatNearBottomRef.current = true;
+                        setShowWbJumpBottom(false);
+                        if (wbChatInputRef.current) wbChatInputRef.current.style.height = 'auto';
                         handleSendChat();
                       }
                     }}
+                    data-testid="wb-chat-textarea"
                   />
                   {hasSpeechRec && (
                     <button

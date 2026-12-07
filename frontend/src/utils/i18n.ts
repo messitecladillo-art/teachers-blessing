@@ -1,3 +1,5 @@
+import { CURRENT_APP_VERSION } from './motion';
+
 export type UiLang = 'zh' | 'en';
 
 export const UI_LABELS = {
@@ -24,7 +26,7 @@ export const UI_LABELS = {
     recentActivity: '近期活动',
     noActivity: '暂无活动记录',
     noActivitySub: '发起新任务或开始课程后将在此显示',
-    changelogBtn: '查看版本更新 · v8.5',
+    changelogBtn: `查看版本更新 · ${CURRENT_APP_VERSION}`,
     modeCraft: '打造课程',
     modeInstant: '即时协助',
     statusReady: '服务就绪',
@@ -53,7 +55,7 @@ export const UI_LABELS = {
     recentActivity: 'Recent Activity',
     noActivity: 'No recent sessions',
     noActivitySub: 'Start a session or course to track progress here',
-    changelogBtn: 'Release Notes · v8.5',
+    changelogBtn: `Release Notes · ${CURRENT_APP_VERSION}`,
     modeCraft: 'Craft Course',
     modeInstant: 'Instant Assist',
     statusReady: 'Ready',

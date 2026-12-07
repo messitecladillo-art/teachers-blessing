@@ -4,7 +4,7 @@ import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
-import { cleanUserFacingText, isAbortError, useAutoDismiss } from '../utils/motion';
+import { cleanUserFacingText, isAbortError, scrollStageToTop, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import {
   IconAlertWarn,
   IconAnalyticsRadar,
@@ -248,8 +248,11 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           setDiagLoopStage('');
           setDiagLoopTraces([]);
           setDiagLoopItems([]);
+          setSelectedBucket(null);
           setErrorMsg('');
           setToastMsg('');
+          setMobilePane('stage');
+          scrollStageToTop(stageRef.current);
         }
       })
       .catch((err) => {
@@ -293,6 +296,9 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   };
 
   const [draggingCsv, setDraggingCsv] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'stage' | 'input'>('stage');
+  const [selectedBucket, setSelectedBucket] = useState<string | null>(null);
+  const [itemSortMode, setItemSortMode] = useState<'order' | 'weak_first'>('order');
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -333,6 +339,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
         ? csvText.replace(/\t/g, ',')
         : csvText;
     if (normalizedCsv !== csvText) setCsvText(normalizedCsv);
+    setMobilePane('stage');
+    scrollStageToTop(stageRef.current);
     setIsStreaming(true);
     setStageMsg('正在对姓名学号执行自动脱敏…');
     setThinkingText('');
@@ -388,24 +396,38 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     }
   };
 
-  const handleSaveReview = async () => {
-    if (!activeReport) return;
+  const activeReportIdRef = useRef<string | null>(null);
+  activeReportIdRef.current = activeReport?.id ?? null;
+
+  const handleSaveReview = async (overrideChecked?: boolean): Promise<boolean> => {
+    if (!activeReport || savingReview) return false;
+    const reportSnapshot = activeReport;
+    const prevChecked = Boolean(activeReport.teacher_reviewed);
+    const nextChecked = typeof overrideChecked === 'boolean' ? overrideChecked : reviewChecked;
+    const noteSnapshot = teacherNote;
     setSavingReview(true);
     setErrorMsg('');
     setToastMsg('');
     try {
-      await apiJson(`/api/analytics/${activeReport.id}/review`, {
+      await apiJson(`/api/analytics/${reportSnapshot.id}/review`, {
         method: 'PUT',
-        body: JSON.stringify({ teacher_reviewed: reviewChecked, teacher_note: teacherNote }),
+        body: JSON.stringify({ teacher_reviewed: nextChecked, teacher_note: noteSnapshot }),
       });
-      const updated = { ...activeReport, teacher_reviewed: reviewChecked, teacher_note: teacherNote };
-      setActiveReport(updated);
+      const updated = { ...reportSnapshot, teacher_reviewed: nextChecked, teacher_note: noteSnapshot };
+      setActiveReport((prev) => (prev?.id === reportSnapshot.id ? updated : prev));
       setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      setToastMsg('教师复核签章已更新至 Word 报告。');
+      if (activeReportIdRef.current === reportSnapshot.id) {
+        setToastMsg('教师复核签章已更新至分析报告。');
+      }
       onArtifactsChanged();
       return true;
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '保存复核签章失败');
+      if (typeof overrideChecked === 'boolean' && activeReportIdRef.current === reportSnapshot.id) {
+        setReviewChecked(prevChecked);
+      }
+      if (activeReportIdRef.current === reportSnapshot.id) {
+        setErrorMsg(err instanceof Error ? err.message : '保存复核签章失败');
+      }
       return false;
     } finally {
       setSavingReview(false);
@@ -528,6 +550,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       (reviewChecked !== activeReport.teacher_reviewed || teacherNote !== (activeReport.teacher_note || ''))
   );
 
+  const { value: animMean } = useAnimatedNumber(activeReport?.stats.summary.mean ?? 0, 380);
+  const { value: animMedian } = useAnimatedNumber(activeReport?.stats.summary.median ?? 0, 380);
+  const { value: animStd } = useAnimatedNumber(activeReport?.stats.summary.std ?? 0, 380);
+  const { value: animPassRate } = useAnimatedNumber(activeReport?.stats.summary.pass_rate ?? 0, 380);
+  const { value: animExcRate } = useAnimatedNumber(activeReport?.stats.summary.excellent_rate ?? 0, 380);
+
   const applySwitchReport = (rep: AnalyticsReport) => {
     const prevCtrl = streamAbortRef.current;
     streamAbortRef.current = null;
@@ -540,6 +568,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     prevDiag?.abort();
     setRunningDiagLoop(false);
     setPendingSwitchReport(null);
+    setSelectedBucket(null);
     setActiveReport(rep);
     setReviewChecked(rep.teacher_reviewed);
     setTeacherNote(rep.teacher_note || '');
@@ -548,6 +577,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     setDiagLoopItems([]);
     setErrorMsg('');
     setToastMsg('');
+    setMobilePane('stage');
+    scrollStageToTop(stageRef.current);
   };
 
   useEffect(() => {
@@ -566,9 +597,54 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   }, [activeReport, isReviewDirty, savingReview, reviewChecked, teacherNote]);
 
   return (
-    <div className="desk-split">
+    <>
+      <div className="mobile-tutor-toggle no-print" data-testid="analytics-mobile-pane-toggle">
+        <div
+          className="hk-segmented"
+          role="tablist"
+          aria-label="成绩报告与数据导入切换"
+          style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = mobilePane === 'stage' ? 'input' : 'stage';
+            setMobilePane(next);
+            const container = e.currentTarget;
+            window.requestAnimationFrame(() => {
+              container.querySelector<HTMLButtonElement>(`[data-analytics-pane="${next}"]`)?.focus();
+            });
+          }}
+        >
+          <button
+            type="button"
+            role="tab"
+            data-analytics-pane="stage"
+            aria-selected={mobilePane === 'stage'}
+            tabIndex={mobilePane === 'stage' ? 0 : -1}
+            className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={() => setMobilePane('stage')}
+          >
+            成绩诊断报告{isReviewDirty ? ' ●' : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-analytics-pane="input"
+            aria-selected={mobilePane === 'input'}
+            tabIndex={mobilePane === 'input' ? 0 : -1}
+            className={`hk-segmented-btn tabular-nums ${mobilePane === 'input' ? 'active' : ''}`}
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={() => setMobilePane('input')}
+          >
+            {`数据导入与档案 (${reports.length})`}
+          </button>
+        </div>
+      </div>
+
+      <div className="desk-split">
       {/* Left Intent Column */}
-      <div className="pane-intent">
+      <div className={`pane-intent ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
         <div className="pane-intent-scroll">
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -828,7 +904,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       </div>
 
       {/* Right Stage: Diagnostic Dossier */}
-      <div ref={stageRef} className="pane-stage">
+      <div ref={stageRef} className={`pane-stage ${mobilePane === 'stage' ? '' : 'mobile-hidden-pane'}`}>
         <div className="stage-inner" style={{ maxWidth: 960 }}>
           <AgentStreamTrace
             isStreaming={isStreaming}
@@ -1035,33 +1111,54 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               {/* 5 Psychometric KPI Tiles */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: 10 }}>
                 {[
-                  { label: '平均分', val: activeReport.stats.summary.mean, color: 'var(--accent)' },
-                  { label: '中位数', val: activeReport.stats.summary.median, color: 'var(--ink-primary)' },
-                  { label: '标准差', val: activeReport.stats.summary.std, color: 'var(--ink-secondary)' },
-                  { label: '及格率', val: `${activeReport.stats.summary.pass_rate}%`, color: 'var(--success)' },
-                  { label: '优秀率', val: `${activeReport.stats.summary.excellent_rate}%`, color: 'var(--accent)' },
+                  { label: '平均分', val: animMean, color: 'var(--accent)' },
+                  { label: '中位数', val: animMedian, color: 'var(--ink-primary)' },
+                  { label: '标准差', val: animStd, color: 'var(--ink-secondary)' },
+                  { label: '及格率', val: `${animPassRate}%`, color: 'var(--success)' },
+                  { label: '优秀率', val: `${animExcRate}%`, color: 'var(--accent)' },
                 ].map((kpi) => (
                   <div key={kpi.label} style={{ textAlign: 'center', background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', borderRadius: 8, padding: '12px 10px' }}>
                     <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{kpi.label}</div>
-                    <div className="mono-num" style={{ fontSize: 22, fontWeight: 800, color: kpi.color, marginTop: 2 }}>{kpi.val}</div>
+                    <div className="mono-num tabular-nums" style={{ fontSize: 22, fontWeight: 800, color: kpi.color, marginTop: 2 }}>{kpi.val}</div>
                   </div>
                 ))}
               </div>
 
               {/* Distribution + Item Mastery Charts */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16 }}>
-                <div style={{ padding: '14px 16px', border: '1px solid var(--border-hairline)', borderRadius: 8 }}>
+                <div style={{ padding: '14px 16px', border: '1px solid var(--border-hairline)', borderRadius: 8, display: 'flex', flexDirection: 'column' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>分数段分布（低 → 高）</span>
+                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>分数段分布（点按柱形生成分层巩固卷）</span>
                     <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>单位：人 (占比)</span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 156, paddingTop: 14, borderBottom: '1px solid var(--border-strong)', paddingBottom: 4 }}>
                     {activeReport.stats.distribution.map((d) => {
                       const ratio = Math.max(0.08, Math.min(1, d.count / Math.max(1, maxBucketCount)));
                       const pctShare = Math.round((d.count / totalStudents) * 100);
+                      const isSelected = selectedBucket === d.bucket;
                       return (
-                        <div key={d.bucket} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                          <span className="mono-num" style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>
+                        <button
+                          key={d.bucket}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedBucket((cur) => (cur === d.bucket ? null : d.bucket))}
+                          data-testid={`analytics-bar-${d.bucket}`}
+                          style={{
+                            flex: 1,
+                            border: 'none',
+                            background: isSelected ? 'var(--accent-soft)' : 'transparent',
+                            borderRadius: 6,
+                            padding: '4px 2px 2px',
+                            cursor: 'pointer',
+                            fontFamily: 'inherit',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 4,
+                            transition: 'background-color 160ms var(--ease-out-expo)',
+                          }}
+                        >
+                          <span className="mono-num tabular-nums" style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>
                             {d.count}人 ({pctShare}%)
                           </span>
                           <div style={{ width: '74%', height: 100, display: 'flex', alignItems: 'flex-end' }}>
@@ -1074,23 +1171,96 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                                 transform: `scaleY(${ratio})`,
                                 transformOrigin: 'bottom',
                                 transition: 'transform 340ms var(--ease-out-expo)',
+                                outline: isSelected ? '2px solid var(--ink-primary)' : 'none',
                               }}
                             />
                           </div>
-                          <span className="mono-num" style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>{d.bucket}</span>
-                        </div>
+                          <span className="mono-num" style={{ fontSize: 11, fontWeight: isSelected ? 800 : 600, color: isSelected ? 'var(--accent)' : 'var(--ink-muted)' }}>{d.bucket}</span>
+                        </button>
                       );
                     })}
+                  </div>
+                  <div className={`hk-accordion-wrap ${selectedBucket ? 'open' : ''}`}>
+                    <div className="hk-accordion-inner">
+                      {selectedBucket && (() => {
+                        const bucketObj = activeReport.stats.distribution.find((b) => b.bucket === selectedBucket);
+                        const isFoundation = selectedBucket === '<60' || selectedBucket === '60-69';
+                        const sortedWeak = [...activeReport.stats.item_metrics].sort((a, b) => a.mastery_pct - b.mastery_pct);
+                        const sortedStretch = [...activeReport.stats.item_metrics].sort((a, b) => b.discrimination - a.discrimination);
+                        const targetTopics = (isFoundation ? sortedWeak : sortedStretch).slice(0, 2).map((x) => x.item);
+                        return (
+                          <div
+                            style={{
+                              marginTop: 10,
+                              padding: '9px 11px',
+                              borderRadius: 8,
+                              background: 'var(--bg-subtle)',
+                              border: '1px solid var(--border-hairline)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 8,
+                              fontSize: 12,
+                            }}
+                            data-testid="analytics-bucket-action-bar"
+                          >
+                            <span>
+                              <strong>{selectedBucket} 分段（{bucketObj?.count ?? 0} 人）：</strong>
+                              {isFoundation ? '建议优先补齐高频失分基础考点' : '建议针对高区分度压轴题开展变式拔高'}
+                            </span>
+                            {onCreateRemediationQuiz && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={creatingRemediation || remediatingItemKey !== null}
+                                onClick={async () => {
+                                  setRemediatingItemKey(`bucket:${selectedBucket}`);
+                                  setErrorMsg('');
+                                  try {
+                                    await onCreateRemediationQuiz(targetTopics);
+                                  } catch (err) {
+                                    setErrorMsg(err instanceof Error ? err.message : '生成分层训练卷失败');
+                                  } finally {
+                                    setRemediatingItemKey(null);
+                                  }
+                                }}
+                                data-testid="btn-bucket-tiered-quiz"
+                              >
+                                {remediatingItemKey === `bucket:${selectedBucket}`
+                                  ? '组卷中…'
+                                  : isFoundation
+                                  ? '生成基础保底卷 →'
+                                  : '生成拔高拓展卷 →'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </div>
 
                 <div style={{ padding: '14px 16px', border: '1px solid var(--border-hairline)', borderRadius: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
                     <span style={{ fontWeight: 700, fontSize: 13.5 }}>各题知识点掌握率</span>
-                    <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>区分度 ≥ 0.30 代表能拉开梯度</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="hk-chip-btn"
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => setItemSortMode((m) => (m === 'order' ? 'weak_first' : 'order'))}
+                        data-testid="btn-analytics-sort-items"
+                      >
+                        {itemSortMode === 'weak_first' ? '薄弱优先 ↑' : '按题号排序'}
+                      </button>
+                    </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {activeReport.stats.item_metrics.map((m, mIdx) => (
+                    {(itemSortMode === 'weak_first'
+                      ? [...activeReport.stats.item_metrics].sort((a, b) => a.mastery_pct - b.mastery_pct)
+                      : activeReport.stats.item_metrics
+                    ).map((m, mIdx) => (
                       <div key={m.item} style={{ fontSize: 12 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 3 }}>
                           <span style={{ fontWeight: 600 }}><MathText inline text={m.item} /></span>
@@ -1167,6 +1337,13 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   {(activeReport.stats.cohorts.attention_aliases || []).map((al) => (
                     <span key={al} className="stamp-badge stamp-seal mono-num">{al}</span>
                   ))}
+                  {(activeReport.stats.cohorts.attention_aliases || []).length > 0 && (
+                    <CopyActionBtn
+                      text={(activeReport.stats.cohorts.attention_aliases || []).join('、')}
+                      label="复制名单"
+                      compact
+                    />
+                  )}
                 </div>
               </div>
 
@@ -1177,7 +1354,12 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     <input
                       type="checkbox"
                       checked={reviewChecked}
-                      onChange={(e) => setReviewChecked(e.target.checked)}
+                      disabled={savingReview}
+                      onChange={(e) => {
+                        const nextChecked = e.target.checked;
+                        setReviewChecked(nextChecked);
+                        void handleSaveReview(nextChecked);
+                      }}
                       data-testid="checkbox-teacher-review"
                     />
                     我已核对统计指标与脱敏代号，确认归因结论符合教学实际
@@ -1201,7 +1383,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     <button
                       type="button"
                       className={`btn btn-sm ${isReviewDirty ? 'btn-primary' : 'btn-surface'}`}
-                      onClick={handleSaveReview}
+                      onClick={() => void handleSaveReview()}
                       disabled={savingReview}
                       title="快捷键 Ctrl+S"
                       data-testid="btn-save-analytics-review"
@@ -1212,7 +1394,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 </div>
                 <input
                   className="input"
-                  placeholder="输入教师附加复核批注（同步写入 Word 报告，回车保存）…"
+                  placeholder="输入教师附加复核批注（同步写入分析报告，回车保存）…"
                   value={teacherNote}
                   onChange={(e) => setTeacherNote(e.target.value)}
                   onKeyDown={(e) => {
@@ -1227,6 +1409,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

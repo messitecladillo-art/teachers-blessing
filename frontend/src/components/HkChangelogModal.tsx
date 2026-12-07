@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useAnimatedPresence } from '../utils/motion';
+import { CURRENT_APP_VERSION, useAnimatedPresence } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
 
 export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
@@ -57,14 +57,14 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
         className={`modal-panel ${phase}`}
         role="dialog"
         aria-modal="true"
-        aria-label="版本更新 · v8.5"
+        aria-label={`版本更新 · ${CURRENT_APP_VERSION}`}
         style={{ maxWidth: 650 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <span className="badge badge-info">版本更新 · v8.5</span>
-            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 v8.5 更新说明</h2>
+            <span className="badge badge-info">版本更新 · {CURRENT_APP_VERSION}</span>
+            <h2 style={{ margin: '6px 0 0', fontSize: 20 }}>知学工作台 {CURRENT_APP_VERSION} 更新说明</h2>
           </div>
           <button ref={closeBtnRef} type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
             <IconCloseX size={18} />
@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 偏好设置全工坊实时同步、课件画布零延迟预览与全屏试讲防误重置</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 手机与平板窄屏全工坊吸顶双栏切换、教案/课件资料拖入与语音领读</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              修改教学与学习偏好后自动同步至教案、课件、组卷与答疑工坊；课件制作编辑标题、要点与字号时画布及全屏试讲画面实时同步刷新，试讲计时支持点击画布翻页与重置后悔药恢复；教案环节实时校核总时长。
+              教案、课件、组卷与学情四大工坊全面适配窄屏与移动端吸顶双栏切换，支持未保存提示点与跨设备平滑回顶；教案与课件支持直接拖入参考文件，教案板书与学科速查表新增一键语音领读串讲。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 试卷在线作答配速提醒与题目增删调分、导图方向键游走与一键转教案/课件</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 互动白板公式快捷插入、随堂测验错因一键追问与对话智能回底</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              在线答卷支持 A–D 键选与建议用时对照，编辑试卷支持调分、上下移动、两步删除及增题并自动重算满分；思维导图支持方向键按空间方位游走节点、一键还原及转为教案/课件；函数画板支持自选插入目标与高清图像下载。
+              白板编辑器提供分式、根号、求和、积分等零门槛快捷插入与卡片实时预览；随堂检验答错可一键追问错因或直达错题本；课堂互动支持自适应多行输入、气泡重编辑与向上翻阅不打断的查看最新回复胶囊。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 全局搜索覆盖错题与快捷操作、即时对话原地改名与重编辑、成绩拖入脱敏对照</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 错题本原解析折叠与同类题直练、分步推导逐条朗读追问、学情柱形分层组卷</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              Ctrl+K 全局搜索支持检索错题记录并直达外观切换、每日签到等高频动作，文件库筛选实时统计数量；即时协助对话支持原地重命名标题、新建会话与重编辑提问；成绩分析支持拖入表格与结构化匿名对照。
+              错题本支持原地展开原解析、回看课堂板书、练同类题及笔记公式预览；分步推导支持逐条语音朗读与定向追问；成绩诊断看板支持点击分数段柱形直接生成基础保底卷或拔高拓展卷、薄弱优先排序与复核勾选即时保存。
             </div>
           </div>
 

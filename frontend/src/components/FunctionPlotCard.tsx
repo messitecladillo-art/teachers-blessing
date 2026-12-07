@@ -149,7 +149,7 @@ function buildDynamic2DModel(
       fPts: [[0, 0]],
       dfPts: [],
       highlights: [],
-      fLegend: 'Z_n',
+      fLegend: 'ℤₙ',
       dfLegend: '',
     };
   }
@@ -1671,7 +1671,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 [
                   { id: 'sympy', label: '自定义函数' },
                   { id: 'cubic_extrema', label: '三次函数极值' },
-                  { id: 'cyclic_group', label: '循环群 Z_n' },
+                  { id: 'cyclic_group', label: '循环群 ℤₙ' },
                   { id: 'logistic', label: '种群增长曲线' },
                   { id: 'damped_wave', label: '阻尼振动' },
                   { id: 'michaelis', label: '酶促反应' },
@@ -1748,6 +1748,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     {dynamic2D.paramALabel}
                     <input
                       type="range"
+                      aria-label={dynamic2D.paramALabel}
                       min={dynamic2D.paramAMin}
                       max={dynamic2D.paramAMax}
                       step={dynamic2D.paramAStep}
@@ -1760,6 +1761,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     {dynamic2D.paramBLabel}
                     <input
                       type="range"
+                      aria-label={dynamic2D.paramBLabel}
                       min={dynamic2D.paramBMin}
                       max={dynamic2D.paramBMax}
                       step={dynamic2D.paramBStep}
@@ -2029,6 +2031,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                   </span>
                   <input
                     type="range"
+                    aria-label="函数游标横坐标 x₀"
                     min={xLo}
                     max={xHi}
                     step={Math.max(0.01, (xHi - xLo) / 100)}
@@ -2132,7 +2135,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }} className="mono-num">
                 <strong style={{ color: 'var(--accent)' }}>二面角张角 θ = {dihedralDeg}°</strong>
                 <span>({dihedralDeg > 90 ? '钝二面角·法向量同内同外互补' : '锐二面角·一内一外相等'})</span>
-                <input type="range" min={20} max={165} step={1} value={dihedralDeg} onChange={(e) => setDihedralDeg(Number(e.target.value))} style={{ width: 120, accentColor: '#1B4D3E' }} />
+                <input type="range" aria-label="二面角张角 θ" min={20} max={165} step={1} value={dihedralDeg} onChange={(e) => setDihedralDeg(Number(e.target.value))} style={{ width: 120, accentColor: '#1B4D3E' }} />
               </label>
             ) : model3D === 'vsepr' ? (
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -2248,7 +2251,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <label className="mono-num" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
                   ρ={lorenzRho}
-                  <input type="range" min={14} max={34} step={1} value={lorenzRho} onChange={(e) => setLorenzRho(Number(e.target.value))} style={{ width: 78, accentColor: '#1B4D3E' }} />
+                  <input type="range" aria-label="洛伦兹参数 ρ" min={14} max={34} step={1} value={lorenzRho} onChange={(e) => setLorenzRho(Number(e.target.value))} style={{ width: 78, accentColor: '#1B4D3E' }} />
                 </label>
                 <button type="button" className="btn btn-surface btn-sm" onClick={() => setPhasePlaying((p) => !p)}>
                   {phasePlaying ? '暂停演化' : '继续演化'}
@@ -2259,7 +2262,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             {phaseModel === 'lotka' && (
               <label className="mono-num" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}>
                 猎物再生 α={lotkaAlpha.toFixed(1)}
-                <input type="range" min={0.6} max={2.2} step={0.1} value={lotkaAlpha} onChange={(e) => setLotkaAlpha(Number(e.target.value))} style={{ width: 88, accentColor: '#1B4D3E' }} />
+                <input type="range" aria-label="猎物再生率 α" min={0.6} max={2.2} step={0.1} value={lotkaAlpha} onChange={(e) => setLotkaAlpha(Number(e.target.value))} style={{ width: 88, accentColor: '#1B4D3E' }} />
               </label>
             )}
           </div>

@@ -1,6 +1,6 @@
 import { BoardBlock } from '../types';
 import { assetUrl } from '../utils/assets';
-import { applyLiveSvgTextEdits } from '../utils/motion';
+import { applyLiveSvgTextEdits, CURRENT_APP_VERSION } from '../utils/motion';
 import { extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
 
 type EventCallback = (event: string, data: Record<string, unknown>) => void;
@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v85';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v86';
 
 interface DemoMutableState {
   courses: Record<string, unknown>[];
@@ -81,9 +81,9 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
     }
     snapshotCache = await snapshotLoadingPromise;
     if (snapshotCache.system_status && typeof snapshotCache.system_status === 'object') {
-      snapshotCache.system_status.version = 'v8.5';
+      snapshotCache.system_status.version = CURRENT_APP_VERSION;
     } else {
-      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: 'v8.5' };
+      snapshotCache.system_status = { ok: true, app_name: '知学工作台', version: CURRENT_APP_VERSION };
     }
   }
 
@@ -2618,9 +2618,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
   };
 
   if (path === '/api/system/status') {
-    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: 'v8.5' });
+    const st = cloneJson(snap.system_status || { ok: true, app_name: '知学工作台', version: CURRENT_APP_VERSION });
     const billing = loadDemoBilling();
-    st.version = 'v8.5';
+    st.version = CURRENT_APP_VERSION;
     st.billing = billing;
     st.llm = { ...((st.llm as Record<string, unknown>) || {}), billing };
     return st as T;
@@ -3570,9 +3570,16 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     if (existingIdx !== -1) {
       const existing = state.error_book[existingIdx];
       const nextTakeaway = takeawayVal || String(existing.key_takeaway || existing.takeaway || '');
+      const nextSol =
+        body.solution_json && typeof body.solution_json === 'object' && Object.keys(body.solution_json as object).length > 0
+          ? body.solution_json
+          : body.solution && typeof body.solution === 'object' && Object.keys(body.solution as object).length > 0
+          ? body.solution
+          : existing.solution || {};
       const updated = {
         ...existing,
         ...body,
+        solution: nextSol,
         key_takeaway: nextTakeaway,
         takeaway: nextTakeaway,
         id: existing.id,
@@ -3588,6 +3595,12 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const item = {
       id: makeId('err'),
       ...body,
+      solution:
+        body.solution_json && typeof body.solution_json === 'object'
+          ? body.solution_json
+          : body.solution && typeof body.solution === 'object'
+          ? body.solution
+          : {},
       key_takeaway: takeawayVal,
       takeaway: takeawayVal,
       mastery_level: 1,

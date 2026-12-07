@@ -6,6 +6,7 @@ import {
   applyLiveSvgTextEdits,
   isAbortError,
   resolveSubjectDomainBranch,
+  scrollStageToTop,
   smoothScrollBehavior,
   useAnimatedPresence,
   useAutoDismiss,
@@ -242,6 +243,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
           setPendingSlideIdx(null);
           setToastMsg('');
           setErrorMsg('');
+          setMobilePane('stage');
+          scrollStageToTop(stageRef.current);
         }
       })
       .catch((err) => {
@@ -261,9 +264,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       setSourceMaterial(transferPayload.context_summary);
       setErrorMsg('');
       setToastMsg('');
+      setMobilePane('input');
       onConsumeTransfer();
     }
   }, [transferPayload, onConsumeTransfer]);
+
+  const [mobilePane, setMobilePane] = useState<'stage' | 'input'>('stage');
+  const [draggingSource, setDraggingSource] = useState(false);
 
   const currentSlide = activeDeck?.slides[activeSlideIdx] || null;
   const currentSlideKey = activeDeck && currentSlide ? `${activeDeck.id}:${currentSlide.slide_number}` : '';
@@ -321,7 +328,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     setErrorMsg('');
     setPendingSwitchDeck(null);
     setPendingSlideIdx(null);
-    stageRef.current?.scrollTo({ top: 0 });
+    setMobilePane('stage');
+    scrollStageToTop(stageRef.current);
   };
 
   useEffect(() => {
@@ -476,10 +484,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     }
   };
 
-  const handleUploadSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const ingestPptSourceFile = async (file: File) => {
     setErrorMsg('');
     setUploadingSource(true);
     try {
@@ -494,6 +499,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     }
   };
 
+  const handleUploadSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await ingestPptSourceFile(file);
+  };
+
   const handleGenerateDeck = async () => {
     if (!title.trim() || isStreaming) return;
     const prevCtrl = streamAbortRef.current;
@@ -502,6 +514,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     const controller = new AbortController();
     streamAbortRef.current = controller;
 
+    setMobilePane('stage');
+    scrollStageToTop(stageRef.current);
     setIsStreaming(true);
     setStageMsg('正在规划课件结构与版式…');
     setThinkingText('');
@@ -734,10 +748,57 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const audioUrl = audioArtifact?.download_url || (activeDeck?.audio_artifact_id ? `/api/artifacts/${activeDeck.audio_artifact_id}/download` : '');
 
   return (
-    <div className="desk-split" style={focusStage ? { gridTemplateColumns: '1fr' } : undefined}>
+    <>
+      {!focusStage && (
+        <div className="mobile-tutor-toggle no-print" data-testid="ppt-mobile-pane-toggle">
+          <div
+            className="hk-segmented"
+            role="tablist"
+            aria-label="课件画布与设定切换"
+            style={{ width: '100%', '--seg-count': 2, '--seg-index': mobilePane === 'stage' ? 0 : 1 } as React.CSSProperties}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+              e.preventDefault();
+              const next = mobilePane === 'stage' ? 'input' : 'stage';
+              setMobilePane(next);
+              const container = e.currentTarget;
+              window.requestAnimationFrame(() => {
+                container.querySelector<HTMLButtonElement>(`[data-ppt-pane="${next}"]`)?.focus();
+              });
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              data-ppt-pane="stage"
+              aria-selected={mobilePane === 'stage'}
+              tabIndex={mobilePane === 'stage' ? 0 : -1}
+              className={`hk-segmented-btn ${mobilePane === 'stage' ? 'active' : ''}`}
+              style={{ padding: '6px 10px', fontSize: 12.5 }}
+              onClick={() => setMobilePane('stage')}
+            >
+              课件画布与修改{isSlideDirty ? ' ●' : ''}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-ppt-pane="input"
+              aria-selected={mobilePane === 'input'}
+              tabIndex={mobilePane === 'input' ? 0 : -1}
+              className={`hk-segmented-btn tabular-nums ${mobilePane === 'input' ? 'active' : ''}`}
+              style={{ padding: '6px 10px', fontSize: 12.5 }}
+              onClick={() => setMobilePane('input')}
+            >
+              {`生成设定与课件库 (${decks.length})`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="desk-split" style={focusStage ? { gridTemplateColumns: '1fr' } : undefined}>
       {/* Left Intent Column */}
       {!focusStage && (
-      <div className="pane-intent">
+      <div className={`pane-intent ${mobilePane === 'input' ? '' : 'mobile-hidden-pane'}`}>
         <div className="pane-intent-scroll">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -815,11 +876,45 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
             </select>
           </div>
 
-          <div>
-            <label className="field-label">参考资料（支持 Word、PDF、课件或文稿）</label>
-            <label className="btn btn-surface btn-sm" style={{ width: '100%', cursor: 'pointer' }}>
+          <div
+            onDragOver={(e) => {
+              if (!e.dataTransfer?.types?.includes('Files')) return;
+              e.preventDefault();
+              if (!draggingSource) setDraggingSource(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDraggingSource(false);
+              }
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer?.files?.length) return;
+              e.preventDefault();
+              setDraggingSource(false);
+              const f = e.dataTransfer.files[0];
+              if (f && !uploadingSource) void ingestPptSourceFile(f);
+            }}
+          >
+            <label className="field-label">参考资料（点击上传或直接拖入文件）</label>
+            <label
+              className="btn btn-surface btn-sm"
+              style={{
+                width: '100%',
+                cursor: 'pointer',
+                ...(draggingSource
+                  ? { borderColor: 'var(--accent)', borderStyle: 'dashed', background: 'var(--accent-soft)' }
+                  : null),
+              }}
+              data-testid="ppt-upload-dropzone"
+            >
               <IconUploadCloud size={14} />
-              {uploadingSource ? '正在解析资料…' : uploadedName ? `已导入：${uploadedName}` : '上传参考资料'}
+              {uploadingSource
+                ? '正在解析资料…'
+                : draggingSource
+                ? '松开鼠标即可导入参考资料…'
+                : uploadedName
+                ? `已导入：${uploadedName}`
+                : '上传或拖入参考资料'}
               <input
                 type="file"
                 hidden
@@ -979,7 +1074,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       )}
 
       {/* Right Stage: Keynote Filmstrip + 16:9 Stage + Tabbed Inspector */}
-      <div ref={stageRef} className="pane-stage">
+      <div ref={stageRef} className={`pane-stage ${focusStage || mobilePane === 'stage' ? '' : 'mobile-hidden-pane'}`}>
         <div className="stage-inner" style={{ maxWidth: 1120 }}>
           <AgentStreamTrace
             isStreaming={isStreaming}
@@ -1738,6 +1833,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         </div>
         );
       })(), document.body)}
-    </div>
+      </div>
+    </>
   );
 };

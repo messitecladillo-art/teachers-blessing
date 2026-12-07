@@ -442,7 +442,17 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
           question_text: q.question,
           my_mistake: userChoice ? `作答 ${userChoice}，标准答案 ${q.answer}` : `未作答，标准答案 ${q.answer}`,
           key_takeaway: q.explanation || `正确答案：${q.answer}`,
-          solution_json: { steps: [], final_answer: q.answer },
+          solution_json: {
+            source: 'course_space_quiz',
+            course_id: course.id,
+            lecture_id: lec.id,
+            options: q.options || [],
+            selected: userChoice,
+            final_answer: q.answer,
+            explanation: q.explanation || '',
+            related_block_id: q.related_block_id || '',
+            steps: [],
+          },
         }),
       });
       setQuizErrorSavedMap((prev) => ({ ...prev, [q.id]: 'saved' }));
