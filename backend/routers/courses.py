@@ -3054,12 +3054,25 @@ async def export_course_package_zip(course_id: str) -> StreamingResponse:
         if artifact_ids:
             uniq_ids = list(dict.fromkeys(artifact_ids))
             placeholders = ",".join("?" for _ in uniq_ids)
-            art_rows = conn.execute(f"SELECT filename, file_path FROM artifacts WHERE id IN ({placeholders})", uniq_ids).fetchall()
+            art_rows = conn.execute(f"SELECT id, filename, file_path, mime_type FROM artifacts WHERE id IN ({placeholders})", uniq_ids).fetchall()
+
+    from engines.pdf_compiler import compile_artifact_to_pdf, compile_markdown_document_pdf
+
+    outline_pdf_bytes = compile_markdown_document_pdf(
+        title=str(course["title"]),
+        subtitle=f"{course['subject']} · {course['grade_level']} · 课程大纲与逐讲板书",
+        markdown_text="\n".join(outline_lines),
+    )
+    cs_pdf_bytes = compile_markdown_document_pdf(
+        title=str(cs.get("title") or f"{course['title']} · 重点速查表"),
+        subtitle=str(cs.get("subtitle") or f"{course['subject']} · 核心公式定理与易错速查"),
+        markdown_text="\n".join(cs_lines),
+    )
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("01_课程大纲与逐讲板书.md", "\n".join(outline_lines).encode("utf-8"))
-        zf.writestr("02_重点速查表.md", "\n".join(cs_lines).encode("utf-8"))
+        zf.writestr("01_课程大纲与逐讲板书.pdf", outline_pdf_bytes)
+        zf.writestr("02_重点速查表.pdf", cs_pdf_bytes)
         used_arcnames: set[str] = set()
         seen_paths: set[str] = set()
         for ar in art_rows:
@@ -3081,6 +3094,14 @@ async def export_course_package_zip(course_id: str) -> StreamingResponse:
             arcname = f"配套资源/{cand_name}"
             used_arcnames.add(arcname)
             zf.write(fp, arcname=arcname)
+            if suffix.lower() in {".docx", ".pptx"}:
+                pdf_compiled = compile_artifact_to_pdf(str(ar["id"]))
+                if pdf_compiled:
+                    pdf_b, _ = pdf_compiled
+                    pdf_arc = f"配套资源/{Path(cand_name).stem}.pdf"
+                    if pdf_arc not in used_arcnames:
+                        used_arcnames.add(pdf_arc)
+                        zf.writestr(pdf_arc, pdf_b)
 
     buf.seek(0)
     safe_title = re.sub(r'[\\/:*?"<>|]+', "_", course["title"])[:36] or "course_pack"

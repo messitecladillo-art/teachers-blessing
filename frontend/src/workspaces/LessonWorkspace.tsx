@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
-import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
+import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
+import { buildLessonPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { ArtifactItem, LessonContent, LessonRecord, TeacherPreferences, TeachingTransferPayload } from '../types';
 import { isAbortError, mapPrefLessonType, resolveSubjectDomainBranch, scrollStageToTop, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
@@ -972,34 +973,42 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                     className="btn btn-surface btn-sm"
                     getText={() => formatLessonForPpt(draft, domainId, branch)}
                   />
-                  {exportDownloadUrl && (
+                  {activeLesson && (
                     <a
-                      href={resolveApiUrl(exportDownloadUrl)}
+                      href={resolveApiUrl(`${exportDownloadUrl || `/api/artifacts/${activeLesson.artifact_id}/download`}?format=pdf`)}
                       download
                       onClick={async (e) => {
-                        const fname = `${activeLesson?.title || '教学设计'}.docx`;
+                        const fname = `${activeLesson?.title || '教学设计'}.pdf`;
                         if (saving) {
                           e.preventDefault();
                           return;
                         }
+                        if (isStaticDemoMode() || !exportDownloadUrl) {
+                          e.preventDefault();
+                          triggerPdfBlobDownload(buildLessonPdfBlob(activeLesson), fname);
+                          setSaveToast('已导出标准排版教学设计 PDF。');
+                          return;
+                        }
+                        const pdfUrl = `${exportDownloadUrl}${exportDownloadUrl.includes('?') ? '&' : '?'}format=pdf`;
                         if (isDirty) {
                           e.preventDefault();
                           const saved = await handleSaveEdits();
                           if (!saved) return;
-                          const nextUrl =
+                          const baseNext =
                             typeof saved === 'object' && saved.download_url
                               ? saved.download_url
                               : exportDownloadUrl;
-                          await triggerArtifactDownload(nextUrl, fname);
+                          const nextPdfUrl = `${baseNext}${baseNext.includes('?') ? '&' : '?'}format=pdf`;
+                          await triggerArtifactDownload(nextPdfUrl, fname);
                           return;
                         }
-                        handleSafeDownload(e, exportDownloadUrl, fname);
+                        handleSafeDownload(e, pdfUrl, fname);
                       }}
                       className="btn btn-primary btn-sm"
                       style={{ textDecoration: 'none' }}
-                      data-testid="btn-download-lesson-docx"
+                      data-testid="btn-download-lesson-pdf"
                     >
-                      <IconDownloadBox size={13} /> 导出教案
+                      <IconDownloadBox size={13} /> 导出教案 PDF
                     </a>
                   )}
                   <button

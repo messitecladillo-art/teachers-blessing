@@ -84,6 +84,9 @@ _LATEX_DOCX_MACROS = [
 ]
 
 
+_SORTED_LATEX_DOCX_MACROS = sorted(_LATEX_DOCX_MACROS, key=lambda kv: len(kv[0]), reverse=True)
+
+
 def _normalize_latex_in_str(text: str) -> str:
     """Clean LaTeX dollar wrappers and macro commands while keeping ^/_ tokens for native Word super/subscript."""
     s = str(text or "")
@@ -94,7 +97,7 @@ def _normalize_latex_in_str(text: str) -> str:
         for _ in range(3):
             t = re.sub(r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}", lambda m: f"{m.group(1)}/{m.group(2)}" if len(m.group(1)) <= 2 and len(m.group(2)) <= 2 else f"({m.group(1)})/({m.group(2)})", t)
             t = re.sub(r"\\sqrt\s*\{([^{}]+)\}", lambda m: f"√{m.group(1)}" if len(m.group(1)) <= 2 else f"√({m.group(1)})", t)
-        for k, v in _LATEX_DOCX_MACROS:
+        for k, v in _SORTED_LATEX_DOCX_MACROS:
             t = t.replace(k, v)
         return t
 

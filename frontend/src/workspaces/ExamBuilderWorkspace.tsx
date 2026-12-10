@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
-import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
+import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
+import { buildGaokaoExamPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import {
   cleanUserFacingText,
   isAbortError,
@@ -180,52 +181,6 @@ function resolveGaokaoOptionCols(options: string[]): 4 | 2 | 1 {
   if (maxVisual <= 11 && options.length === 4) return 4;
   if (maxVisual <= 26) return 2;
   return 1;
-}
-
-function buildGaokaoTexSource(rec: ExamRecord): string {
-  const secs = groupQuestionsIntoGaokaoSections(rec.exam.questions || []);
-  const lines: string[] = [
-    '% 标准高考卷排版源稿 (兼容 GEEexam / NEMT 宏包规范)',
-    '\\documentclass[11pt]{ctexart}',
-    '\\usepackage{amsmath,amssymb,amsthm,bm,geometry,tasks,fancyhdr}',
-    '\\geometry{a4paper,hmargin={2.2cm,1.8cm},vmargin={1.8cm,1.8cm}}',
-    '\\def\\dif{\\mathop{}\\!\\mathrm{d}}',
-    '\\settasks{counter-format={tsk[A].},label-offset={0.4em},item-indent={1pt}}',
-    '\\pagestyle{fancy}\\fancyhf{}\\renewcommand{\\headrulewidth}{0pt}',
-    `\\fancyfoot[C]{\\kaishu ${rec.subject}试题\\quad 第\\,\\thepage\\,页}`,
-    '\\begin{document}\\zihao{5}',
-    '\\noindent{\\heiti\\zihao{-4} 绝密$\\bigstar$启用前}',
-    `\\begin{center}{\\zihao{3} ${rec.exam.title}}\\\\[4pt]{\\zihao{2}\\heiti ${rec.subject}}\\end{center}`,
-    `{\\heiti 注意事项}：本试卷共 ${rec.exam.questions.length} 题，满分 ${rec.exam.total_score} 分，考试用时 ${rec.exam.duration_minutes} 分钟。\\par\\medskip`,
-  ];
-  for (const sec of secs) {
-    if (sec.volumeLabel) {
-      lines.push(`\\begin{center}{\\heiti\\zihao{-4} ${sec.volumeLabel}}\\end{center}`);
-    }
-    lines.push(`\\noindent{\\heiti ${sec.heading}}\\par`);
-    lines.push('\\begin{enumerate}[resume]');
-    for (const { q } of sec.items) {
-      const scorePrefix = sec.kind === 'free' ? `（本小题满分 ${q.score} 分）` : '';
-      const blankSuffix = sec.kind === 'blank' && !q.stem.includes('___') ? ' \\underline{\\makebox[3.5em][c]{}}' : '';
-      lines.push(`  \\item ${scorePrefix}${q.stem}${blankSuffix}`);
-      if (q.options && q.options.length > 0) {
-        const cols = resolveGaokaoOptionCols(q.options);
-        lines.push(`  \\begin{tasks}(${cols})`);
-        for (const opt of q.options) {
-          lines.push(`    \\task ${opt.replace(/^[A-Fa-f][\.\、\)\s]+/, '')}`);
-        }
-        lines.push('  \\end{tasks}');
-      }
-      if (q.parts && q.parts.length > 0) {
-        for (let pi = 0; pi < q.parts.length; pi += 1) {
-          lines.push(`  \\par（${pi + 1}）${q.parts[pi].prompt}（${q.parts[pi].points}分）`);
-        }
-      }
-    }
-    lines.push('\\end{enumerate}');
-  }
-  lines.push('\\end{document}');
-  return lines.join('\n');
 }
 
 function formatExamForPpt(rec: ExamRecord): string {
@@ -1933,13 +1888,19 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     </button>
                   )}
                   <a
-                    href={resolveApiUrl(`/api/artifacts/${activeExam.student_artifact_id}/download`)}
+                    href={resolveApiUrl(`/api/artifacts/${activeExam.student_artifact_id}/download?format=pdf`)}
                     download
                     onClick={async (e) => {
-                      const dlUrl = `/api/artifacts/${activeExam.student_artifact_id}/download`;
-                      const fname = `${activeExam.exam.title || '测验试卷'}_学生卷.docx`;
+                      const dlUrl = `/api/artifacts/${activeExam.student_artifact_id}/download?format=pdf`;
+                      const fname = `${activeExam.exam.title || '测验试卷'}_学生卷.pdf`;
                       if (saving) {
                         e.preventDefault();
+                        return;
+                      }
+                      if (isStaticDemoMode() || !activeExam.student_artifact_id) {
+                        e.preventDefault();
+                        triggerPdfBlobDownload(buildGaokaoExamPdfBlob(activeExam, 'student'), fname);
+                        setToastMsg('已导出高考标准版式学生卷 PDF。');
                         return;
                       }
                       if (isExamDirty) {
@@ -1955,17 +1916,23 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     style={{ textDecoration: 'none' }}
                     data-testid="btn-download-student-exam"
                   >
-                    <IconDownloadBox size={13} /> 下载学生卷
+                    <IconDownloadBox size={13} /> 下载学生卷 PDF
                   </a>
                   {!(viewMode === 'take' && !submissionResult) && (
                     <a
-                      href={resolveApiUrl(`/api/artifacts/${activeExam.teacher_artifact_id}/download`)}
+                      href={resolveApiUrl(`/api/artifacts/${activeExam.teacher_artifact_id}/download?format=pdf`)}
                       download
                       onClick={async (e) => {
-                        const dlUrl = `/api/artifacts/${activeExam.teacher_artifact_id}/download`;
-                        const fname = `${activeExam.exam.title || '测验试卷'}_解析卷.docx`;
+                        const dlUrl = `/api/artifacts/${activeExam.teacher_artifact_id}/download?format=pdf`;
+                        const fname = `${activeExam.exam.title || '测验试卷'}_解析卷.pdf`;
                         if (saving) {
                           e.preventDefault();
+                          return;
+                        }
+                        if (isStaticDemoMode() || !activeExam.teacher_artifact_id) {
+                          e.preventDefault();
+                          triggerPdfBlobDownload(buildGaokaoExamPdfBlob(activeExam, 'teacher'), fname);
+                          setToastMsg('已导出高考标准版式解析卷 PDF。');
                           return;
                         }
                         if (isExamDirty) {
@@ -1981,7 +1948,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                       style={{ textDecoration: 'none' }}
                       data-testid="btn-download-teacher-exam"
                     >
-                      <IconDownloadBox size={13} /> 下载解析卷
+                      <IconDownloadBox size={13} /> 下载解析卷 PDF
                     </a>
                   )}
                   <button
@@ -2008,24 +1975,6 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                     data-testid="btn-print-exam"
                   >
                     打印试卷
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-sm"
-                    onClick={() => {
-                      const tex = buildGaokaoTexSource(activeExam);
-                      const blob = new Blob([tex], { type: 'text/plain;charset=utf-8' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `${(activeExam.exam.title || '标准高考试卷').replace(/[\\/:*?"<>|]/g, '_')}.tex`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      setToastMsg('已导出高考标准试卷排版源稿。');
-                    }}
-                    data-testid="btn-export-gaokao-source"
-                  >
-                    <IconDownloadBox size={13} /> 导出排版稿
                   </button>
                   {!(viewMode === 'take' && !submissionResult) && (
                     <>
@@ -2502,20 +2451,27 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                       >
                                         {getExamLoopActionLabel(item.kind)}
                                       </button>
-                                      {item.download_url && (
-                                        <a
-                                          href={resolveApiUrl(item.download_url)}
-                                          download
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleSafeDownload(e, item.download_url, item.title);
-                                          }}
-                                          className="btn btn-surface btn-sm"
-                                          style={{ textDecoration: 'none' }}
-                                        >
-                                          下载
-                                        </a>
-                                      )}
+                                      {item.download_url && (() => {
+                                        const usePdf = item.kind !== 'mindmap' && !/\.(ics|mp3|drawio)$/i.test(item.download_url);
+                                        const dlUrl = usePdf
+                                          ? `${item.download_url}${item.download_url.includes('?') ? '&' : '?'}format=pdf`
+                                          : item.download_url;
+                                        const dlName = usePdf ? `${item.title}.pdf` : item.title;
+                                        return (
+                                          <a
+                                            href={resolveApiUrl(dlUrl)}
+                                            download={dlName}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleSafeDownload(e, dlUrl, dlName);
+                                            }}
+                                            className="btn btn-surface btn-sm"
+                                            style={{ textDecoration: 'none' }}
+                                          >
+                                            {usePdf ? '下载 PDF' : '下载'}
+                                          </a>
+                                        );
+                                      })()}
                                     </div>
                                   </div>
                                 );

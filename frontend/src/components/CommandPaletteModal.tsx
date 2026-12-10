@@ -1050,18 +1050,29 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                               打开
                             </button>
                           )}
-                          <a
-                            ref={(el) => {
-                              artifactLinkRefs.current[a.id] = el;
-                            }}
-                            href={resolveApiUrl(a.download_url)}
-                            download={a.filename}
-                            onClick={(e) => handleSafeDownload(e, a.download_url, a.filename)}
-                            className="btn btn-surface btn-sm"
-                            style={{ textDecoration: 'none' }}
-                          >
-                            <IconDownloadBox size={12} /> 下载
-                          </a>
+                          {(() => {
+                            const keepNative = a.category === 'ics' || a.category === 'audio' || a.category === 'drawio' || /\.(ics|mp3|wav|drawio)$/i.test(a.filename || '');
+                            const dlUrl = keepNative
+                              ? a.download_url
+                              : `${a.download_url}${a.download_url.includes('?') ? '&' : '?'}format=pdf`;
+                            const dlName = keepNative
+                              ? a.filename
+                              : `${String(a.filename || a.title || '导出文档').replace(/\.[^.]+$/, '')}.pdf`;
+                            return (
+                              <a
+                                ref={(el) => {
+                                  artifactLinkRefs.current[a.id] = el;
+                                }}
+                                href={resolveApiUrl(dlUrl)}
+                                download={dlName}
+                                onClick={(e) => handleSafeDownload(e, dlUrl, dlName)}
+                                className="btn btn-surface btn-sm"
+                                style={{ textDecoration: 'none' }}
+                              >
+                                <IconDownloadBox size={12} /> {keepNative ? '下载' : 'PDF'}
+                              </a>
+                            );
+                          })()}
                         </div>
                       </div>
                     );

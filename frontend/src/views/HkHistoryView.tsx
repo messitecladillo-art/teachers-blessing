@@ -887,17 +887,17 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                           </button>
                           {d.pptx_artifact_id && (
                             <a
-                              href={resolveApiUrl(`/api/artifacts/${d.pptx_artifact_id}/download`)}
+                              href={resolveApiUrl(`/api/artifacts/${d.pptx_artifact_id}/download?format=pdf`)}
                               download
                               className="btn btn-surface btn-sm"
                               style={{ textDecoration: 'none' }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleSafeDownload(e, `/api/artifacts/${d.pptx_artifact_id}/download`, `${d.title}.pptx`);
+                                handleSafeDownload(e, `/api/artifacts/${d.pptx_artifact_id}/download?format=pdf`, `${d.title}.pdf`);
                               }}
                               data-testid={`history-download-${delKey}`}
                             >
-                              ⬇ 下载
+                              ⬇ 下载 PDF
                             </a>
                           )}
                         </div>
@@ -981,17 +981,17 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                           </button>
                           {l.artifact_id && (
                             <a
-                              href={resolveApiUrl(`/api/artifacts/${l.artifact_id}/download`)}
+                              href={resolveApiUrl(`/api/artifacts/${l.artifact_id}/download?format=pdf`)}
                               download
                               className="btn btn-surface btn-sm"
                               style={{ textDecoration: 'none' }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleSafeDownload(e, `/api/artifacts/${l.artifact_id}/download`, `${l.title}.docx`);
+                                handleSafeDownload(e, `/api/artifacts/${l.artifact_id}/download?format=pdf`, `${l.title}.pdf`);
                               }}
                               data-testid={`history-download-${delKey}`}
                             >
-                              ⬇ 下载
+                              ⬇ 下载 PDF
                             </a>
                           )}
                         </div>
@@ -1164,17 +1164,17 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                         </button>
                         {ex.student_artifact_id && (
                           <a
-                            href={resolveApiUrl(`/api/artifacts/${ex.student_artifact_id}/download`)}
+                            href={resolveApiUrl(`/api/artifacts/${ex.student_artifact_id}/download?format=pdf`)}
                             download
                             className="btn btn-surface btn-sm"
                             style={{ textDecoration: 'none' }}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleSafeDownload(e, `/api/artifacts/${ex.student_artifact_id}/download`, `${ex.title}_学生卷.docx`);
+                              handleSafeDownload(e, `/api/artifacts/${ex.student_artifact_id}/download?format=pdf`, `${ex.title}_学生卷.pdf`);
                             }}
                             data-testid={`history-download-${delKey}`}
                           >
-                            ⬇ 下载
+                            ⬇ 下载 PDF
                           </a>
                         )}
                       </div>
@@ -1257,17 +1257,17 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                         </button>
                         {rp.artifact_id && (
                           <a
-                            href={resolveApiUrl(`/api/artifacts/${rp.artifact_id}/download`)}
+                            href={resolveApiUrl(`/api/artifacts/${rp.artifact_id}/download?format=pdf`)}
                             download
                             className="btn btn-surface btn-sm"
                             style={{ textDecoration: 'none' }}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleSafeDownload(e, `/api/artifacts/${rp.artifact_id}/download`, `${rp.title}.docx`);
+                              handleSafeDownload(e, `/api/artifacts/${rp.artifact_id}/download?format=pdf`, `${rp.title}.pdf`);
                             }}
                             data-testid={`history-download-${delKey}`}
                           >
-                            ⬇ 下载
+                            ⬇ 下载 PDF
                           </a>
                         )}
                       </div>

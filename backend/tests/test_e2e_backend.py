@@ -676,8 +676,10 @@ def test_v42_calendar_agent_tools_tts_and_zip() -> None:
         assert zip_resp.status_code == 200
         with zipfile.ZipFile(io.BytesIO(zip_resp.content), "r") as zf:
             names = zf.namelist()
-            assert "01_课程大纲与逐讲板书.md" in names
-            assert any(n.startswith("配套资源/") and n.endswith(".docx") for n in names)
+            assert "01_课程大纲与逐讲板书.pdf" in names
+            assert "02_重点速查表.pdf" in names
+            assert all(not n.endswith((".md", ".tex")) for n in names)
+            assert any(n.startswith("配套资源/") and n.endswith(".pdf") for n in names)
 
         # 5. Fast mode agent chat bypasses confirmation and caps steps <= 2
         fast_evts = []
@@ -1989,6 +1991,63 @@ def test_v94_ai_illustrated_ppt_gaokao_exam_and_math_ai_corpus() -> None:
         assert kb_res.status_code == 200
         doc_ids = {d["id"] for d in kb_res.json()["documents"]}
         assert {"doc_showcase_math_ai_04", "doc_showcase_stoch_05", "doc_showcase_open_books_06"}.issubset(doc_ids)
+
+
+def test_v94_pdf_export_endpoints_and_zero_md_tex() -> None:
+    """Verify all modules export real multi-page vector PDFs with zero .md or .tex leaks."""
+    import io
+    import zipfile
+    import pymupdf
+
+    with TestClient(app) as client:
+        # 1. Exam Student & Teacher Gaokao PDF exports
+        exams = client.get("/api/exam/list").json()["exams"]
+        assert len(exams) >= 1
+        ex = exams[0]
+        r_stu = client.get(f"/api/artifacts/{ex['student_artifact_id']}/download?format=pdf")
+        assert r_stu.status_code == 200
+        assert r_stu.headers["content-type"].startswith("application/pdf")
+        assert r_stu.content.startswith(b"%PDF-")
+        stu_pdf = pymupdf.open("pdf", r_stu.content)
+        stu_txt = "\n".join(pg.get_text() for pg in stu_pdf)
+        assert "绝密 ★ 启用前" in stu_txt
+        assert "注意事项" in stu_txt
+        assert "第Ⅰ卷" in stu_txt
+
+        r_tea = client.get(f"/api/artifacts/{ex['teacher_artifact_id']}/download?format=pdf")
+        assert r_tea.status_code == 200
+        assert r_tea.content.startswith(b"%PDF-")
+        tea_pdf = pymupdf.open("pdf", r_tea.content)
+        tea_txt = "\n".join(pg.get_text() for pg in tea_pdf)
+        assert "【答案】" in tea_txt and "【解】" in tea_txt
+
+        # 2. Lesson Plan, 16:9 PPT Deck & Analytics Report PDF exports
+        lessons = client.get("/api/lesson/list").json()["lessons"]
+        r_les = client.get(f"/api/artifacts/{lessons[0]['artifact_id']}/download?format=pdf")
+        assert r_les.status_code == 200 and r_les.content.startswith(b"%PDF-")
+
+        decks = client.get("/api/ppt/decks").json()["decks"]
+        r_ppt = client.get(f"/api/artifacts/{decks[0]['pptx_artifact_id']}/download?format=pdf")
+        assert r_ppt.status_code == 200 and r_ppt.content.startswith(b"%PDF-")
+        ppt_pdf = pymupdf.open("pdf", r_ppt.content)
+        assert len(ppt_pdf) >= 6
+        assert ppt_pdf[0].rect.width > ppt_pdf[0].rect.height  # Widescreen 16:9
+
+        anas = client.get("/api/analytics/reports").json()["reports"]
+        r_ana = client.get(f"/api/artifacts/{anas[0]['artifact_id']}/download?format=pdf")
+        assert r_ana.status_code == 200 and r_ana.content.startswith(b"%PDF-")
+
+        # 3. Course ZIP package contains PDF outlines/cheatsheets and zero .md/.tex files
+        courses = client.get("/api/courses").json()["courses"]
+        r_zip = client.get(f"/api/courses/{courses[0]['id']}/export-zip")
+        assert r_zip.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(r_zip.content), "r") as zf:
+            names = zf.namelist()
+            assert "01_课程大纲与逐讲板书.pdf" in names
+            assert "02_重点速查表.pdf" in names
+            assert all(not n.endswith((".md", ".tex")) for n in names)
+            assert zf.read("01_课程大纲与逐讲板书.pdf").startswith(b"%PDF-")
+
 
 
 

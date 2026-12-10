@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, resolveApiUrl } from '../services/api';
+import { buildWhiteboardLecturePdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import {
   AgentLinkedItem,
   AgentToolTrace,
@@ -1444,25 +1445,12 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     ];
   };
 
-  const handleExportBoardMd = () => {
-    const lines: string[] = [`# ${course.title} · ${foundLecture.title}`, ''];
-    pages.forEach((pg, pi) => {
-      lines.push(`## 第 ${pi + 1} 页：${pg.roadmap_title}`, '');
-      (pg.blocks || []).forEach((b) => {
-        lines.push(`### ${b.heading}${b.verified_badge ? `（${b.verified_badge}）` : ''}`);
-        b.lines.forEach((ln) => lines.push(`- ${ln}`));
-        if (b.highlight_note) lines.push(`> 重点：${b.highlight_note}`);
-        if (b.teaching_tip) lines.push(`> 授课提示：${b.teaching_tip}`);
-        lines.push('');
-      });
+  const handleExportBoardPdf = () => {
+    const pdfBlob = buildWhiteboardLecturePdfBlob(course.title, course.subject, {
+      ...foundLecture,
+      board_pages: pages,
     });
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${foundLecture.title}_板书.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerPdfBlobDownload(pdfBlob, `${foundLecture.title}_板书讲义.pdf`);
   };
 
   const isLectureMastered = foundLecture.mastery === 'mastered';
@@ -2333,10 +2321,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   type="button"
                   className="seg-switch-btn"
                   style={{ padding: '4px 9px', fontSize: 12 }}
-                  title="导出本讲板书文稿"
-                  onClick={handleExportBoardMd}
+                  title="导出本讲板书 PDF 讲义"
+                  onClick={handleExportBoardPdf}
+                  data-testid="wb-export-pdf-btn"
                 >
-                  导出
+                  导出 PDF
                 </button>
               </>
             )}
@@ -3237,17 +3226,24 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                                   >
                                     {getWbLinkedActionLabel(item.kind)}
                                   </button>
-                                  {item.download_url && (
-                                    <a
-                                      href={resolveApiUrl(item.download_url)}
-                                      download
-                                      onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
-                                      className="btn btn-surface btn-sm"
-                                      style={{ padding: '4px 10px', fontSize: 11.5, textDecoration: 'none' }}
-                                    >
-                                      下载
-                                    </a>
-                                  )}
+                                  {item.download_url && (() => {
+                                    const usePdf = item.kind !== 'mindmap' && !/\.(ics|mp3|drawio)$/i.test(item.download_url);
+                                    const dlUrl = usePdf
+                                      ? `${item.download_url}${item.download_url.includes('?') ? '&' : '?'}format=pdf`
+                                      : item.download_url;
+                                    const dlName = usePdf ? `${item.title}.pdf` : item.title;
+                                    return (
+                                      <a
+                                        href={resolveApiUrl(dlUrl)}
+                                        download={dlName}
+                                        onClick={(e) => handleSafeDownload(e, dlUrl, dlName)}
+                                        className="btn btn-surface btn-sm"
+                                        style={{ padding: '4px 10px', fontSize: 11.5, textDecoration: 'none' }}
+                                      >
+                                        {usePdf ? '下载 PDF' : '下载'}
+                                      </a>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             ))}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
+import { apiJson, handleSafeDownload, isStaticDemoMode, resolveApiUrl } from '../services/api';
+import { buildReviewPlanPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { CalendarTaskItem, LearnerWeakTopic, StudyPlanRecord } from '../types';
 import { HkIcon } from '../components/HkAssets';
 import { IconEditPen, IconHintBulb } from '../components/EduIcons';
@@ -1090,27 +1091,26 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                       {planDetailOpen ? '收起每日安排 ▴' : '查看每日安排 ▾'}
                     </button>
                   )}
-                  {(activePlan.docx_artifact?.download_url || activePlan.docx_artifact?.id) && (
-                    <a
-                      href={resolveApiUrl(
-                        activePlan.docx_artifact.download_url ||
-                          `/api/artifacts/${activePlan.docx_artifact.id}/download`
-                      )}
-                      onClick={(e) =>
-                        handleSafeDownload(
-                          e,
-                          activePlan.docx_artifact?.download_url ||
-                            `/api/artifacts/${activePlan.docx_artifact?.id}/download`,
-                          activePlan.docx_artifact?.filename || `${activePlan.title}.docx`
-                        )
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      const fname = `${activePlan.title || '复习计划表'}.pdf`;
+                      const base =
+                        activePlan.docx_artifact?.download_url ||
+                        (activePlan.docx_artifact?.id ? `/api/artifacts/${activePlan.docx_artifact.id}/download` : '');
+                      if (isStaticDemoMode() || !base) {
+                        triggerPdfBlobDownload(buildReviewPlanPdfBlob(activePlan), fname);
+                        return;
                       }
-                      className="btn btn-surface btn-sm"
-                      style={{ padding: '2px 9px', fontSize: 11.5, textDecoration: 'none' }}
-                      data-testid="cal-export-plan-docx"
-                    >
-                      导出计划文档
-                    </a>
-                  )}
+                      const pdfUrl = `${base}${base.includes('?') ? '&' : '?'}format=pdf`;
+                      handleSafeDownload(e, pdfUrl, fname);
+                    }}
+                    className="btn btn-surface btn-sm"
+                    style={{ padding: '2px 9px', fontSize: 11.5 }}
+                    data-testid="cal-export-plan-pdf"
+                  >
+                    导出计划 PDF
+                  </button>
                   {confirmDeletePlanId === activePlan.id ? (
                     <span className="hk-inline-confirm">
                       <button

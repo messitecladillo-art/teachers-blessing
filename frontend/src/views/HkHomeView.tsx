@@ -1253,16 +1253,24 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                                   查看解析
                                 </button>
                               )}
-                              {item.download_url && (
-                                <a
-                                  href={resolveApiUrl(item.download_url)}
-                                  onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
-                                  className="btn btn-surface btn-sm"
-                                  style={{ textDecoration: 'none' }}
-                                >
-                                  下载
-                                </a>
-                              )}
+                              {item.download_url && (() => {
+                                const usePdf = item.kind !== 'mindmap' && !/\.(ics|mp3|drawio)$/i.test(item.download_url);
+                                const dlUrl = usePdf
+                                  ? `${item.download_url}${item.download_url.includes('?') ? '&' : '?'}format=pdf`
+                                  : item.download_url;
+                                const dlName = usePdf ? `${item.title}.pdf` : item.title;
+                                return (
+                                  <a
+                                    href={resolveApiUrl(dlUrl)}
+                                    download={dlName}
+                                    onClick={(e) => handleSafeDownload(e, dlUrl, dlName)}
+                                    className="btn btn-surface btn-sm"
+                                    style={{ textDecoration: 'none' }}
+                                  >
+                                    {usePdf ? '下载 PDF' : '下载'}
+                                  </a>
+                                );
+                              })()}
                             </div>
                           </div>
                         ))}

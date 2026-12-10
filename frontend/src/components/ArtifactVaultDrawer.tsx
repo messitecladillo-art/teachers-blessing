@@ -502,17 +502,26 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                             {openLabel}
                           </button>
                         )}
-                        {!isConfirming && (
-                          <a
-                            href={resolveApiUrl(art.download_url)}
-                            download={art.filename}
-                            onClick={(e) => handleSafeDownload(e, art.download_url, art.filename)}
-                            className={`btn btn-sm ${onOpenArtifact ? 'btn-surface' : 'btn-primary'}`}
-                            style={{ textDecoration: 'none' }}
-                          >
-                            <IconDownloadBox size={13} /> 下载
-                          </a>
-                        )}
+                        {!isConfirming && (() => {
+                          const keepNative = art.category === 'ics' || art.category === 'audio' || art.category === 'drawio' || /\.(ics|mp3|wav|drawio)$/i.test(art.filename || '');
+                          const dlUrl = keepNative
+                            ? art.download_url
+                            : `${art.download_url}${art.download_url.includes('?') ? '&' : '?'}format=pdf`;
+                          const dlName = keepNative
+                            ? art.filename
+                            : `${String(art.filename || art.title || '导出文档').replace(/\.[^.]+$/, '')}.pdf`;
+                          return (
+                            <a
+                              href={resolveApiUrl(dlUrl)}
+                              download={dlName}
+                              onClick={(e) => handleSafeDownload(e, dlUrl, dlName)}
+                              className={`btn btn-sm ${onOpenArtifact ? 'btn-surface' : 'btn-primary'}`}
+                              style={{ textDecoration: 'none' }}
+                            >
+                              <IconDownloadBox size={13} /> {keepNative ? '下载' : '下载 PDF'}
+                            </a>
+                          );
+                        })()}
                         {isConfirming ? (
                           <span className="hk-inline-confirm">
                             <button

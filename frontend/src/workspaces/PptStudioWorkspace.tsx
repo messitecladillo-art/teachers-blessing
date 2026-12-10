@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
+import { buildPptSlidesPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { ArtifactItem, PptDeck, PptTheme, TeacherPreferences, TeachingTransferPayload } from '../types';
 import {
   applyLiveSvgTextEdits,
@@ -1408,6 +1409,33 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         {creatingDeckQuiz ? '组卷中…' : <><IconExamPaper size={13} /> 出随堂卷</>}
                       </button>
                     )}
+                    {activeDeck && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={savingSlide}
+                        onClick={async (e) => {
+                          const pdfName = `${activeDeck.title || '演示课件'}.pdf`;
+                          if (isStaticDemoMode() || !downloadPptxUrl) {
+                            const blob = await buildPptSlidesPdfBlob(activeDeck.slides, activeDeck.title);
+                            triggerPdfBlobDownload(blob, pdfName);
+                            setToastMsg('已导出 16:9 高清图文课件 PDF。');
+                            return;
+                          }
+                          const pdfUrl = `${downloadPptxUrl}${downloadPptxUrl.includes('?') ? '&' : '?'}format=pdf`;
+                          if (isSlideDirty) {
+                            const ok = await handleSaveInlineEdit();
+                            if (!ok) return;
+                            await triggerArtifactDownload(pdfUrl, pdfName);
+                            return;
+                          }
+                          handleSafeDownload(e, pdfUrl, pdfName);
+                        }}
+                        data-testid="btn-download-ppt-pdf"
+                      >
+                        <IconDownloadBox size={13} /> 导出 PDF
+                      </button>
+                    )}
                     {downloadPptxUrl && (
                       <a
                         href={resolveApiUrl(downloadPptxUrl)}
@@ -1415,6 +1443,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         onClick={async (e) => {
                           if (savingSlide) {
                             e.preventDefault();
+                            return;
+                          }
+                          if (isStaticDemoMode()) {
+                            e.preventDefault();
+                            const blob = await buildPptSlidesPdfBlob(activeDeck?.slides || [], activeDeck?.title || '演示课件');
+                            triggerPdfBlobDownload(blob, `${activeDeck?.title || '演示课件'}.pdf`);
+                            setToastMsg('已导出 16:9 高清图文课件 PDF。');
                             return;
                           }
                           if (isSlideDirty) {

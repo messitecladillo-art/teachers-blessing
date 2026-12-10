@@ -5,6 +5,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { HkIcon } from '../components/HkAssets';
 import {
+  IconDownloadBox,
   IconEditPen,
   IconLessonDoc,
   IconSlideDeck,
@@ -12,6 +13,7 @@ import {
   IconStopSquare,
   IconTargetAim,
 } from '../components/EduIcons';
+import { buildCheatsheetPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
@@ -656,20 +658,14 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
             <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
             <button
               type="button"
-              className="btn btn-surface btn-sm"
+              className="btn btn-primary btn-sm"
               onClick={() => {
-                const md = formatCheatsheetMarkdown(data);
-                const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `${(data.title || '重点速查表').replace(/[\\/:*?"<>|]/g, '_')}.md`;
-                a.click();
-                URL.revokeObjectURL(url);
+                const blob = buildCheatsheetPdfBlob(data);
+                triggerPdfBlobDownload(blob, `${data.title || '重点速查表'}_速查表.pdf`);
               }}
-              data-testid="btn-cs-export-md"
+              data-testid="btn-cs-export-pdf"
             >
-              导出 .md
+              <IconDownloadBox size={13} /> 导出 PDF
             </button>
           </div>
         </div>

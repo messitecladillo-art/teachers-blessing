@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { apiJson, handleSafeDownload, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
+import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
+import { buildAnalyticsPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
@@ -1042,13 +1043,19 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     />
                     {activeReport.artifact_id && (
                       <a
-                        href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download`)}
+                        href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download?format=pdf`)}
                         download
                         onClick={async (e) => {
-                          const url = `/api/artifacts/${activeReport.artifact_id}/download`;
-                          const fname = `${activeReport.title || '成绩分析报告'}.docx`;
+                          const url = `/api/artifacts/${activeReport.artifact_id}/download?format=pdf`;
+                          const fname = `${activeReport.title || '成绩分析报告'}.pdf`;
                           if (savingReview) {
                             e.preventDefault();
+                            return;
+                          }
+                          if (isStaticDemoMode() || !activeReport.artifact_id) {
+                            e.preventDefault();
+                            triggerPdfBlobDownload(buildAnalyticsPdfBlob(activeReport), fname);
+                            setToastMsg('已导出学情脱敏诊断报告 PDF。');
                             return;
                           }
                           if (isReviewDirty) {
@@ -1062,10 +1069,10 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                         }}
                         className="btn btn-surface btn-sm"
                         style={{ textDecoration: 'none' }}
-                        data-testid="btn-download-analytics-docx"
+                        data-testid="btn-download-analytics-pdf"
                       >
                         <IconDownloadBox size={13} color="var(--accent)" />
-                        <span>导出报告</span>
+                        <span>导出报告 PDF</span>
                       </a>
                     )}
                   </div>
@@ -1232,17 +1239,24 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                             >
                               {getDiagActionLabel(item.kind)}
                             </button>
-                            {item.download_url && (
-                              <a
-                                href={resolveApiUrl(item.download_url)}
-                                download
-                                onClick={(e) => handleSafeDownload(e, item.download_url, item.title)}
-                                className="btn btn-surface btn-sm"
-                                style={{ textDecoration: 'none' }}
-                              >
-                                下载
-                              </a>
-                            )}
+                            {item.download_url && (() => {
+                              const usePdf = item.kind !== 'mindmap' && !/\.(ics|mp3|drawio)$/i.test(item.download_url);
+                              const dlUrl = usePdf
+                                ? `${item.download_url}${item.download_url.includes('?') ? '&' : '?'}format=pdf`
+                                : item.download_url;
+                              const dlName = usePdf ? `${item.title}.pdf` : item.title;
+                              return (
+                                <a
+                                  href={resolveApiUrl(dlUrl)}
+                                  download={dlName}
+                                  onClick={(e) => handleSafeDownload(e, dlUrl, dlName)}
+                                  className="btn btn-surface btn-sm"
+                                  style={{ textDecoration: 'none' }}
+                                >
+                                  {usePdf ? '下载 PDF' : '下载'}
+                                </a>
+                              );
+                            })()}
                           </div>
                         </div>
                       ))}

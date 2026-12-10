@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { DISCIPLINE_TAXONOMY, DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
-import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl } from '../services/api';
+import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl } from '../services/api';
+import { buildReviewPlanPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import {
   DisciplineDomain,
   ErrorBookEntry,
@@ -1698,17 +1699,22 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                             <IconDownloadBox size={13} /> 导出日历
                           </a>
                         )}
-                        {pl.docx_artifact && (
-                          <a
-                            href={resolveApiUrl(pl.docx_artifact.download_url)}
-                            download
-                            onClick={(e) => handleSafeDownload(e, pl.docx_artifact?.download_url, pl.docx_artifact?.filename || `${pl.title}.docx`)}
-                            className="btn btn-surface btn-sm"
-                            style={{ textDecoration: 'none' }}
-                          >
-                            <IconDownloadBox size={13} /> 导出计划表
-                          </a>
-                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            const fname = `${pl.title || '复习计划表'}.pdf`;
+                            if (isStaticDemoMode() || !pl.docx_artifact?.download_url) {
+                              triggerPdfBlobDownload(buildReviewPlanPdfBlob(pl), fname);
+                              return;
+                            }
+                            const base = pl.docx_artifact.download_url;
+                            const pdfUrl = `${base}${base.includes('?') ? '&' : '?'}format=pdf`;
+                            handleSafeDownload(e, pdfUrl, fname);
+                          }}
+                          className="btn btn-surface btn-sm"
+                        >
+                          <IconDownloadBox size={13} /> 导出计划 PDF
+                        </button>
                         {confirmDeletePlanId === pl.id ? (
                           <span className="hk-inline-confirm">
                             <button

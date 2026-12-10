@@ -6846,266 +6846,186 @@ export async function demoUploadFile(file: File): Promise<{
   };
 }
 
-export async function downloadStaticDemoFile(url: string, fallbackName = 'eduforge_demo_export.md'): Promise<void> {
+export async function downloadStaticDemoFile(url: string, fallbackName = '知学导出文档.pdf'): Promise<void> {
   const { snap, state } = await ensureDemoLoaded();
-  let content = `# 知学工作台演示导出\n\n在在线静态演示模式下，系统已为您导出结构化文稿预览版。\n`;
-  let filename = fallbackName;
-  let mimeType = 'text/markdown;charset=utf-8';
+  const {
+    buildAnalyticsPdfBlob,
+    buildCoursePackagePdfBlob,
+    buildGaokaoExamPdfBlob,
+    buildLessonPdfBlob,
+    buildMarkdownDocumentPdfBlob,
+    buildPptSlidesPdfBlob,
+    buildReviewPlanPdfBlob,
+    triggerPdfBlobDownload,
+  } = await import('../utils/pdfExporter');
 
-  const zipMatch = url.match(/\/api\/courses\/([^/]+)\/export-zip/);
+  const cleanUrl = url.split('?')[0];
+
+  const zipMatch = cleanUrl.match(/\/api\/courses\/([^/]+)\/export-zip/);
   if (zipMatch) {
     const cid = decodeURIComponent(zipMatch[1]);
-    const c = (state.courses.find((x) => x.id === cid) || snap.courses.find((x) => x.id === cid)) as
-      | { title?: string; description?: string; units?: { unit_index: number; title: string; lectures: { title: string; board_pages?: { blocks?: { heading: string; lines: string[] }[] }[] }[] }[] }
+    const c = (state.courses.find((x) => x.id === cid) || snap.courses.find((x) => x.id === cid)) as unknown as
+      | import('../types').CourseRecord
       | undefined;
     if (c) {
-      filename = `${c.title || '课程大纲'}_演示大纲与板书.md`;
-      const lines = [`# ${c.title}`, '', c.description || '', ''];
-      for (const u of c.units || []) {
-        lines.push(`## 第 ${u.unit_index} 单元：${u.title}`);
-        for (const l of u.lectures || []) {
-          lines.push(`### ${l.title}`);
-          for (const pg of l.board_pages || []) {
-            for (const blk of pg.blocks || []) {
-              lines.push(`- **${blk.heading}**：${(blk.lines || []).join('；')}`);
-            }
-          }
-        }
-      }
-      content = lines.join('\n');
+      triggerPdfBlobDownload(buildCoursePackagePdfBlob(c), `${c.title || '课程全套讲义'}_大纲与速查表.pdf`);
+      return;
     }
-  } else if (url.includes('/api/artifacts/')) {
-    const aid = decodeURIComponent(url.split('/')[3] || '');
+  }
+
+  if (cleanUrl.includes('/api/artifacts/')) {
+    const aid = decodeURIComponent(cleanUrl.split('/')[3] || '');
     if (aid.endsWith('_audio')) {
       const deckId = aid.replace(/_audio$/, '');
       const deck = (state.ppt_decks.find((d) => d.id === deckId) || state.ppt_decks[0] || snap.ppt_decks[0]) as
         | { title?: string; slides?: { slide_number: number; title: string; speaker_notes: string }[] }
         | undefined;
-      filename = `${deck?.title || '试讲配音'}_试讲逐字稿.md`;
-      const scriptLines = [`# ${deck?.title || '示范课件'} · 试讲示范逐字稿`, ''];
+      const scriptLines: string[] = [];
       for (const sl of deck?.slides || []) {
-        scriptLines.push(`## 第 ${sl.slide_number} 页：${sl.title}`, '', sl.speaker_notes || '', '');
+        scriptLines.push(`## 第 ${sl.slide_number} 页：${sl.title}`, sl.speaker_notes || '（本页可结合板书自由讲授）', '');
       }
-      content = scriptLines.join('\n');
-    } else {
-      const art = (state.artifacts.find((a) => a.id === aid) || snap.artifacts.find((a) => a.id === aid)) as
-        | { title?: string; filename?: string; category?: string; meta?: Record<string, unknown> }
+      const pdfBlob = buildMarkdownDocumentPdfBlob(
+        `${deck?.title || '示范课件'} · 试讲示范逐字稿`,
+        '知学工作台 · 课堂讲授与配音讲稿',
+        scriptLines.join('\n')
+      );
+      triggerPdfBlobDownload(pdfBlob, `${deck?.title || '试讲配音'}_试讲逐字稿.pdf`);
+      return;
+    }
+
+    const art = (state.artifacts.find((a) => a.id === aid) || snap.artifacts.find((a) => a.id === aid)) as
+      | { title?: string; filename?: string; category?: string; meta?: Record<string, unknown> }
+      | undefined;
+
+    if (art?.category === 'drawio') {
+      const mm = state.mindmaps.find((m) => m.artifact_id === aid) || snap.mindmaps.find((m) => m.artifact_id === aid);
+      if (mm && typeof mm.drawio_xml === 'string') {
+        const fname = String(art.filename || `${mm.title || 'mindmap'}.drawio`);
+        const blob = new Blob([mm.drawio_xml], { type: 'application/xml;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fname;
+        a.click();
+        URL.revokeObjectURL(blobUrl);
+        return;
+      }
+    }
+
+    if (art?.category === 'ics') {
+      const planId = String(art.meta?.plan_id || '');
+      const pl = (state.study_plans.find((p) => p.id === planId || p.ics_artifact_id === aid) ||
+        snap.study_plans.find((p) => p.id === planId || p.ics_artifact_id === aid)) as
+        | { title?: string; days?: { day: string; focus: string; task: string; minutes: number }[] }
         | undefined;
-      if (art?.category === 'drawio') {
-        const mm = state.mindmaps.find((m) => m.artifact_id === aid) || snap.mindmaps.find((m) => m.artifact_id === aid);
-        if (mm && typeof mm.drawio_xml === 'string') {
-          filename = String(art.filename || `${mm.title || 'mindmap'}.drawio`);
-          content = mm.drawio_xml;
-          mimeType = 'application/xml;charset=utf-8';
-        }
-      } else if (art?.category === 'ics') {
-        const planId = String(art.meta?.plan_id || '');
-        const pl = (state.study_plans.find((p) => p.id === planId || p.ics_artifact_id === aid) ||
-          snap.study_plans.find((p) => p.id === planId || p.ics_artifact_id === aid)) as
-          | { title?: string; days?: { day: string; focus: string; task: string; minutes: number }[] }
+      let fname = String(art.filename || `${pl?.title || 'study_plan'}.ics`);
+      if (!fname.endsWith('.ics')) fname = `${fname}.ics`;
+      const today = new Date();
+      const icsLines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//ZhiXue Studio v9.5//CN',
+        'CALSCALE:GREGORIAN',
+      ];
+      (pl?.days || []).forEach((d, idx) => {
+        const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + idx);
+        const ymd = `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
+        icsLines.push(
+          'BEGIN:VEVENT',
+          `UID:${aid}_${idx + 1}@eduforge.demo`,
+          `DTSTART;VALUE=DATE:${ymd}`,
+          `SUMMARY:${d.focus} (${d.minutes}分钟)`,
+          `DESCRIPTION:${d.task}`,
+          'END:VEVENT'
+        );
+      });
+      icsLines.push('END:VCALENDAR');
+      const blob = new Blob([icsLines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fname;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      return;
+    }
+
+    if (art) {
+      const baseStem = String(art.filename || art.title || fallbackName).replace(/\.[^.]+$/, '');
+      const planId = String(art.meta?.plan_id || '');
+      const pl = planId
+        ? ((state.study_plans.find((p) => p.id === planId) || snap.study_plans.find((p) => p.id === planId)) as unknown as
+            | import('../types').StudyPlanRecord
+            | undefined)
+        : undefined;
+
+      if (pl?.days?.length) {
+        triggerPdfBlobDownload(buildReviewPlanPdfBlob(pl), `${baseStem}.pdf`);
+        return;
+      }
+
+      if (art.category === 'pptx') {
+        const deck = (state.ppt_decks.find((d) => d.pptx_artifact_id === aid || d.id === art.meta?.deck_id) ||
+          snap.ppt_decks.find((d) => d.pptx_artifact_id === aid || d.id === art.meta?.deck_id)) as unknown as
+          | import('../types').PptDeck
           | undefined;
-        filename = String(art.filename || `${pl?.title || 'study_plan'}.ics`);
-        if (!filename.endsWith('.ics')) filename = `${filename}.ics`;
-        mimeType = 'text/calendar;charset=utf-8';
-        const today = new Date();
-        const icsLines = [
-          'BEGIN:VCALENDAR',
-          'VERSION:2.0',
-          'PRODID:-//ZhiXue Studio v7.0//CN',
-          'CALSCALE:GREGORIAN',
-        ];
-        (pl?.days || []).forEach((d, idx) => {
-          const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + idx);
-          const ymd = `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
-          icsLines.push(
-            'BEGIN:VEVENT',
-            `UID:${aid}_${idx + 1}@eduforge.demo`,
-            `DTSTART;VALUE=DATE:${ymd}`,
-            `SUMMARY:${d.focus} (${d.minutes}分钟)`,
-            `DESCRIPTION:${d.task}`,
-            'END:VEVENT'
-          );
-        });
-        icsLines.push('END:VCALENDAR');
-        content = icsLines.join('\r\n');
-      } else if (art) {
-        const planId = String(art.meta?.plan_id || '');
-        const pl = planId
-          ? ((state.study_plans.find((p) => p.id === planId) || snap.study_plans.find((p) => p.id === planId)) as
-              | { title?: string; goal?: string; days?: { day: string; focus: string; task: string; minutes: number; checkpoint?: string }[] }
-              | undefined)
-          : undefined;
-        filename = `${String(art.filename || art.title || 'demo_export').replace(/\.[^.]+$/, '')}_演示版.md`;
-        if (pl?.days?.length) {
-          content = [
-            `# ${pl.title || art.title || '7日复习打卡表'}`,
-            '',
-            `- **验收目标**：${pl.goal || '系统突破核心薄弱专题'}`,
-            '',
-            ...pl.days.map((d) => `- [ ] **${d.day}｜${d.focus}**（${d.minutes} 分钟）：${d.task}${d.checkpoint ? `｜验收：${d.checkpoint}` : ''}`),
-            '',
-          ].join('\n');
-        } else if (art.category === 'pptx') {
-          const deck = (state.ppt_decks.find((d) => d.pptx_artifact_id === aid || d.id === art.meta?.deck_id) ||
-            snap.ppt_decks.find((d) => d.pptx_artifact_id === aid || d.id === art.meta?.deck_id)) as
-            | {
-                title?: string;
-                subject?: string;
-                grade_level?: string;
-                slides?: {
-                  slide_number: number;
-                  title?: string;
-                  subtitle?: string;
-                  takeaway?: string;
-                  speaker_notes?: string;
-                  cards?: { heading?: string; body?: string; bullets?: string[] }[];
-                }[];
-              }
-            | undefined;
-          const lines = [
-            `# ${deck?.title || art.title || '演示课件'}`,
-            '',
-            `- 学科/学段：${deck?.subject || ''} · ${deck?.grade_level || ''}`,
-            '',
-          ];
-          for (const sl of deck?.slides || []) {
-            lines.push(`## 第 ${sl.slide_number} 页：${sl.title || ''}`);
-            if (sl.subtitle) lines.push(`> ${sl.subtitle}`);
-            for (const c of sl.cards || []) {
-              if (c.heading || c.body) lines.push(`- **${c.heading || '要点'}**：${c.body || ''}`);
-              for (const b of c.bullets || []) {
-                if (b) lines.push(`  - ${b}`);
-              }
-            }
-            if (sl.takeaway) lines.push(`- **核心结论**：${sl.takeaway}`);
-            if (sl.speaker_notes) lines.push('', `**试讲逐字稿**：${sl.speaker_notes}`);
-            lines.push('');
-          }
-          content = lines.join('\n');
-        } else if (art.category === 'docx_lesson') {
-          const les = (state.lessons.find((l) => l.artifact_id === aid || l.id === art.meta?.lesson_id) ||
-            snap.lessons.find((l) => l.artifact_id === aid || l.id === art.meta?.lesson_id)) as
-            | { title?: string; subject?: string; grade_level?: string; content?: Record<string, unknown> }
-            | undefined;
-          const c = (les?.content || {}) as Record<string, unknown>;
-          const steps = Array.isArray(c.teaching_steps)
-            ? (c.teaching_steps as Record<string, unknown>[])
-            : Array.isArray(c.teaching_stages)
-            ? (c.teaching_stages as Record<string, unknown>[])
-            : [];
-          const exList = Array.isArray(c.exercises) ? (c.exercises as Record<string, unknown>[]) : [];
-          const bbText = String(c.blackboard_design || c.board_layout || '').trim();
-          const lines = [
-            `# ${String(c.title || les?.title || art.title || '标准教案')}`,
-            '',
-            `- 学科/学段：${String(c.subject || les?.subject || '')} · ${String(c.grade_level || les?.grade_level || '')}`,
-            c.key_points ? `- **教学重点**：${String(c.key_points)}` : '',
-            c.difficult_points ? `- **教学难点**：${String(c.difficult_points)}` : '',
-            '',
-            '## 教学过程',
-            ...steps.map(
-              (st, idx) =>
-                `### ${idx + 1}. ${String(st.phase || st.stage || '环节')}（${String(st.duration || st.duration_min || '')}）\n- 教师活动：${String(st.teacher_activity || '')}\n- 学生活动：${String(st.student_activity || '')}\n- 设计意图：${String(st.design_intent || '')}`
-            ),
-            '',
-            bbText ? `## 板书设计\n${bbText}\n` : '',
-            exList.length
-              ? `## 随堂分层练习\n${exList
-                  .map((ex, idx) => `${idx + 1}. 【${String(ex.tier || '练习')}】${String(ex.question || '')}\n   - 解析：${String(ex.solution || '')}`)
-                  .join('\n')}\n`
-              : c.homework
-              ? `## 分层作业\n${String(c.homework)}\n`
-              : '',
-          ].filter(Boolean);
-          content = lines.join('\n');
-        } else if (art.category === 'docx_analytics') {
-          const rep = (state.analytics_reports.find((r) => r.artifact_id === aid || r.id === art.meta?.report_id) ||
-            snap.analytics_reports.find((r) => r.artifact_id === aid || r.id === art.meta?.report_id)) as
-            | {
-                title?: string;
-                teacher_reviewed?: boolean | number;
-                teacher_note?: string;
-                stats?: Record<string, unknown>;
-                ai_narrative?: Record<string, unknown>;
-              }
-            | undefined;
-          const st = (rep?.stats || {}) as Record<string, unknown>;
-          const sumObj = (st.summary || {}) as Record<string, unknown>;
-          const nar = (rep?.ai_narrative || {}) as Record<string, unknown>;
-          const interventions = Array.isArray(nar.teaching_interventions) ? (nar.teaching_interventions as string[]) : [];
-          content = [
-            `# ${rep?.title || art.title || '学情诊断报告'}`,
-            '',
-            `- **教师复核状态**：${rep?.teacher_reviewed ? '已人工复核签章' : '待教师复核'}`,
-            rep?.teacher_note ? `- **教师复核批注**：${rep.teacher_note}` : '',
-            `- **核心指标**：人数 ${String(st.student_count ?? '-')}｜均分 ${String(sumObj.mean ?? st.mean ?? '-')}｜中位数 ${String(sumObj.median ?? st.median ?? '-')}｜标准差 ${String(sumObj.std ?? st.std_dev ?? '-')}｜及格率 ${String(sumObj.pass_rate ?? '-')}%`,
-            '',
-            `## 整体学情判断\n${String(nar.overall_diagnosis || nar.executive_summary || '')}`,
-            nar.weakness_attribution ? `\n## 薄弱环节归因\n${String(nar.weakness_attribution)}` : '',
-            interventions.length ? `\n## 分层干预建议\n${interventions.map((t, i) => `${i + 1}. ${t}`).join('\n')}` : '',
-            '',
-          ]
-            .filter(Boolean)
-            .join('\n');
-        } else if (art.category === 'docx_exam_student' || art.category === 'docx_exam_teacher') {
-          const isTeacher = art.category === 'docx_exam_teacher';
-          const exRec = (state.exams.find(
-            (e) => e.student_artifact_id === aid || e.teacher_artifact_id === aid || e.id === art.meta?.exam_id
-          ) ||
-            snap.exams.find(
-              (e) => e.student_artifact_id === aid || e.teacher_artifact_id === aid || e.id === art.meta?.exam_id
-            )) as
-            | {
-                title?: string;
-                exam?: {
-                  title?: string;
-                  questions?: {
-                    number?: number;
-                    q_type?: string;
-                    score?: number;
-                    stem?: string;
-                    options?: string[];
-                    parts?: { prompt?: string; answer?: string; explanation?: string }[];
-                    answer?: string;
-                    analysis?: string;
-                    explanation?: string;
-                  }[];
-                };
-              }
-            | undefined;
-          const qs = exRec?.exam?.questions || [];
-          const lines = [
-            `# ${exRec?.exam?.title || exRec?.title || art.title || '定制试卷'}（${isTeacher ? '教师解析卷' : '学生练习卷'}）`,
-            '',
-          ];
-          qs.forEach((q, idx) => {
-            lines.push(`### ${q.number || idx + 1}. [${q.q_type || '试题'} · ${q.score || 0} 分] ${q.stem || ''}`);
-            for (const opt of q.options || []) lines.push(`- ${opt}`);
-            for (const pt of q.parts || []) {
-              if (pt.prompt) lines.push(`- ${pt.prompt}`);
-              if (isTeacher && pt.answer) lines.push(`  - 小问答案：${pt.answer}`);
-              if (isTeacher && pt.explanation) lines.push(`  - 小问解析：${pt.explanation}`);
-            }
-            if (isTeacher) {
-              if (q.answer) lines.push(`- **参考答案**：${q.answer}`);
-              const exp = q.analysis || q.explanation;
-              if (exp) lines.push(`- **解析**：${exp}`);
-            }
-            lines.push('');
-          });
-          content = lines.join('\n');
-        } else {
-          content = `# ${art.title || '导出内容'}\n\n在在线静态演示模式下，系统已为您导出清晰文稿预览版。\n`;
+        if (deck?.slides?.length) {
+          const pdfBlob = await buildPptSlidesPdfBlob(deck.slides, deck.title || art.title || '演示课件');
+          triggerPdfBlobDownload(pdfBlob, `${baseStem}.pdf`);
+          return;
         }
       }
+
+      if (art.category === 'docx_lesson') {
+        const les = (state.lessons.find((l) => l.artifact_id === aid || l.id === art.meta?.lesson_id) ||
+          snap.lessons.find((l) => l.artifact_id === aid || l.id === art.meta?.lesson_id)) as unknown as
+          | import('../types').LessonRecord
+          | undefined;
+        if (les?.content) {
+          triggerPdfBlobDownload(buildLessonPdfBlob(les), `${baseStem}.pdf`);
+          return;
+        }
+      }
+
+      if (art.category === 'docx_analytics') {
+        const rep = (state.analytics_reports.find((r) => r.artifact_id === aid || r.id === art.meta?.report_id) ||
+          snap.analytics_reports.find((r) => r.artifact_id === aid || r.id === art.meta?.report_id)) as unknown as
+          | import('../types').AnalyticsReport
+          | undefined;
+        if (rep?.stats) {
+          triggerPdfBlobDownload(buildAnalyticsPdfBlob(rep), `${baseStem}.pdf`);
+          return;
+        }
+      }
+
+      if (art.category === 'docx_exam_student' || art.category === 'docx_exam_teacher') {
+        const isTeacher = art.category === 'docx_exam_teacher';
+        const exRec = (state.exams.find(
+          (e) => e.student_artifact_id === aid || e.teacher_artifact_id === aid || e.id === art.meta?.exam_id
+        ) ||
+          snap.exams.find(
+            (e) => e.student_artifact_id === aid || e.teacher_artifact_id === aid || e.id === art.meta?.exam_id
+          )) as unknown as import('../types').ExamRecord | undefined;
+        if (exRec?.exam?.questions) {
+          triggerPdfBlobDownload(buildGaokaoExamPdfBlob(exRec, isTeacher ? 'teacher' : 'student'), `${baseStem}.pdf`);
+          return;
+        }
+      }
+
+      const fallbackPdf = buildMarkdownDocumentPdfBlob(
+        String(art.title || baseStem),
+        '知学工作台 · 标准排版文档',
+        `文档标题：${art.title || baseStem}`
+      );
+      triggerPdfBlobDownload(fallbackPdf, `${baseStem}.pdf`);
+      return;
     }
   }
 
-  const blob = new Blob([content], { type: mimeType });
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(blobUrl);
+  const genericPdf = buildMarkdownDocumentPdfBlob(
+    fallbackName.replace(/\.[^.]+$/, '') || '知学工作台导出文档',
+    '知学工作台 · 标准排版文档',
+    '本文档由知学工作台生成并排版为 PDF 格式。'
+  );
+  triggerPdfBlobDownload(genericPdf, fallbackName);
 }
