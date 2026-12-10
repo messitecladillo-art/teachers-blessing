@@ -25,6 +25,7 @@ import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import {
   IconAlertWarn,
   IconClockTimer,
@@ -1101,53 +1102,20 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <h2 className="serif-heading" style={{ margin: 0, fontSize: 16.5 }}>组卷设置</h2>
             </div>
-            <div
-              className="hk-segmented"
-              role="tablist"
-              aria-label="组卷来源切换"
-              style={{ width: '100%', '--seg-count': 2, '--seg-index': sourceTab === 'bank' ? 0 : 1 } as React.CSSProperties}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-                e.preventDefault();
-                const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-                if (tabs.length < 2) return;
-                const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-                const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-                tabs[nextIdx]?.click();
-                tabs[nextIdx]?.focus();
+            <LiquidSegmentedTabs<'bank' | 'ai'>
+              ariaLabel="组卷来源切换"
+              size="sm"
+              value={sourceTab}
+              onChange={(next) => {
+                userTouchedFormRef.current = true;
+                setSourceTab(next);
               }}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceTab === 'bank'}
-                tabIndex={sourceTab === 'bank' ? 0 : -1}
-                className={`hk-segmented-btn ${sourceTab === 'bank' ? 'active' : ''}`}
-                style={{ padding: '6px 10px', fontSize: 12.5 }}
-                onClick={() => {
-                  userTouchedFormRef.current = true;
-                  setSourceTab('bank');
-                }}
-                data-testid="exam-source-bank"
-              >
-                题库选题组卷
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceTab === 'ai'}
-                tabIndex={sourceTab === 'ai' ? 0 : -1}
-                className={`hk-segmented-btn ${sourceTab === 'ai' ? 'active' : ''}`}
-                style={{ padding: '6px 10px', fontSize: 12.5 }}
-                onClick={() => {
-                  userTouchedFormRef.current = true;
-                  setSourceTab('ai');
-                }}
-                data-testid="exam-source-ai"
-              >
-                自定义出题
-              </button>
-            </div>
+              style={{ width: '100%', justifyContent: 'space-between' }}
+              options={[
+                { value: 'bank', label: '题库选题组卷', testId: 'exam-source-bank' },
+                { value: 'ai', label: '自定义出题', testId: 'exam-source-ai' },
+              ]}
+            />
           </div>
 
           {sourceTab === 'bank' ? (
@@ -1737,75 +1705,18 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
             <>
               <div className="folio-strip no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <div
-                    className="hk-segmented"
-                    role="tablist"
-                    aria-label="试卷视图切换"
-                    style={{
-                      '--seg-count': 4,
-                      '--seg-index':
-                        viewMode === 'student' ? 0 : viewMode === 'take' ? 1 : viewMode === 'teacher' ? 2 : 3,
-                    } as React.CSSProperties}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-                      e.preventDefault();
-                      const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-                      if (tabs.length < 2) return;
-                      const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-                      const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-                      tabs[nextIdx]?.click();
-                      tabs[nextIdx]?.focus();
-                    }}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={viewMode === 'student'}
-                      tabIndex={viewMode === 'student' ? 0 : -1}
-                      className={`hk-segmented-btn ${viewMode === 'student' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setViewMode('student')}
-                      data-testid="exam-view-student"
-                    >
-                      学生卷
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={viewMode === 'take'}
-                      tabIndex={viewMode === 'take' ? 0 : -1}
-                      className={`hk-segmented-btn ${viewMode === 'take' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setViewMode('take')}
-                      data-testid="exam-view-take"
-                    >
-                      在线作答
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={viewMode === 'teacher'}
-                      tabIndex={viewMode === 'teacher' ? 0 : -1}
-                      className={`hk-segmented-btn ${viewMode === 'teacher' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setViewMode('teacher')}
-                      data-testid="exam-view-teacher"
-                    >
-                      教师卷
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={viewMode === 'edit'}
-                      tabIndex={viewMode === 'edit' ? 0 : -1}
-                      className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setViewMode('edit')}
-                      data-testid="exam-view-edit"
-                    >
-                      编辑
-                    </button>
-                  </div>
+                  <LiquidSegmentedTabs<'student' | 'take' | 'teacher' | 'edit'>
+                    ariaLabel="试卷视图切换"
+                    size="md"
+                    value={viewMode}
+                    onChange={setViewMode}
+                    options={[
+                      { value: 'student', label: '学生卷', testId: 'exam-view-student' },
+                      { value: 'take', label: '在线作答', testId: 'exam-view-take' },
+                      { value: 'teacher', label: '教师卷', testId: 'exam-view-teacher' },
+                      { value: 'edit', label: '编辑', testId: 'exam-view-edit' },
+                    ]}
+                  />
 
                   {batchRecords.length > 1 && (
                     <div

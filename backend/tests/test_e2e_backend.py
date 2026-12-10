@@ -1781,7 +1781,7 @@ def test_v91_version_and_offline_mindmap_resilience(monkeypatch) -> None:
     import engines.agent_tools as agent_tools
     from core.database import get_conn
 
-    assert SHOWCASE_VERSION == "v9.1"
+    assert SHOWCASE_VERSION == "v9.2"
 
     async def _boom_llm(*args, **kwargs):
         raise RuntimeError("simulated transient cloud disconnect")
@@ -1852,6 +1852,62 @@ def test_v91_version_and_offline_mindmap_resilience(monkeypatch) -> None:
         with get_conn() as conn:
             conn.execute("DELETE FROM agent_messages WHERE thread_id = ?", (tmp_tid,))
             conn.execute("DELETE FROM agent_threads WHERE id = ?", (tmp_tid,))
+
+
+def test_v92_neural_tts_streaming_caching_and_voices(monkeypatch) -> None:
+    import engines.tts_engine as tts_engine
+
+    with TestClient(app) as client:
+        v_res = client.get("/api/tts/voices")
+        assert v_res.status_code == 200
+        v_body = v_res.json()
+        assert v_body["default_voice"] == "xiaoran"
+        voices = v_body["voices"]
+        assert len(voices) == 4
+        for v in voices:
+            assert "_engine_voice" not in v
+            assert "Neural" not in v["label"]
+
+        # Deterministic fake audio chunk stream so test runs fast & offline-safe
+        fake_mp3 = b"ID3" + (b"\xff\xfb\x90\x64" * 160)
+
+        async def _fake_edge_chunks(clean_text: str, engine_voice: str, rate_str: str):
+            yield fake_mp3[:200]
+            yield fake_mp3[200:]
+
+        monkeypatch.setattr(tts_engine, "_iter_edge_audio_chunks", _fake_edge_chunks)
+
+        bad = client.get("/api/tts/stream", params={"text": "   "})
+        assert bad.status_code == 400
+
+        unique_text = "测试导数极值点 $f'(x_0) = 0$ 的拟人讲师流式播报与缓存验证。"
+        vid, _, rate_str = tts_engine.resolve_voice_and_rate("yunze", 1.15)
+        assert vid == "yunze"
+        assert rate_str == "+15%"
+        cache_p = tts_engine.compute_tts_cache_path(vid, rate_str, tts_engine.sanitize_spoken_text(unique_text))
+        cache_p.unlink(missing_ok=True)
+        try:
+            r1 = client.get("/api/tts/stream", params={"text": unique_text, "voice": "zh_male_steady", "rate": 1.15})
+            assert r1.status_code == 200
+            assert r1.headers["content-type"].startswith("audio/mpeg")
+            assert r1.headers.get("x-tts-cache") == "stream"
+            assert len(r1.content) == len(fake_mp3)
+
+            r2 = client.get("/api/tts/stream", params={"text": unique_text, "voice": "yunze", "rate": 1.15})
+            assert r2.status_code == 200
+            assert r2.headers.get("x-tts-cache") == "hit"
+            assert r2.content == fake_mp3
+
+            r3 = client.post(
+                "/api/tts/synthesize",
+                json={"text": unique_text, "voice": "yunze", "rate": 1.15, "download": True, "filename": "极值精讲"},
+            )
+            assert r3.status_code == 200
+            assert "attachment" in r3.headers.get("content-disposition", "")
+            assert r3.content == fake_mp3
+        finally:
+            cache_p.unlink(missing_ok=True)
+
 
 
 

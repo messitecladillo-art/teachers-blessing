@@ -4,6 +4,7 @@ import { apiJson, handleSafeDownload, resolveApiUrl, uploadSourceFile } from '..
 import { CourseLecture, CourseRecord, LectureMastery, SourceChunkHit, SourceDocMeta } from '../types';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
 import { smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
@@ -768,65 +769,18 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
         {/* Panel Switcher: 单元 | 资料 | 练习 */}
         <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 12 }}>
           <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', fontWeight: 600, marginBottom: 8 }}>面板</div>
-          <div
-            className="hk-segmented"
-            role="tablist"
-            aria-label="课程空间侧栏面板"
-            style={{
-              width: '100%',
-              '--seg-count': 3,
-              '--seg-index': leftTab === 'units' ? 0 : leftTab === 'materials' ? 1 : 2,
-            } as React.CSSProperties}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-              e.preventDefault();
-              const order: ('units' | 'materials' | 'practice')[] = ['units', 'materials', 'practice'];
-              const curIdx = order.indexOf(leftTab);
-              const next = order[(curIdx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
-              setLeftTab(next);
-              const container = e.currentTarget;
-              window.requestAnimationFrame(() => {
-                container.querySelector<HTMLButtonElement>(`[data-left-tab="${next}"]`)?.focus();
-              });
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              data-left-tab="units"
-              aria-selected={leftTab === 'units'}
-              tabIndex={leftTab === 'units' ? 0 : -1}
-              className={`hk-segmented-btn tabular-nums ${leftTab === 'units' ? 'active' : ''}`}
-              style={{ padding: '6px 6px', fontSize: 12 }}
-              onClick={() => setLeftTab('units')}
-            >
-              单元 ({course.units.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-left-tab="materials"
-              aria-selected={leftTab === 'materials'}
-              tabIndex={leftTab === 'materials' ? 0 : -1}
-              className={`hk-segmented-btn tabular-nums ${leftTab === 'materials' ? 'active' : ''}`}
-              style={{ padding: '6px 6px', fontSize: 12 }}
-              onClick={() => setLeftTab('materials')}
-            >
-              资料 ({materialItemCount})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-left-tab="practice"
-              aria-selected={leftTab === 'practice'}
-              tabIndex={leftTab === 'practice' ? 0 : -1}
-              className={`hk-segmented-btn tabular-nums ${leftTab === 'practice' ? 'active' : ''}`}
-              style={{ padding: '6px 6px', fontSize: 12 }}
-              onClick={() => setLeftTab('practice')}
-            >
-              练习 ({practiceItemCount})
-            </button>
-          </div>
+          <LiquidSegmentedTabs<'units' | 'materials' | 'practice'>
+            ariaLabel="课程空间侧栏面板"
+            size="sm"
+            value={leftTab}
+            onChange={setLeftTab}
+            style={{ width: '100%', justifyContent: 'space-between' }}
+            options={[
+              { value: 'units', label: `单元 (${course.units.length})` },
+              { value: 'materials', label: `资料 (${materialItemCount})` },
+              { value: 'practice', label: `练习 (${practiceItemCount})` },
+            ]}
+          />
         </div>
 
         {/* Left Panel Tab Body */}

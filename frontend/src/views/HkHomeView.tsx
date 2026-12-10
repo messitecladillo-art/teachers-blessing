@@ -20,6 +20,10 @@ import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
 import { cleanUserFacingText, smoothScrollBehavior, useAutoDismiss, usePersistedDraft } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
+import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
+import { OpticalBackdrop } from '../components/OpticalBackdrop';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
+import { GlassLayer } from '../components/liquid-glass';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -243,22 +247,24 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     setLivePlanSummary('');
   };
 
+  const speechState = useNeuralSpeech();
+  const activeHomeSpeechMsgId =
+    speechState.status !== 'idle' && speechState.activeKey?.startsWith('home:msg:')
+      ? speechState.activeKey.slice('home:msg:'.length)
+      : null;
+
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
       craftAbortRef.current?.abort();
       craftAbortRef.current = null;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      neuralSpeech.stopIfKeyPrefix('home:msg:');
     };
   }, []);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    neuralSpeech.stopIfKeyPrefix('home:msg:');
     setSpeakingMsgId(null);
     setConvKbOpen(false);
     setConvSpeedOpen(false);
@@ -289,20 +295,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
   }, [externalSandboxPreset, onConsumeSandboxPreset]);
 
   const handleToggleSpeakMsg = (msgId: string, content: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (speakingMsgId === msgId) {
-      window.speechSynthesis.cancel();
-      setSpeakingMsgId(null);
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const spoken = latexToSpokenZh(content) || content;
-    const utter = new SpeechSynthesisUtterance(spoken);
-    utter.lang = 'zh-CN';
-    utter.onend = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-    utter.onerror = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-    setSpeakingMsgId(msgId);
-    window.speechSynthesis.speak(utter);
+    setSpeakingMsgId(activeHomeSpeechMsgId === msgId ? null : msgId);
+    neuralSpeech.toggle({
+      key: `home:msg:${msgId}`,
+      title: '即时协助回复朗读',
+      text: latexToSpokenZh(content) || content,
+    });
   };
 
   useEffect(() => {
@@ -945,6 +943,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 
   return (
     <div className="hk-home-stage">
+      <OpticalBackdrop variant={inInstantConv ? 'compact' : 'hero'} />
       <input
         ref={fileInputRef}
         type="file"
@@ -1144,17 +1143,15 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <MathText text={msg.content} />
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, alignItems: 'center' }}>
-                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${speakingMsgId === msg.id ? 'btn-danger-soft' : 'btn-ghost'}`}
-                          style={{ padding: '2px 8px', fontSize: 11.5 }}
-                          onClick={() => handleToggleSpeakMsg(msg.id, msg.content)}
-                          data-testid={`instant-speak-msg-${msg.id}`}
-                        >
-                          {speakingMsgId === msg.id ? '⏹ 停止' : '🔊 朗读'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${(activeHomeSpeechMsgId || speakingMsgId) === msg.id ? 'btn-danger-soft' : 'btn-ghost'}`}
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={() => handleToggleSpeakMsg(msg.id, msg.content)}
+                        data-testid={`instant-speak-msg-${msg.id}`}
+                      >
+                        {activeHomeSpeechMsgId === msg.id ? '⏹ 停止' : '🔊 朗读'}
+                      </button>
                       <CopyActionBtn text={msg.content} compact />
                     </div>
 
@@ -1808,47 +1805,16 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                   )}
                 </div>
 
-                <div
-                  className="hk-segmented"
-                  role="tablist"
-                  aria-label="打造课程场景模式切换"
-                  style={{ '--seg-count': 2, '--seg-index': craftMode === 'self_study' ? 0 : 1, padding: 2 } as React.CSSProperties}
-                  onKeyDown={(e) => {
-                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                    e.preventDefault();
-                    const next = craftMode === 'self_study' ? 'teaching' : 'self_study';
-                    setCraftMode(next);
-                    const container = e.currentTarget;
-                    window.requestAnimationFrame(() => {
-                      container.querySelector<HTMLButtonElement>(`[data-craft-mode="${next}"]`)?.focus();
-                    });
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    data-craft-mode="self_study"
-                    aria-selected={craftMode === 'self_study'}
-                    tabIndex={craftMode === 'self_study' ? 0 : -1}
-                    className={`hk-segmented-btn ${craftMode === 'self_study' ? 'active' : ''}`}
-                    style={{ padding: '4px 11px', fontSize: 12.5 }}
-                    onClick={() => setCraftMode('self_study')}
-                  >
-                    自学
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    data-craft-mode="teaching"
-                    aria-selected={craftMode === 'teaching'}
-                    tabIndex={craftMode === 'teaching' ? 0 : -1}
-                    className={`hk-segmented-btn ${craftMode === 'teaching' ? 'active' : ''}`}
-                    style={{ padding: '4px 11px', fontSize: 12.5 }}
-                    onClick={() => setCraftMode('teaching')}
-                  >
-                    课堂教学
-                  </button>
-                </div>
+                <LiquidSegmentedTabs<'self_study' | 'teaching'>
+                  ariaLabel="打造课程场景模式切换"
+                  size="sm"
+                  value={craftMode}
+                  onChange={setCraftMode}
+                  options={[
+                    { value: 'self_study', label: '自学' },
+                    { value: 'teaching', label: '课堂教学' },
+                  ]}
+                />
               </div>
 
               <div className="hk-composer-tools-right">
@@ -1919,13 +1885,15 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    className={`hk-circle-btn submit ${craftPrompt.trim() ? 'ready' : ''}`}
+                    data-glass-host={craftPrompt.trim() ? '' : undefined}
+                    className={`hk-circle-btn submit relative isolate ${craftPrompt.trim() ? 'ready' : ''}`}
                     disabled={!craftPrompt.trim() || Boolean(uploadingFileName)}
                     title="开始生成课程 (Ctrl+Enter)"
                     aria-label="开始生成课程"
                     onClick={submitCraftCourse}
                   >
-                    ↑
+                    {craftPrompt.trim() && <GlassLayer material="tinted" pull />}
+                    <span className="relative z-10">↑</span>
                   </button>
                 )}
               </div>
@@ -2533,12 +2501,14 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    className={`hk-circle-btn submit ${instantPrompt.trim() || referencedDocs.length > 0 ? 'ready' : ''}`}
+                    data-glass-host={instantPrompt.trim() || referencedDocs.length > 0 ? '' : undefined}
+                    className={`hk-circle-btn submit relative isolate ${instantPrompt.trim() || referencedDocs.length > 0 ? 'ready' : ''}`}
                     disabled={!instantPrompt.trim() && referencedDocs.length === 0}
                     aria-label="发送需求"
                     onClick={() => runInstantAssist()}
                   >
-                    ↑
+                    {(instantPrompt.trim() || referencedDocs.length > 0) && <GlassLayer material="tinted" pull />}
+                    <span className="relative z-10">↑</span>
                   </button>
                 )}
               </div>

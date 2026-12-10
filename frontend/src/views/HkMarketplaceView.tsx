@@ -5,6 +5,8 @@ import { apiJson } from '../services/api';
 import { CourseRecord, MarketplaceCourse } from '../types';
 import { assetUrl } from '../utils/assets';
 import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
+import { OpticalBackdrop } from '../components/OpticalBackdrop';
 
 function normCourseTitle(s: string): string {
   return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
@@ -198,44 +200,20 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
           围绕清晰结构打造你的学习节奏
         </h1>
 
+        <div style={{ position: 'relative', isolation: 'isolate' }}>
+          <OpticalBackdrop variant="compact" />
+        </div>
         <div style={{ marginTop: 18, display: 'flex', justifyContent: 'center' }}>
-          <div
-            className="hk-segmented"
-            role="tablist"
-            aria-label="课程集市模式切换"
-            style={{ '--seg-count': 2, '--seg-index': tabMode === 'curated' ? 0 : 1 } as React.CSSProperties}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-              e.preventDefault();
-              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-              if (tabs.length < 2) return;
-              const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-              const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-              tabs[nextIdx]?.click();
-              tabs[nextIdx]?.focus();
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tabMode === 'curated'}
-              tabIndex={tabMode === 'curated' ? 0 : -1}
-              className={`hk-segmented-btn ${tabMode === 'curated' ? 'active' : ''}`}
-              onClick={() => setTabMode('curated')}
-            >
-              官方课程
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tabMode === 'teaching'}
-              tabIndex={tabMode === 'teaching' ? 0 : -1}
-              className={`hk-segmented-btn ${tabMode === 'teaching' ? 'active' : ''}`}
-              onClick={() => setTabMode('teaching')}
-            >
-              专题教研集
-            </button>
-          </div>
+          <LiquidSegmentedTabs<'curated' | 'teaching'>
+            ariaLabel="课程集市模式切换"
+            size="md"
+            value={tabMode}
+            onChange={setTabMode}
+            options={[
+              { value: 'curated', label: '官方课程' },
+              { value: 'teaching', label: '专题教研集' },
+            ]}
+          />
         </div>
 
         <div className="hk-input-clear-wrap" style={{ marginTop: 16, maxWidth: 460, width: '100%', marginInline: 'auto' }}>

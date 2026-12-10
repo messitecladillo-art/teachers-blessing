@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 首页即刻协助讲义胶囊多选、步骤确认开关与已入课程防重识别</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 录播课级拟人讲师领读、多音色即时切换与悬浮实时字幕语音舱</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              即刻协助支持将多份个人知识库讲义添加为可移除引用胶囊，一键直传本地文档无需多级菜单，并在「标准」模式下提供「先确认步骤再执行」快捷开关；首页集市精选卡片自动识别已加入课程并直接进入继续学习。
+              新增「晓然、云泽、云峥、知夏」四款拟人讲师音色与语速精细调节，覆盖互动板书、课件试讲、分步答疑、教案板书、速查表串讲及讲义切片朗读；朗读时底部自动浮现光学语音控制台，支持实时同步字幕、暂停继续、讲师随时切换与讲授音频一键下载。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 课件画布双击直编与全套讲稿复制、题库跨册搜考点与键盘顺畅作答</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 光学折射透镜分段控件、液态弹性按压与深浅色光波切换</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              课件工坊支持双击画布文字直达编辑框、Alt+↑/↓ 切换文字项、一键复制全套试讲逐字稿、单页重排快捷方向及试讲模式页码直跳；组卷工坊新增全册考点跨单元即时检索、新增试题自动聚焦选中、单题换题预设，以及在线作答 J / K 键逐题跳转。
+              全站核心模式切换器升级为实体光学滑动透镜，切换时边缘自然折射放大底层内容并带弹簧回弹；主操作按钮具备液态果冻牵引与高光边缘，深浅色外观切换支持光波扩散过渡，并完整兼容系统「减少动态效果」偏好。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 导图大纲复制与节点检索、函数特征点定位及专题直转测验闭环</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 讲义胶囊多选、画布双击直编与题库跨册搜考点闭环</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              结构导图新增一键复制层级大纲、节点关键词查找定位、空格键折叠展开分支、关联连线说明改写与一键转为测验卷；动态函数实验舱支持驻点与极值点一键吸附定位及参数复位；文件库精准区分学习计划与教案并支持时间/大小排序，专题库与薄弱点设置补齐出测验卷和分步答疑入口。
+              即刻协助支持多份知识库讲义胶囊引用与执行前确认开关；课件画布支持双击文字直编与全套讲稿复制；组卷工坊支持全册跨单元搜考点与在线作答 J / K 键逐题跳转，动态函数实验舱支持极值驻点一键吸附定位。
             </div>
           </div>
 

@@ -13,6 +13,7 @@ import {
 } from '../utils/motion';
 import { IconCloseX } from './EduIcons';
 import { HkScholarAvatar } from './HkAssets';
+import { LECTURER_PERSONAS, neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 
 interface HkSettingsModalProps {
   open: boolean;
@@ -45,6 +46,7 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
   onStartWeakTutor,
 }) => {
   const { mounted, phase } = useAnimatedPresence(open);
+  const speechState = useNeuralSpeech();
   const [tab, setTab] = useState<'general' | 'memory' | 'model'>(initialTab);
   const [weakTopics, setWeakTopics] = useState<LearnerWeakTopic[]>([]);
   const [prefs, setPrefs] = useState<TeacherPreferences>({
@@ -630,6 +632,86 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                   </select>
                 </div>
               </div>
+
+              <div
+                style={{
+                  borderTop: '1px solid var(--border-hairline)',
+                  paddingTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>课堂拟人讲师音色</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                      用于互动板书领读、课件试讲配音、分步推导精讲与重点速查串讲
+                    </div>
+                  </div>
+                  <span className="badge badge-info">支持随时切换与试听</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8 }}>
+                  {LECTURER_PERSONAS.map((p) => {
+                    const active = speechState.voiceId === p.id;
+                    const auditioning =
+                      speechState.status !== 'idle' && speechState.activeKey === `audition:${p.id}`;
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => neuralSpeech.setVoice(p.id)}
+                        role="radio"
+                        aria-checked={active}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            neuralSpeech.setVoice(p.id);
+                          }
+                        }}
+                        data-testid={`settings-voice-card-${p.id}`}
+                        style={{
+                          border: active ? '1.5px solid var(--accent)' : '1px solid var(--border-hairline)',
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                          borderRadius: 12,
+                          padding: '10px 12px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                          transition: 'border-color 180ms ease, background 180ms ease',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                            {p.label}
+                          </span>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${auditioning ? 'btn-danger-soft' : 'btn-surface'}`}
+                            style={{ padding: '2px 8px', fontSize: 11.5 }}
+                            data-testid={`settings-voice-audition-${p.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (auditioning) {
+                                neuralSpeech.stop();
+                              } else {
+                                neuralSpeech.auditionVoice(p.id);
+                              }
+                            }}
+                          >
+                            {auditioning ? '⏹ 停止' : '🔊 试听'}
+                          </button>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                          {p.scene}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                 更改选项后将自动保存并应用到后续新建任务。
               </div>

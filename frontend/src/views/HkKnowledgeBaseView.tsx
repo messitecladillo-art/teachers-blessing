@@ -7,6 +7,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
+import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 
 interface HkKnowledgeBaseViewProps {
   externalDocId?: string | null;
@@ -240,18 +241,20 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     });
   }, [activeDoc, docMounted]);
 
+  const speechState = useNeuralSpeech();
+  const activeKbSpeechChunkId =
+    speechState.status !== 'idle' && speechState.activeKey?.startsWith('kb:chunk:')
+      ? speechState.activeKey.slice('kb:chunk:'.length)
+      : null;
+
   const stopChunkSpeech = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    neuralSpeech.stopIfKeyPrefix('kb:chunk:');
     setSpeakingChunkId(null);
   };
 
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      neuralSpeech.stopIfKeyPrefix('kb:chunk:');
     };
   }, []);
 
@@ -412,19 +415,12 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   };
 
   const handleToggleSpeakChunk = (chunkId: string, titleText: string, bodyText: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (speakingChunkId === chunkId) {
-      stopChunkSpeech();
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(latexToSpokenZh(`${titleText}。${bodyText}`));
-    utter.lang = 'zh-CN';
-    utter.rate = 1.05;
-    utter.onend = () => setSpeakingChunkId((cur) => (cur === chunkId ? null : cur));
-    utter.onerror = () => setSpeakingChunkId((cur) => (cur === chunkId ? null : cur));
-    setSpeakingChunkId(chunkId);
-    window.speechSynthesis.speak(utter);
+    setSpeakingChunkId(activeKbSpeechChunkId === chunkId ? null : chunkId);
+    neuralSpeech.toggle({
+      key: `kb:chunk:${chunkId}`,
+      title: `讲义切片 · ${titleText}`,
+      text: latexToSpokenZh(`${titleText}。${bodyText}`),
+    });
   };
 
   const handleDeleteDoc = async (docId: string) => {
@@ -1262,17 +1258,15 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                                 <MathText text={cleanedTitle} inline highlightQuery={chunkFilter} />
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-surface btn-sm"
-                                    style={{ padding: '2px 8px', fontSize: 11.5 }}
-                                    onClick={() => handleToggleSpeakChunk(ch.id, cleanedTitle, cleanedBody)}
-                                    data-testid={`kb-speak-chunk-${ch.id}`}
-                                  >
-                                    {speakingChunkId === ch.id ? '⏹ 停止' : '🔊 朗读'}
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm ${(activeKbSpeechChunkId || speakingChunkId) === ch.id ? 'btn-danger-soft' : 'btn-surface'}`}
+                                  style={{ padding: '2px 8px', fontSize: 11.5 }}
+                                  onClick={() => handleToggleSpeakChunk(ch.id, cleanedTitle, cleanedBody)}
+                                  data-testid={`kb-speak-chunk-${ch.id}`}
+                                >
+                                  {activeKbSpeechChunkId === ch.id ? '⏹ 停止' : '🔊 朗读'}
+                                </button>
                                 <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
                                 {onAskFromChunk && (
                                   <button

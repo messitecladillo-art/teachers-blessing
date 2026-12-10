@@ -27,6 +27,7 @@ import { ArtifactVaultDrawer } from './components/ArtifactVaultDrawer';
 import { SurveyInsightsModal } from './components/SurveyInsightsModal';
 import { PedagogyVaultModal } from './components/PedagogyVaultModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { NeuralVoiceDock } from './components/NeuralVoiceDock';
 
 import { HkHomeView } from './views/HkHomeView';
 import { HkMyCoursesView } from './views/HkMyCoursesView';
@@ -1747,6 +1748,7 @@ export const App: React.FC = () => {
           setInsightsOpen(true);
         }}
       />
+      <NeuralVoiceDock />
     </div>
   );
 };

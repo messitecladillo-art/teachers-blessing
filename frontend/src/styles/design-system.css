@@ -3362,22 +3362,411 @@ mark.hk-search-mark {
   }
 }
 
-@media (pointer: coarse) {
-  .hk-circle-btn,
-  .hk-collapse-btn,
-  .hk-input-clear-btn,
-  .hk-wb-micro-btn {
-    min-width: 36px;
-    min-height: 36px;
+  @media (pointer: coarse) {
+    .hk-circle-btn,
+    .hk-collapse-btn,
+    .hk-input-clear-btn,
+    .hk-wb-micro-btn {
+      min-width: 36px;
+      min-height: 36px;
+    }
+    .hk-chip-btn,
+    .preset-chip,
+    .seg-switch-btn {
+      min-height: 36px;
+    }
   }
-  .hk-chip-btn,
-  .preset-chip,
-  .seg-switch-btn {
-    min-height: 36px;
+
+/* ================================================================
+   LIQUID GLASS OPTICAL ARCHITECTURE, SPRING CHOREOGRAPHY & VOICE DOCK
+   ================================================================ */
+:root {
+  --ease-kowalski: cubic-bezier(0.23, 1, 0.32, 1);
+  --glass-track-bg: rgba(15, 23, 42, 0.052);
+  --glass-track-border: rgba(15, 23, 42, 0.075);
+  --glass-rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --glass-card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 14px 38px -10px rgba(30, 41, 59, 0.075), 0 2px 6px rgba(15, 23, 42, 0.035);
+}
+
+:root[data-theme="dark"] {
+  --glass-track-bg: rgba(255, 255, 255, 0.075);
+  --glass-track-border: rgba(255, 255, 255, 0.11);
+  --glass-rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --glass-card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 20px 48px -12px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
+}
+
+/* Topbar saturated optical frost */
+.hk-topbar {
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.055);
+  box-shadow: 0 4px 24px -6px rgba(15, 23, 42, 0.035);
+}
+:root[data-theme="dark"] .hk-topbar {
+  background: rgba(16, 19, 26, 0.72);
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 8px 28px -8px rgba(0, 0, 0, 0.42);
+}
+
+/* Optical coordinate grid & ambient chromatic light field for WebGL2 refraction */
+.hk-home-stage {
+  position: relative;
+  isolation: isolate;
+}
+
+.hk-optical-backdrop {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 520px;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.hk-optical-backdrop.is-compact {
+  height: 220px;
+}
+
+.hk-optical-orb {
+  position: absolute;
+  border-radius: 9999px;
+}
+.hk-optical-orb-a {
+  width: 380px;
+  height: 260px;
+  top: -54px;
+  left: calc(50% - 320px);
+  background: radial-gradient(circle, rgba(96, 165, 250, 0.17) 0%, rgba(96, 165, 250, 0.04) 52%, transparent 74%);
+}
+.hk-optical-orb-b {
+  width: 360px;
+  height: 250px;
+  top: -32px;
+  left: calc(50% - 20px);
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.13) 0%, rgba(59, 130, 246, 0.04) 54%, transparent 75%);
+}
+.hk-optical-orb-c {
+  width: 300px;
+  height: 200px;
+  top: 110px;
+  left: calc(50% - 150px);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, rgba(251, 191, 36, 0.04) 55%, transparent 76%);
+}
+
+:root[data-theme="dark"] .hk-optical-orb-a {
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.22) 0%, rgba(59, 130, 246, 0.05) 54%, transparent 76%);
+}
+:root[data-theme="dark"] .hk-optical-orb-b {
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.19) 0%, rgba(99, 102, 241, 0.05) 54%, transparent 76%);
+}
+:root[data-theme="dark"] .hk-optical-orb-c {
+  background: radial-gradient(circle, rgba(45, 212, 191, 0.15) 0%, rgba(56, 189, 248, 0.04) 56%, transparent 78%);
+}
+
+.hk-optical-grid {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(15, 44px);
+}
+.hk-optical-cell {
+  position: relative;
+  width: 44px;
+  height: 44px;
+}
+.hk-optical-line-h {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: rgba(59, 79, 125, 0.085);
+}
+.hk-optical-line-v {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: rgba(59, 79, 125, 0.085);
+}
+:root[data-theme="dark"] .hk-optical-line-h,
+:root[data-theme="dark"] .hk-optical-line-v {
+  background: rgba(148, 163, 184, 0.1);
+}
+
+/* Liquid Glass Segmented Lens Track */
+.hk-liquid-tabs {
+  background: var(--glass-track-bg);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px var(--glass-track-border);
+}
+:root[data-theme="dark"] .hk-liquid-tabs {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--glass-track-border);
+}
+.hk-liquid-tab-btn {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  letter-spacing: -0.01em;
+}
+.hk-liquid-tab-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.hk-liquid-tab-pill {
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+:root[data-theme="dark"] .hk-liquid-tab-pill {
+  background: #2b3344 !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* Optical Specular Elevation on Composer, Pills & Cards */
+.hk-composer-card {
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(59, 79, 125, 0.13);
+  box-shadow: var(--glass-card-sheen);
+  transition:
+    border-color 220ms var(--ease-kowalski),
+    box-shadow 240ms var(--ease-kowalski),
+    transform 240ms var(--ease-kowalski);
+}
+:root[data-theme="dark"] .hk-composer-card {
+  background: rgba(26, 31, 42, 0.88);
+  border-color: rgba(255, 255, 255, 0.11);
+}
+.hk-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 4px var(--accent-ring),
+    0 20px 48px -12px rgba(59, 79, 125, 0.16);
+}
+:root[data-theme="dark"] .hk-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 0 0 4px var(--accent-ring),
+    0 22px 54px -12px rgba(0, 0, 0, 0.62);
+}
+
+.hk-pill-control,
+.hk-chip-btn,
+.hk-cap-chip {
+  box-shadow: var(--glass-rim-highlight), 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    background-color 180ms var(--ease-kowalski),
+    border-color 180ms var(--ease-kowalski),
+    color 180ms var(--ease-kowalski),
+    box-shadow 200ms var(--ease-kowalski),
+    transform 140ms var(--ease-kowalski);
+}
+
+.hk-market-card,
+.hk-course-card,
+.hk-continue-card {
+  box-shadow: var(--glass-rim-highlight), var(--shadow-paper);
+  transition:
+    transform 240ms var(--ease-kowalski),
+    box-shadow 240ms var(--ease-kowalski),
+    border-color 200ms var(--ease-kowalski);
+}
+
+/* Signature Liquid Glass Optical Blur-Rise Stage Swap */
+@keyframes hk-optical-rise {
+  from {
+    opacity: 0;
+    filter: blur(2.5px);
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.hk-stage-swap {
+  animation: hk-optical-rise 250ms var(--ease-kowalski) both;
+}
+
+/* Floating Liquid Glass Neural Voice Capsule */
+.hk-neural-voice-rail {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translate3d(-50%, 0, 0) scale(1);
+  z-index: 1080;
+  width: min(680px, calc(100vw - 24px));
+  pointer-events: none;
+  opacity: 1;
+  transition:
+    opacity 220ms var(--ease-kowalski),
+    transform 240ms var(--ease-kowalski);
+}
+.hk-neural-voice-rail.enter {
+  animation: hk-capsule-rise 240ms var(--ease-kowalski) both;
+}
+.hk-neural-voice-rail.leave {
+  opacity: 0;
+  transform: translate3d(-50%, 12px, 0) scale(0.97);
+}
+@keyframes hk-capsule-rise {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translate3d(-50%, 14px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.hk-neural-voice-capsule {
+  pointer-events: auto;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+:root[data-theme="dark"] .hk-neural-voice-capsule {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.hk-neural-voice-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hk-neural-voice-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hk-neural-voice-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hk-neural-voice-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.hk-neural-voice-step {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.hk-neural-voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hk-voice-persona-pill {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+}
+
+.hk-neural-voice-subtitle {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  padding: 5px 10px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.04);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-theme="dark"] .hk-neural-voice-subtitle {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* 4-bar acoustic equalizer */
+.hk-voice-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.hk-voice-eq i {
+  display: block;
+  width: 2.5px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: height 160ms ease;
+}
+@keyframes hk-eq-dance {
+  0%, 100% {
+    height: 4px;
+  }
+  50% {
+    height: 14px;
+  }
+}
+.hk-voice-eq.is-playing i:nth-child(1) {
+  animation: hk-eq-dance 0.62s ease-in-out infinite;
+}
+.hk-voice-eq.is-playing i:nth-child(2) {
+  animation: hk-eq-dance 0.48s ease-in-out 0.12s infinite;
+}
+.hk-voice-eq.is-playing i:nth-child(3) {
+  animation: hk-eq-dance 0.56s ease-in-out 0.24s infinite;
+}
+.hk-voice-eq.is-playing i:nth-child(4) {
+  animation: hk-eq-dance 0.7s ease-in-out 0.08s infinite;
+}
+.hk-voice-eq.is-loading i {
+  opacity: 0.45;
+  animation: hk-eq-dance 1.2s ease-in-out infinite;
+}
+
+@media (max-width: 640px) {
+  .hk-optical-grid {
+    grid-template-columns: repeat(9, 38px);
+  }
+  .hk-neural-voice-rail {
+    bottom: 10px;
+    width: calc(100vw - 16px);
+  }
+  .hk-neural-voice-title {
+    max-width: 130px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hk-voice-eq i {
+    animation: none !important;
+    height: 8px !important;
+  }
   *,
   *::before,
   *::after {
@@ -3447,6 +3836,8 @@ mark.hk-search-mark {
   }
   .hk-sidebar,
   .hk-topbar,
+  .hk-neural-voice-rail,
+  .hk-optical-backdrop,
   .no-print,
   .pane-intent,
   .folio-strip,

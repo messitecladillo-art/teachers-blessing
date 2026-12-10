@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { apiJson } from '../services/api';
 import { BillingSummary, HkRoute, HomeTab, LLMStatusSummary, WeeklyTracker } from '../types';
 import { UI_LABELS } from '../utils/i18n';
 import { applyThemePreference, getSavedThemePreference, useAnimatedNumber, useAnimatedPresence } from '../utils/motion';
 import { HkScholarAvatar } from './HkAssets';
+import { LiquidSegmentedTabs } from './LiquidSegmentedTabs';
+import { sweepFrom, sweepPage } from './liquid-glass/glass-sweep';
 
 interface HkTopBarProps {
   route: HkRoute;
@@ -180,10 +183,38 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
     }
   };
 
+  const themeBtnRef = useRef<HTMLButtonElement | null>(null);
+
   const toggleTheme = () => {
     const next = isDark ? 'light' : 'dark';
-    applyThemePreference(next);
-    setIsDark(next === 'dark');
+    const commitTheme = () => {
+      applyThemePreference(next);
+      setIsDark(next === 'dark');
+    };
+    const btn = themeBtnRef.current;
+    if (btn && typeof window !== 'undefined') {
+      const colors =
+        next === 'dark'
+          ? (['#1e3a8a', '#3b82f6', '#60a5fa', '#dbeafe'] as const)
+          : (['#b45309', '#f59e0b', '#fcd34d', '#fef3c7'] as const);
+      const played = sweepPage({
+        ...sweepFrom(btn, 'center'),
+        from: 'center',
+        colors,
+        tune: { gather: 95, snap: 135, beat: 0, run: 860, hold: 0.14, strike: 0.2 },
+        work: Promise.resolve(),
+        change: () => {
+          flushSync(() => {
+            commitTheme();
+          });
+        },
+      });
+      if (!played) {
+        commitTheme();
+      }
+      return;
+    }
+    commitTheme();
   };
 
   return (
@@ -241,43 +272,16 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
 
       <div className="hk-topbar-center">
         {route === 'home' ? (
-          <div
-            className="hk-segmented"
-            role="tablist"
-            aria-label="首页工作模式"
-            style={{ '--seg-count': 2, '--seg-index': homeTab === 'craft' ? 0 : 1 } as React.CSSProperties}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-              e.preventDefault();
-              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-              if (tabs.length < 2) return;
-              const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-              const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-              tabs[nextIdx]?.click();
-              tabs[nextIdx]?.focus();
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={homeTab === 'craft'}
-              tabIndex={homeTab === 'craft' ? 0 : -1}
-              className={`hk-segmented-btn ${homeTab === 'craft' ? 'active' : ''}`}
-              onClick={() => onChangeHomeTab('craft')}
-            >
-              {t.modeCraft}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={homeTab === 'instant'}
-              tabIndex={homeTab === 'instant' ? 0 : -1}
-              className={`hk-segmented-btn ${homeTab === 'instant' ? 'active' : ''}`}
-              onClick={() => onChangeHomeTab('instant')}
-            >
-              {t.modeInstant}
-            </button>
-          </div>
+          <LiquidSegmentedTabs<HomeTab>
+            ariaLabel="首页工作模式"
+            value={homeTab}
+            onChange={onChangeHomeTab}
+            size="md"
+            options={[
+              { value: 'craft', label: t.modeCraft },
+              { value: 'instant', label: t.modeInstant },
+            ]}
+          />
         ) : TOPBAR_ROUTE_TITLES[route] ? (
           <span
             key={route}
@@ -370,6 +374,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
         )}
 
         <button
+          ref={themeBtnRef}
           type="button"
           className="hk-icon-square-btn"
           title={isDark ? '切换为浅色外观' : '切换为深色外观'}

@@ -15,7 +15,9 @@ import { MathText } from '../components/MathText';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { ImageLightboxModal } from '../components/ImageLightboxModal';
 import { HkIcon, HkMascot } from '../components/HkAssets';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { buildBlockNarration, extractPlottableFromBlock, latexToSpokenZh } from '../utils/speechMath';
+import { neuralSpeech } from '../services/neuralSpeechPlayer';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
 import { cleanUserFacingText, isAbortError, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import type { BoardEditorPayload } from '../components/WhiteboardBlockEditorModal';
@@ -370,6 +372,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    neuralSpeech.stopIfKeyPrefix('whiteboard:');
   }, []);
 
   const stopAudioPlayback = useCallback(() => {
@@ -640,19 +643,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
       }
 
       const rate = options?.rateOverride ?? speechRate;
-      const safeFallbackMs = Math.min(11000, Math.max(3200, Math.round((spoken.length * 105) / rate)));
       setSpeaking(true);
-
-      let audioConfirmedStarted = false;
-
-      const scheduleTimer = (ms: number) => {
-        if (safetyTimerRef.current !== null) window.clearTimeout(safetyTimerRef.current);
-        safetyTimerRef.current = window.setTimeout(() => {
-          if (playTokenRef.current !== myToken) return;
-          setSpeaking(false);
-          options?.onDone?.();
-        }, ms);
-      };
 
       const finishNow = () => {
         if (playTokenRef.current !== myToken) return;
@@ -665,112 +656,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         options?.onDone?.();
       };
 
-      const runBrowserSpeech = () => {
-        if (playTokenRef.current !== myToken) return;
-        // Start safety fallback immediately in case headless browser has zero voices / never fires onend
-        scheduleTimer(safeFallbackMs);
-        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-          return;
-        }
-        try {
-          const utter = new SpeechSynthesisUtterance(spoken);
-          utter.lang = 'zh-CN';
-          utter.rate = rate;
-          utter.onstart = () => {
-            if (playTokenRef.current !== myToken) return;
-            audioConfirmedStarted = true;
-            // Extend upper ceiling slightly when real TTS starts
-            scheduleTimer(Math.min(35000, Math.max(safeFallbackMs + 2500, Math.round((spoken.length * 170) / rate))));
-          };
-          utter.onend = () => {
-            if (audioConfirmedStarted) finishNow();
-          };
-          utter.onerror = () => {
-            /* keep safety timer pace */
-          };
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(utter);
-        } catch {
-          /* keep safety timer */
-        }
-      };
-
-      if (isStaticDemoMode() || !foundLecture) {
-        runBrowserSpeech();
-        return;
-      }
-
-      // Abort /tts fetch after 10000ms and fall back to browser speech instead of prematurely firing onDone
-      let timedOut = false;
-      const controller = new AbortController();
-      ttsAbortRef.current = controller;
-      ttsFetchTimerRef.current = window.setTimeout(() => {
-        if (playTokenRef.current !== myToken) return;
-        timedOut = true;
-        controller.abort();
-      }, 10000);
-
-      const clearFetchTimeout = () => {
-        if (ttsFetchTimerRef.current !== null) {
-          window.clearTimeout(ttsFetchTimerRef.current);
-          ttsFetchTimerRef.current = null;
-        }
-      };
-
-      fetch(resolveApiUrl(`/api/courses/${course.id}/lectures/${foundLecture.id}/tts`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: spoken, voice: voiceId }),
-        signal: controller.signal,
-      })
-        .then(async (resp) => {
-          if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
-          if (playTokenRef.current !== myToken) {
-            clearFetchTimeout();
-            return;
-          }
-          if (!resp.ok) throw new Error('tts failed');
-          const blob = await resp.blob();
-          clearFetchTimeout();
-          if (playTokenRef.current !== myToken) return;
-          const url = URL.createObjectURL(blob);
-          audioUrlRef.current = url;
-          const audio = new Audio(url);
-          audio.playbackRate = rate;
-          audioRef.current = audio;
-
-          const updateWatchdogFromDuration = () => {
-            if (playTokenRef.current !== myToken) return;
-            if (Number.isFinite(audio.duration) && audio.duration > 0) {
-              const effectiveRate = audio.playbackRate || rate;
-              const realMs = Math.round((audio.duration * 1000) / Math.max(0.4, effectiveRate)) + 1500;
-              scheduleTimer(Math.min(120000, Math.max(3000, realMs)));
-            }
-          };
-
-          audio.onloadedmetadata = updateWatchdogFromDuration;
-          audio.onended = () => finishNow();
-          audio.onerror = () => {
-            if (playTokenRef.current !== myToken) return;
-            if (!audioConfirmedStarted) {
-              runBrowserSpeech();
-            } else {
-              finishNow();
-            }
-          };
-
-          scheduleTimer(Math.min(60000, safeFallbackMs + 15000));
-          await audio.play();
-          if (playTokenRef.current !== myToken) return;
-          audioConfirmedStarted = true;
-          updateWatchdogFromDuration();
-        })
-        .catch((err) => {
-          clearFetchTimeout();
-          if (playTokenRef.current !== myToken) return;
-          if (!timedOut && err && (err as { name?: string }).name === 'AbortError') return;
-          runBrowserSpeech();
-        });
+      neuralSpeech.speak({
+        key: `whiteboard:${course.id}:${foundLecture?.id || 'lec'}:${myToken}`,
+        title: `${foundLecture?.title || course.title} · 课堂板书领读`,
+        text: spoken,
+        voiceOverride: voiceId,
+        rateOverride: rate,
+        onDone: finishNow,
+      });
     },
     [clearTimersAndAudio, speechRate, foundLecture, course.id, voiceId]
   );
@@ -779,46 +672,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   useEffect(() => {
     const prevRate = prevSpeechRateRef.current;
     prevSpeechRateRef.current = speechRate;
-    if (prevRate === speechRate || !speaking) return;
-    if (audioRef.current) {
-      audioRef.current.playbackRate = speechRate;
-      const audio = audioRef.current;
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        const remSec = Math.max(0.2, audio.duration - audio.currentTime);
-        const myToken = playTokenRef.current;
-        const spec = activeSpeechSpecRef.current;
-        if (safetyTimerRef.current !== null) window.clearTimeout(safetyTimerRef.current);
-        safetyTimerRef.current = window.setTimeout(() => {
-          if (playTokenRef.current !== myToken) return;
-          activeSpeechSpecRef.current = null;
-          setSpeaking(false);
-          spec?.onDone?.();
-        }, Math.min(120000, Math.max(2000, Math.round((remSec * 1000) / Math.max(0.4, speechRate)) + 1500)));
-      }
-      return;
-    }
-    const spec = activeSpeechSpecRef.current;
-    if (spec) {
-      speakPlainText(spec.text, {
-        onDone: spec.onDone,
-        rateOverride: speechRate,
-        keepLecturePlaying: spec.keepLecturePlaying,
-      });
-    }
-  }, [speechRate, speaking, speakPlainText]);
+    if (prevRate === speechRate) return;
+    neuralSpeech.setRate(speechRate);
+  }, [speechRate]);
 
   useEffect(() => {
     const prevVoice = prevVoiceIdRef.current;
     prevVoiceIdRef.current = voiceId;
-    if (prevVoice === voiceId || !speaking) return;
-    const spec = activeSpeechSpecRef.current;
-    if (spec) {
-      speakPlainText(spec.text, {
-        onDone: spec.onDone,
-        keepLecturePlaying: spec.keepLecturePlaying,
-      });
-    }
-  }, [voiceId, speaking, speakPlainText]);
+    if (prevVoice === voiceId) return;
+    neuralSpeech.setVoice(voiceId);
+  }, [voiceId]);
 
   const playStepRef = useRef<(idx: number, continueSequence: boolean) => void>(() => {});
 
@@ -2223,48 +2086,17 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
             </button>
 
             {/* Dual Role Switch */}
-            <div
-              className="hk-segmented"
-              role="tablist"
-              aria-label="课堂角色模式切换"
-              style={{ '--seg-count': 2, '--seg-index': classroomRole === 'self_study' ? 0 : 1, padding: 2, borderRadius: 999 } as React.CSSProperties}
-              data-testid="wb-role-switch"
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                e.preventDefault();
-                const next = classroomRole === 'self_study' ? 'teaching' : 'self_study';
-                setClassroomRole(next);
-                const container = e.currentTarget;
-                window.requestAnimationFrame(() => {
-                  container.querySelector<HTMLButtonElement>(`[data-wb-role="${next}"]`)?.focus();
-                });
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                data-wb-role="self_study"
-                aria-selected={classroomRole === 'self_study'}
-                tabIndex={classroomRole === 'self_study' ? 0 : -1}
-                className={`hk-segmented-btn ${classroomRole === 'self_study' ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 999 }}
-                onClick={() => setClassroomRole('self_study')}
-              >
-                学生听课
-              </button>
-              <button
-                type="button"
-                role="tab"
-                data-wb-role="teaching"
-                aria-selected={classroomRole === 'teaching'}
-                tabIndex={classroomRole === 'teaching' ? 0 : -1}
-                className={`hk-segmented-btn ${classroomRole === 'teaching' ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 999 }}
-                onClick={() => setClassroomRole('teaching')}
-              >
-                教师授课
-              </button>
-            </div>
+            <LiquidSegmentedTabs<'self_study' | 'teaching'>
+              ariaLabel="课堂角色模式切换"
+              testId="wb-role-switch"
+              size="sm"
+              value={classroomRole}
+              onChange={setClassroomRole}
+              options={[
+                { value: 'self_study', label: '学生听课' },
+                { value: 'teaching', label: '教师授课' },
+              ]}
+            />
           </div>
 
           <div className="hk-wb-pill-bar" style={{ flexWrap: 'wrap' }}>
@@ -3099,49 +2931,16 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               gap: 8,
             }}
           >
-            <div
-              className="hk-segmented"
-              role="tablist"
-              aria-label="课堂互动与大纲切换"
-              style={{ '--seg-count': 2, '--seg-index': drawerTab === 'chat' ? 0 : 1, padding: 2 } as React.CSSProperties}
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                e.preventDefault();
-                const next = drawerTab === 'chat' ? 'outline' : 'chat';
-                setDrawerTab(next);
-                const container = e.currentTarget;
-                window.requestAnimationFrame(() => {
-                  container.querySelector<HTMLButtonElement>(`[data-wb-drawer-tab="${next}"]`)?.focus();
-                });
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                data-wb-drawer-tab="chat"
-                aria-selected={drawerTab === 'chat'}
-                tabIndex={drawerTab === 'chat' ? 0 : -1}
-                className={`hk-segmented-btn ${drawerTab === 'chat' ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
-                onClick={() => setDrawerTab('chat')}
-              >
-                <HkIcon name="history" size={13} />
-                <span>课堂互动</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                data-wb-drawer-tab="outline"
-                aria-selected={drawerTab === 'outline'}
-                tabIndex={drawerTab === 'outline' ? 0 : -1}
-                className={`hk-segmented-btn tabular-nums ${drawerTab === 'outline' ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setDrawerTab('outline')}
-                data-testid="wb-drawer-outline-tab"
-              >
-                本讲大纲 ({lectureSteps.length})
-              </button>
-            </div>
+            <LiquidSegmentedTabs<'chat' | 'outline'>
+              ariaLabel="课堂互动与大纲切换"
+              size="sm"
+              value={drawerTab}
+              onChange={setDrawerTab}
+              options={[
+                { value: 'chat', label: '课堂互动', icon: <HkIcon name="history" size={13} /> },
+                { value: 'outline', label: `本讲大纲 (${lectureSteps.length})`, testId: 'wb-drawer-outline-tab' },
+              ]}
+            />
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <select
                 className="select"

@@ -12,10 +12,12 @@ import {
   useAutoDismiss,
 } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
+import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import {
   IconChevronLeft,
   IconChevronRight,
@@ -404,18 +406,18 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     });
   }, [activeSlideIdx]);
 
+  const speechState = useNeuralSpeech();
+  const isPptSpeaking =
+    speechState.status !== 'idle' && Boolean(speechState.activeKey?.startsWith('ppt:slide:'));
+
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    neuralSpeech.stopIfKeyPrefix('ppt:slide:');
     setBrowserSpeaking(false);
   }, [activeSlideIdx, presenterMode, activeDeck?.id]);
 
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      neuralSpeech.stopIfKeyPrefix('ppt:slide:');
     };
   }, []);
 
@@ -518,25 +520,17 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   }, [presenterMode, activeDeck, activeSlideIdx, isSlideDirty, focusStage, confirmDeleteSlide, pendingSlideIdx, pendingSwitchDeck]);
 
   const handleBrowserSpeak = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      if (browserSpeaking || window.speechSynthesis.speaking) {
-        window.speechSynthesis.cancel();
-        setBrowserSpeaking(false);
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const rawNotes =
-        editNotesValue ||
-        activeDeck?.slides[activeSlideIdx]?.speaker_notes ||
-        activeDeck?.title ||
-        '试讲示范文稿';
-      const utter = new SpeechSynthesisUtterance(latexToSpokenZh(rawNotes) || rawNotes);
-      utter.lang = 'zh-CN';
-      utter.onend = () => setBrowserSpeaking(false);
-      utter.onerror = () => setBrowserSpeaking(false);
-      setBrowserSpeaking(true);
-      window.speechSynthesis.speak(utter);
-    }
+    const rawNotes =
+      editNotesValue ||
+      activeDeck?.slides[activeSlideIdx]?.speaker_notes ||
+      activeDeck?.title ||
+      '试讲示范文稿';
+    setBrowserSpeaking(!isPptSpeaking);
+    neuralSpeech.toggle({
+      key: `ppt:slide:${activeDeck?.id || 'deck'}:${activeSlideIdx}`,
+      title: `课件第 ${activeSlideIdx + 1} 页试讲示范`,
+      text: latexToSpokenZh(rawNotes) || rawNotes,
+    });
   };
 
   const ingestPptSourceFile = async (file: File) => {
@@ -1668,59 +1662,17 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               {/* Compact Tabbed Slide Inspector */}
               <div className="paper-folio" style={{ padding: '16px 20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 12, borderBottom: '1px solid var(--border-hairline)', marginBottom: 14 }}>
-                  <div
-                    className="hk-segmented"
-                    role="tablist"
-                    aria-label="幻灯片编辑面板切换"
-                    style={{
-                      '--seg-count': 3,
-                      '--seg-index': inspectorTab === 'text' ? 0 : inspectorTab === 'notes' ? 1 : 2,
-                    } as React.CSSProperties}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-                      e.preventDefault();
-                      const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-                      if (tabs.length < 2) return;
-                      const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-                      const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-                      tabs[nextIdx]?.click();
-                      tabs[nextIdx]?.focus();
-                    }}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={inspectorTab === 'text'}
-                      tabIndex={inspectorTab === 'text' ? 0 : -1}
-                      className={`hk-segmented-btn ${inspectorTab === 'text' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setInspectorTab('text')}
-                    >
-                      画布文字（第 {currentSlide.slide_number} 页）
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={inspectorTab === 'notes'}
-                      tabIndex={inspectorTab === 'notes' ? 0 : -1}
-                      className={`hk-segmented-btn ${inspectorTab === 'notes' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setInspectorTab('notes')}
-                    >
-                      讲稿与示范配音
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={inspectorTab === 'regen'}
-                      tabIndex={inspectorTab === 'regen' ? 0 : -1}
-                      className={`hk-segmented-btn ${inspectorTab === 'regen' ? 'active' : ''}`}
-                      style={{ padding: '6px 12px', fontSize: 12.5 }}
-                      onClick={() => setInspectorTab('regen')}
-                    >
-                      重排本页
-                    </button>
-                  </div>
+                  <LiquidSegmentedTabs<'text' | 'notes' | 'regen'>
+                    ariaLabel="幻灯片编辑面板切换"
+                    size="md"
+                    value={inspectorTab}
+                    onChange={setInspectorTab}
+                    options={[
+                      { value: 'text', label: `画布文字（第 ${currentSlide.slide_number} 页）` },
+                      { value: 'notes', label: '讲稿与示范配音' },
+                      { value: 'regen', label: '重排本页' },
+                    ]}
+                  />
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {isSlideDirty && <span className="hk-dirty-pill">● 本页未保存</span>}
                     {isSlideDirty && (
@@ -1887,16 +1839,14 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         <IconVoiceWave size={14} color="var(--accent)" />
                         {narrating ? '合成中…' : '生成试讲配音'}
                       </button>
-                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${browserSpeaking ? 'btn-danger-soft' : 'btn-surface'}`}
-                          onClick={handleBrowserSpeak}
-                          data-testid="btn-browser-tts-preview"
-                        >
-                          {browserSpeaking ? '⏹ 停止朗读' : '本页即刻试听'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isPptSpeaking || browserSpeaking ? 'btn-danger-soft' : 'btn-surface'}`}
+                        onClick={handleBrowserSpeak}
+                        data-testid="btn-browser-tts-preview"
+                      >
+                        {isPptSpeaking ? '⏹ 停止朗读' : '🔊 本页拟人试听'}
+                      </button>
                       <CopyActionBtn
                         compact
                         label="复制全套讲稿"
@@ -2220,24 +2170,22 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                           {f.label}
                         </button>
                       ))}
-                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                        <button
-                          type="button"
-                          onClick={handleBrowserSpeak}
-                          data-testid="btn-presenter-tts"
-                          style={{
-                            border: `1px solid ${browserSpeaking ? '#FCA5A5' : '#2A3F38'}`,
-                            background: browserSpeaking ? 'rgba(248, 113, 113, 0.2)' : 'transparent',
-                            color: browserSpeaking ? '#FCA5A5' : '#8FD3B8',
-                            borderRadius: 6,
-                            padding: '1px 8px',
-                            fontSize: 11,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {browserSpeaking ? '⏹ 停止' : '🔊 朗读'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handleBrowserSpeak}
+                        data-testid="btn-presenter-tts"
+                        style={{
+                          border: `1px solid ${isPptSpeaking ? '#FCA5A5' : '#2A3F38'}`,
+                          background: isPptSpeaking ? 'rgba(248, 113, 113, 0.2)' : 'transparent',
+                          color: isPptSpeaking ? '#FCA5A5' : '#8FD3B8',
+                          borderRadius: 6,
+                          padding: '1px 8px',
+                          fontSize: 11,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {isPptSpeaking ? '⏹ 停止' : '🔊 拟人领读'}
+                      </button>
                     </div>
                   </div>
                   <div style={{ fontSize: notesFontSize, lineHeight: 1.78, color: '#F4F1EA', whiteSpace: 'pre-wrap' }}>

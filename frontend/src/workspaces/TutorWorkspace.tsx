@@ -18,6 +18,7 @@ import {
 } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { MathText } from '../components/MathText';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { ImageLightboxModal } from '../components/ImageLightboxModal';
 import { TrustBadgeBar } from '../components/TrustBadgeBar';
@@ -34,6 +35,7 @@ import {
   usePersistedDraft,
 } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
+import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 import {
   IconUnlockStep,
   IconVerifyCheck,
@@ -135,18 +137,24 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [speakingStepIdx, setSpeakingStepIdx] = useState<number | null>(null);
   const [speakingFollowupId, setSpeakingFollowupId] = useState<string | null>(null);
 
+  const speechState = useNeuralSpeech();
+  const activeTutorStepIdx =
+    speechState.status !== 'idle' && speechState.activeKey?.startsWith('tutor:step:')
+      ? Number(speechState.activeKey.slice('tutor:step:'.length))
+      : null;
+  const activeTutorFollowupId =
+    speechState.status !== 'idle' && speechState.activeKey?.startsWith('tutor:followup:')
+      ? speechState.activeKey.slice('tutor:followup:'.length)
+      : null;
+
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      neuralSpeech.stopIfKeyPrefix('tutor:');
     };
   }, []);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    neuralSpeech.stopIfKeyPrefix('tutor:');
     setSpeakingStepIdx(null);
     setSpeakingFollowupId(null);
   }, [solution, activeSubTab]);
@@ -858,48 +866,16 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 绘制思维导图、函数图像与三维几何图形
               </div>
             </div>
-            <div
-              className="hk-segmented"
-              role="tablist"
-              aria-label="全屏导图与画板模式切换"
-              style={{ '--seg-count': 2, '--seg-index': fullWorkbenchMode === 'mindmap' ? 0 : 1 } as React.CSSProperties}
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                e.preventDefault();
-                const next = fullWorkbenchMode === 'mindmap' ? 'space' : 'mindmap';
-                setFullWorkbenchMode(next);
-                const container = e.currentTarget;
-                window.requestAnimationFrame(() => {
-                  const targetBtn = container.querySelector<HTMLButtonElement>(
-                    `[data-testid="full-mode-${next}"]`
-                  );
-                  targetBtn?.focus();
-                });
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={fullWorkbenchMode === 'mindmap'}
-                tabIndex={fullWorkbenchMode === 'mindmap' ? 0 : -1}
-                className={`hk-segmented-btn ${fullWorkbenchMode === 'mindmap' ? 'active' : ''}`}
-                onClick={() => setFullWorkbenchMode('mindmap')}
-                data-testid="full-mode-mindmap"
-              >
-                思维导图
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={fullWorkbenchMode === 'space'}
-                tabIndex={fullWorkbenchMode === 'space' ? 0 : -1}
-                className={`hk-segmented-btn ${fullWorkbenchMode === 'space' ? 'active' : ''}`}
-                onClick={() => setFullWorkbenchMode('space')}
-                data-testid="full-mode-space"
-              >
-                函数与三维画板
-              </button>
-            </div>
+            <LiquidSegmentedTabs<'mindmap' | 'space'>
+              ariaLabel="全屏导图与画板模式切换"
+              size="md"
+              value={fullWorkbenchMode}
+              onChange={setFullWorkbenchMode}
+              options={[
+                { value: 'mindmap', label: '思维导图', testId: 'full-mode-mindmap' },
+                { value: 'space', label: '函数与三维画板', testId: 'full-mode-space' },
+              ]}
+            />
           </div>
 
           <Suspense
@@ -977,64 +953,17 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
         borderBottom: '1px solid var(--border-hairline)',
       }}
     >
-      <div
-        className="hk-segmented"
-        role="tablist"
-        aria-label="答疑、错题本与复习计划切换"
-        style={{
-          '--seg-count': 3,
-          '--seg-index': activeSubTab === 'errorbook' ? 1 : activeSubTab === 'plan' ? 2 : 0,
-        } as React.CSSProperties}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-          e.preventDefault();
-          const tabs: ('solve' | 'errorbook' | 'plan')[] = ['solve', 'errorbook', 'plan'];
-          const curIdx = Math.max(0, tabs.indexOf(activeSubTab === 'errorbook' ? 'errorbook' : activeSubTab === 'plan' ? 'plan' : 'solve'));
-          const next = tabs[(curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-          onChangeSubTab(next);
-          const container = e.currentTarget;
-          window.requestAnimationFrame(() => {
-            container.querySelector<HTMLButtonElement>(`[data-testid="tutor-tab-${next}"]`)?.focus();
-          });
-        }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'solve'}
-          tabIndex={activeSubTab === 'solve' ? 0 : -1}
-          className={`hk-segmented-btn ${activeSubTab === 'solve' ? 'active' : ''}`}
-          style={{ padding: '5px 14px', fontSize: 12.5 }}
-          onClick={() => onChangeSubTab('solve')}
-          data-testid="tutor-tab-solve"
-        >
-          分步答疑与验算
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'errorbook'}
-          tabIndex={activeSubTab === 'errorbook' ? 0 : -1}
-          className={`hk-segmented-btn ${activeSubTab === 'errorbook' ? 'active' : ''}`}
-          style={{ padding: '5px 14px', fontSize: 12.5 }}
-          onClick={() => onChangeSubTab('errorbook')}
-          data-testid="tutor-tab-errorbook"
-        >
-          {`错题本 (${errorBook.length})`}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'plan'}
-          tabIndex={activeSubTab === 'plan' ? 0 : -1}
-          className={`hk-segmented-btn ${activeSubTab === 'plan' ? 'active' : ''}`}
-          style={{ padding: '5px 14px', fontSize: 12.5 }}
-          onClick={() => onChangeSubTab('plan')}
-          data-testid="tutor-tab-plan"
-        >
-          {`复习计划 (${studyPlans.length})`}
-        </button>
-      </div>
+      <LiquidSegmentedTabs<'solve' | 'errorbook' | 'plan'>
+        ariaLabel="答疑、错题本与复习计划切换"
+        size="md"
+        value={activeSubTab === 'errorbook' ? 'errorbook' : activeSubTab === 'plan' ? 'plan' : 'solve'}
+        onChange={onChangeSubTab}
+        options={[
+          { value: 'solve', label: '分步答疑与验算', testId: 'tutor-tab-solve' },
+          { value: 'errorbook', label: `错题本 (${errorBook.length})`, testId: 'tutor-tab-errorbook' },
+          { value: 'plan', label: `复习计划 (${studyPlans.length})`, testId: 'tutor-tab-plan' },
+        ]}
+      />
     </div>
   );
 
@@ -2656,34 +2585,23 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                               <span className="stamp-badge stamp-accent">
                                 依据：<MathText inline text={st.theorem_basis} />
                               </span>
-                              {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                                <button
-                                  type="button"
-                                  className="btn btn-ghost btn-sm"
-                                  style={{ padding: '1px 8px', height: 24, fontSize: 11.5 }}
-                                  onClick={() => {
-                                    if (speakingStepIdx === st.step) {
-                                      window.speechSynthesis.cancel();
-                                      setSpeakingStepIdx(null);
-                                      return;
-                                    }
-                                    window.speechSynthesis.cancel();
-                                    setSpeakingFollowupId(null);
-                                    const utter = new SpeechSynthesisUtterance(
-                                      latexToSpokenZh(`第 ${st.step} 步，${st.title}。${st.derivation}`)
-                                    );
-                                    utter.lang = 'zh-CN';
-                                    utter.rate = 1.05;
-                                    utter.onend = () => setSpeakingStepIdx(null);
-                                    utter.onerror = () => setSpeakingStepIdx(null);
-                                    setSpeakingStepIdx(st.step);
-                                    window.speechSynthesis.speak(utter);
-                                  }}
-                                  data-testid={`btn-speak-step-${st.step}`}
-                                >
-                                  {speakingStepIdx === st.step ? '⏹ 停止' : '🔊 朗读'}
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${(activeTutorStepIdx ?? speakingStepIdx) === st.step ? 'btn-danger-soft' : 'btn-ghost'}`}
+                                style={{ padding: '1px 8px', height: 24, fontSize: 11.5 }}
+                                onClick={() => {
+                                  setSpeakingFollowupId(null);
+                                  setSpeakingStepIdx(activeTutorStepIdx === st.step ? null : st.step);
+                                  neuralSpeech.toggle({
+                                    key: `tutor:step:${st.step}`,
+                                    title: `第 ${st.step} 步 · ${st.title}`,
+                                    text: latexToSpokenZh(`第 ${st.step} 步，${st.title}。${st.derivation}`),
+                                  });
+                                }}
+                                data-testid={`btn-speak-step-${st.step}`}
+                              >
+                                {activeTutorStepIdx === st.step ? '⏹ 停止' : '🔊 精讲'}
+                              </button>
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
@@ -3068,32 +2986,23 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                           </div>
                         ) : (
                           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                            {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ padding: '1px 8px', height: 24, fontSize: 11.5 }}
-                                onClick={() => {
-                                  if (speakingFollowupId === f.id) {
-                                    window.speechSynthesis.cancel();
-                                    setSpeakingFollowupId(null);
-                                    return;
-                                  }
-                                  window.speechSynthesis.cancel();
-                                  setSpeakingStepIdx(null);
-                                  const utter = new SpeechSynthesisUtterance(latexToSpokenZh(f.content));
-                                  utter.lang = 'zh-CN';
-                                  utter.rate = 1.05;
-                                  utter.onend = () => setSpeakingFollowupId(null);
-                                  utter.onerror = () => setSpeakingFollowupId(null);
-                                  setSpeakingFollowupId(f.id);
-                                  window.speechSynthesis.speak(utter);
-                                }}
-                                data-testid={`tutor-followup-speak-${f.id}`}
-                              >
-                                {speakingFollowupId === f.id ? '⏹ 停止' : '🔊 朗读'}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${(activeTutorFollowupId ?? speakingFollowupId) === f.id ? 'btn-danger-soft' : 'btn-ghost'}`}
+                              style={{ padding: '1px 8px', height: 24, fontSize: 11.5 }}
+                              onClick={() => {
+                                setSpeakingStepIdx(null);
+                                setSpeakingFollowupId(activeTutorFollowupId === f.id ? null : f.id);
+                                neuralSpeech.toggle({
+                                  key: `tutor:followup:${f.id}`,
+                                  title: '追问精讲朗读',
+                                  text: latexToSpokenZh(f.content),
+                                });
+                              }}
+                              data-testid={`tutor-followup-speak-${f.id}`}
+                            >
+                              {activeTutorFollowupId === f.id ? '⏹ 停止' : '🔊 朗读'}
+                            </button>
                             <CopyActionBtn text={f.content} compact />
                           </div>
                         )}

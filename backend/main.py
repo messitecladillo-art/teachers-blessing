@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core.bootstrap import ensure_showcase_data
 from core.database import init_db
-from routers import agent, analytics, artifacts, courses, exam, lesson, mindmap, pedagogy, ppt, sources, system, tutor
+from routers import agent, analytics, artifacts, courses, exam, lesson, mindmap, pedagogy, ppt, sources, system, tts, tutor
 
 
 @asynccontextmanager
@@ -46,6 +46,7 @@ app.include_router(sources.router)
 app.include_router(artifacts.router)
 app.include_router(pedagogy.router)
 app.include_router(mindmap.router)
+app.include_router(tts.router)
 
 
 @app.get("/health")

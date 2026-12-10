@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { IconDimensionCube, IconDownloadBox, IconFunctionCurve, IconLessonDoc, IconMindMap, IconSlideDeck } from './EduIcons';
 import { MathText } from './MathText';
+import { LiquidSegmentedTabs } from './LiquidSegmentedTabs';
 import { prefersReducedMotion } from '../utils/motion';
 
 const MindMapDrawioWorkbench = lazy(() =>
@@ -1510,86 +1511,19 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </span>
         </div>
 
-        <div
-          className="hk-segmented"
-          role="tablist"
-          aria-label="画板维度切换"
-          style={{
-            '--seg-count': 4,
-            '--seg-index': dimension === '2d' ? 0 : dimension === '3d' ? 1 : dimension === 'phase' ? 2 : 3,
-          } as React.CSSProperties}
-          data-testid="workbench-dimension-switch"
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-            e.preventDefault();
-            const order: WorkbenchDimension[] = ['2d', '3d', 'phase', 'mindmap'];
-            const idx = order.indexOf(dimension);
-            const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
-            setDimension(next);
-            dimTabRefs.current[next]?.focus();
-          }}
-        >
-          <button
-            ref={(el) => {
-              dimTabRefs.current['2d'] = el;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={dimension === '2d'}
-            tabIndex={dimension === '2d' ? 0 : -1}
-            className={`hk-segmented-btn ${dimension === '2d' ? 'active' : ''}`}
-            style={{ padding: '5px 11px', fontSize: 12.5 }}
-            onClick={() => setDimension('2d')}
-            data-testid="dim-tab-2d"
-          >
-            平面函数
-          </button>
-          <button
-            ref={(el) => {
-              dimTabRefs.current['3d'] = el;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={dimension === '3d'}
-            tabIndex={dimension === '3d' ? 0 : -1}
-            className={`hk-segmented-btn ${dimension === '3d' ? 'active' : ''}`}
-            style={{ padding: '5px 11px', fontSize: 12.5 }}
-            onClick={() => setDimension('3d')}
-            data-testid="dim-tab-3d"
-          >
-            三维图形
-          </button>
-          <button
-            ref={(el) => {
-              dimTabRefs.current.phase = el;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={dimension === 'phase'}
-            tabIndex={dimension === 'phase' ? 0 : -1}
-            className={`hk-segmented-btn ${dimension === 'phase' ? 'active' : ''}`}
-            style={{ padding: '5px 11px', fontSize: 12.5 }}
-            onClick={() => setDimension('phase')}
-            data-testid="dim-tab-phase"
-          >
-            动力系统与场
-          </button>
-          <button
-            ref={(el) => {
-              dimTabRefs.current.mindmap = el;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={dimension === 'mindmap'}
-            tabIndex={dimension === 'mindmap' ? 0 : -1}
-            className={`hk-segmented-btn ${dimension === 'mindmap' ? 'active' : ''}`}
-            style={{ padding: '5px 11px', fontSize: 12.5 }}
-            onClick={() => setDimension('mindmap')}
-            data-testid="dim-tab-mindmap"
-          >
-            思维导图
-          </button>
-        </div>
+        <LiquidSegmentedTabs<WorkbenchDimension>
+          ariaLabel="画板维度切换"
+          testId="workbench-dimension-switch"
+          size="sm"
+          value={dimension}
+          onChange={setDimension}
+          options={[
+            { value: '2d', label: '平面函数', testId: 'dim-tab-2d' },
+            { value: '3d', label: '三维图形', testId: 'dim-tab-3d' },
+            { value: 'phase', label: '动力系统与场', testId: 'dim-tab-phase' },
+            { value: 'mindmap', label: '思维导图', testId: 'dim-tab-mindmap' },
+          ]}
+        />
 
         {dimension !== 'mindmap' && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>

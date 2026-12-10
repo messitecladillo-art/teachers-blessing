@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v91';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v92';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
@@ -3937,6 +3937,46 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     return { ok: true, plan_id: pid } as T;
   }
 
+  if (path === '/api/tts/voices' && method === 'GET') {
+    return {
+      available: false,
+      default_voice: 'xiaoran',
+      voices: [
+        {
+          id: 'xiaoran',
+          label: '晓然 · 温润精讲',
+          short_label: '晓然',
+          gender: '女声',
+          scene: '亲切细腻，适合概念拆解与启发答疑',
+          sample_text: '各位同学好，我们先把题目里的隐藏边界条件圈出来，一步一步看清它的变化规律。',
+        },
+        {
+          id: 'yunze',
+          label: '云泽 · 沉稳推导',
+          short_label: '云泽',
+          gender: '男声',
+          scene: '清晰醇厚，适合定理推导与板书讲授',
+          sample_text: '注意看黑板上的导函数符号变化：在驻点左侧大于零、右侧小于零，曲线在此处取得极大值。',
+        },
+        {
+          id: 'yunzheng',
+          label: '云峥 · 课堂试讲',
+          short_label: '云峥',
+          gender: '男声',
+          scene: '富有感染力，适合课堂导入与微格试讲',
+          sample_text: '同学们请思考一个问题：为什么切线在这一瞬间完全水平，却没有阻断函数继续向上攀升？',
+        },
+        {
+          id: 'zhixia',
+          label: '知夏 · 轻快串讲',
+          short_label: '知夏',
+          gender: '女声',
+          scene: '明快利落，适合考前速查与重点复盘',
+          sample_text: '记住这四步口诀：一标定义域，二求导分解，三定临界点，四列表核验单调区间。',
+        },
+      ],
+    } as T;
+  }
   if (path === '/api/tutor/error-book' && method === 'GET') return { ok: true, items: cloneJson(state.error_book) } as T;
   if (path === '/api/tutor/error-book' && method === 'POST') {
     const qNorm = String(body.question_text || '').trim();

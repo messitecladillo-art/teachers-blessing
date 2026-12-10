@@ -4,10 +4,12 @@ import { apiJson, handleSafeDownload, postSseStream, resolveApiUrl, triggerArtif
 import { ArtifactItem, LessonContent, LessonRecord, TeacherPreferences, TeachingTransferPayload } from '../types';
 import { isAbortError, mapPrefLessonType, resolveSubjectDomainBranch, scrollStageToTop, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
+import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { DisciplineCascadePicker } from '../components/DisciplineCascadePicker';
 import { MathText } from '../components/MathText';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import {
   IconDownloadBox,
   IconEditPen,
@@ -294,18 +296,17 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
   useAutoDismiss(confirmDeleteStepIdx !== null, () => setConfirmDeleteStepIdx(null), 4000);
   useAutoDismiss(confirmDeleteExIdx !== null, () => setConfirmDeleteExIdx(null), 4000);
 
+  const speechState = useNeuralSpeech();
+  const isBbSpeaking = speechState.status !== 'idle' && speechState.activeKey === 'lesson:blackboard';
+
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      neuralSpeech.stopIfKeyPrefix('lesson:');
     };
   }, []);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    neuralSpeech.stopIfKeyPrefix('lesson:');
     setSpeakingBb(false);
   }, [activeLesson?.id, viewMode]);
 
@@ -915,49 +916,16 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
           {draft && activeLesson && (
             <>
               <div className="folio-strip" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div
-                  className="hk-segmented"
-                  role="tablist"
-                  aria-label="教案视图模式"
-                  style={{ '--seg-count': 2, '--seg-index': viewMode === 'paper' ? 0 : 1 } as React.CSSProperties}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-                    e.preventDefault();
-                    const next = viewMode === 'paper' ? 'edit' : 'paper';
-                    setViewMode(next);
-                    const container = e.currentTarget;
-                    window.requestAnimationFrame(() => {
-                      container.querySelector<HTMLButtonElement>(`[data-lesson-view="${next}"]`)?.focus();
-                    });
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    data-lesson-view="paper"
-                    aria-selected={viewMode === 'paper'}
-                    tabIndex={viewMode === 'paper' ? 0 : -1}
-                    className={`hk-segmented-btn ${viewMode === 'paper' ? 'active' : ''}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5, padding: '6px 12px' }}
-                    onClick={() => setViewMode('paper')}
-                    data-testid="lesson-view-paper"
-                  >
-                    <IconPaperView size={13} /> 教案预览
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    data-lesson-view="edit"
-                    aria-selected={viewMode === 'edit'}
-                    tabIndex={viewMode === 'edit' ? 0 : -1}
-                    className={`hk-segmented-btn ${viewMode === 'edit' ? 'active' : ''}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12.5, padding: '6px 12px' }}
-                    onClick={() => setViewMode('edit')}
-                    data-testid="lesson-view-edit"
-                  >
-                    <IconEditPen size={13} /> 编辑内容
-                  </button>
-                </div>
+                <LiquidSegmentedTabs<'paper' | 'edit'>
+                  ariaLabel="教案视图模式"
+                  size="md"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={[
+                    { value: 'paper', label: '教案预览', icon: <IconPaperView size={13} />, testId: 'lesson-view-paper' },
+                    { value: 'edit', label: '编辑内容', icon: <IconEditPen size={13} />, testId: 'lesson-view-edit' },
+                  ]}
+                />
 
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
                   {isDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
@@ -1225,30 +1193,22 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         >
                           <IconWandRefine size={13} /> 重写板书
                         </button>
-                        {(bbMain.trim() || bbSub.trim()) && typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                        {(bbMain.trim() || bbSub.trim()) && (
                           <button
                             type="button"
-                            className="btn btn-surface btn-sm"
+                            className={`btn btn-sm ${isBbSpeaking || speakingBb ? 'btn-danger-soft' : 'btn-surface'}`}
                             style={{ padding: '2px 10px', fontSize: 12 }}
                             onClick={() => {
-                              if (speakingBb) {
-                                window.speechSynthesis.cancel();
-                                setSpeakingBb(false);
-                                return;
-                              }
-                              window.speechSynthesis.cancel();
-                              const spoken = latexToSpokenZh(`主板书要点：${bbMain}。${bbSub ? `副板书与易错提醒：${bbSub}` : ''}`);
-                              const utter = new SpeechSynthesisUtterance(spoken);
-                              utter.lang = 'zh-CN';
-                              utter.rate = 1.05;
-                              utter.onend = () => setSpeakingBb(false);
-                              utter.onerror = () => setSpeakingBb(false);
-                              setSpeakingBb(true);
-                              window.speechSynthesis.speak(utter);
+                              setSpeakingBb(!isBbSpeaking);
+                              neuralSpeech.toggle({
+                                key: 'lesson:blackboard',
+                                title: `${activeLesson?.title || '教案'} · 板书领读`,
+                                text: latexToSpokenZh(`主板书要点：${bbMain}。${bbSub ? `副板书与易错提醒：${bbSub}` : ''}`),
+                              });
                             }}
                             data-testid="btn-speak-blackboard"
                           >
-                            {speakingBb ? '⏹ 停止领读' : '🔊 领读板书'}
+                            {isBbSpeaking ? '⏹ 停止领读' : '🔊 领读板书'}
                           </button>
                         )}
                       </div>
