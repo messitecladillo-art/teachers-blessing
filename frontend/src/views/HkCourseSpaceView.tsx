@@ -5,6 +5,8 @@ import { CourseLecture, CourseRecord, LectureMastery, SourceChunkHit, SourceDocM
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
+import { CourseCoverArt } from '../components/CourseCoverArt';
+import { IconChatBubble, IconCloseX, IconEditPen, IconSparkPulse, IconStarBadge } from '../components/EduIcons';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
 import { smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
@@ -628,7 +630,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
         {/* Cover Card + 4 Floating Circular Actions */}
         <div className="hk-course-cover-wrap">
-          <img src={assetUrl(course.cover_image)} alt={course.title} />
+          <CourseCoverArt coverImage={course.cover_image} title={course.title} subject={course.subject} />
           <div className="hk-cover-actions">
             <button
               type="button"
@@ -641,7 +643,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                 setEditingMeta((v) => !v);
               }}
             >
-              ✎
+              <IconEditPen size={15} />
             </button>
             <button
               type="button"
@@ -1129,7 +1131,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
             >
               <div>
                 <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--success)' }}>
-                  🎉 已掌握本课程全部 {allLectures.length} 节讲次！
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <IconStarBadge size={15} />
+                    <span>已掌握本课程全部 {allLectures.length} 节讲次</span>
+                  </span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
                   建议通过整卷综合自测检验知识迁移，或打开速查表做结课复盘。
@@ -1632,7 +1637,8 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                     }}
                     data-testid="course-quiz-empty-gen-exam"
                   >
-                    ✨ 一键生成配套随堂卷
+                    <IconSparkPulse size={14} />
+                    <span>一键生成配套随堂卷</span>
                   </button>
                   <button
                     type="button"
@@ -1656,7 +1662,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                   return (
                     <div className={`${rightQ === totalQ ? 'callout-verified' : 'callout-warn'} hk-stage-swap tabular-nums`} style={{ fontSize: 13 }}>
                       <strong>
-                        {rightQ === totalQ ? '🎉 全部答对！' : '已完成核对：'}共答对 {rightQ} / {totalQ} 题
+                        {rightQ === totalQ ? '全部答对！' : '已完成核对：'}共答对 {rightQ} / {totalQ} 题
                       </strong>
                       <span style={{ marginLeft: 8, color: 'var(--ink-secondary)' }}>已同步更新本讲学习掌握度</span>
                     </div>
@@ -1779,7 +1785,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                                   }}
                                   data-testid={`course-quiz-ask-btn-${q.id}`}
                                 >
-                                  💬 追问这道题
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <IconChatBubble size={12} />
+                              <span>追问这道题</span>
+                            </span>
                                 </button>
                                 {errSaveState === 'saved' ? (
                                   onOpenErrorBook ? (

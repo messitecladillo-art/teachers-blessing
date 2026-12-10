@@ -1302,8 +1302,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       fontFamily: 'inherit',
                     }}
                   >
-                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      ✨ 直接向即时协助提问：「{query.trim()}」
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <IconSparkPulse size={14} color="var(--accent)" />
+                      <span>直接向即时协助提问：「{query.trim()}」</span>
                     </span>
                     <span className="badge badge-info" style={{ flexShrink: 0 }}>
                       按 Enter 提问 →

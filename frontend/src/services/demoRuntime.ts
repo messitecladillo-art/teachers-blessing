@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v92';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v94';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
@@ -1268,15 +1268,17 @@ function buildVisualSlideForDeck(
   <rect x="${gx}" y="${gy}" width="${gw}" height="${gh}" rx="12" fill="#FAF8F4" stroke="#DFD8CB"/>
   <line x1="${gx}" y1="${gy + gh / 2}" x2="${gx + gw}" y2="${gy + gh / 2}" stroke="#C6BEB0" stroke-dasharray="4,4"/>
   <polyline fill="none" stroke="#1B4D3E" stroke-width="3.6" points="${polyStr}"/>
-  <rect x="700" y="200" width="496" height="112" rx="10" fill="#F6F3EC" stroke="#DFD8CB"/>
-  <text id="${prefix}_g1_head" x="724" y="236" style="font-size:18px;font-weight:700;fill:#1B4D3E">解析表达式</text>
-  <text id="${prefix}_g1_body" x="724" y="272" style="font-size:16px;fill:#3E4750">${escapeXmlText(`f(x) = ${expr}`)}</text>
-  <rect x="700" y="332" width="496" height="112" rx="10" fill="#F6F3EC" stroke="#DFD8CB"/>
-  <text id="${prefix}_g2_head" x="724" y="368" style="font-size:18px;font-weight:700;fill:#1B4D3E">图像观察要点</text>
-  <text id="${prefix}_g2_body" x="724" y="404" style="font-size:16px;fill:#3E4750">${escapeXmlText(cleanSub)}</text>
-  <rect x="700" y="464" width="496" height="116" rx="10" fill="#FAECE9" stroke="#E5C5BE"/>
-  <text id="${prefix}_g3_head" x="724" y="500" style="font-size:18px;font-weight:700;fill:#B43B2A">课堂互动提问</text>
-  <text id="${prefix}_g3_body" x="724" y="536" style="font-size:16px;fill:#3E4750">请结合曲线斜率变化，指出驻点与单调区间分界位置。</text>
+  <rect x="700" y="196" width="496" height="96" rx="12" fill="#FFFFFF" stroke="#DFD8CB"/>
+  <image id="img_${prefix}_art" href="${assetUrl('/assets/ppt/ppt_calc_objectives.jpg')}" x="706" y="202" width="484" height="84" preserveAspectRatio="xMidYMid slice"/>
+  <rect x="700" y="304" width="496" height="86" rx="10" fill="#F6F3EC" stroke="#DFD8CB"/>
+  <text id="${prefix}_g1_head" x="724" y="334" style="font-size:17px;font-weight:700;fill:#1B4D3E">解析表达式</text>
+  <text id="${prefix}_g1_body" x="724" y="366" style="font-size:15px;fill:#3E4750">${escapeXmlText(`f(x) = ${expr}`)}</text>
+  <rect x="700" y="400" width="496" height="86" rx="10" fill="#F6F3EC" stroke="#DFD8CB"/>
+  <text id="${prefix}_g2_head" x="724" y="430" style="font-size:17px;font-weight:700;fill:#1B4D3E">图像观察要点</text>
+  <text id="${prefix}_g2_body" x="724" y="462" style="font-size:15px;fill:#3E4750">${escapeXmlText(cleanSub)}</text>
+  <rect x="700" y="496" width="496" height="88" rx="10" fill="#FAECE9" stroke="#E5C5BE"/>
+  <text id="${prefix}_g3_head" x="724" y="526" style="font-size:17px;font-weight:700;fill:#B43B2A">课堂互动提问</text>
+  <text id="${prefix}_g3_body" x="724" y="558" style="font-size:15px;fill:#3E4750">请结合曲线斜率变化，指出驻点与单调区间分界位置。</text>
   <text id="${prefix}_takeaway" x="76" y="640" style="font-size:17px;font-weight:700;fill:#1B4D3E">${escapeXmlText(`核心结论：${takeaway}`)}</text>
 </svg>`;
 
@@ -2125,23 +2127,34 @@ function buildCardSlideForDeck(
     body: (cards[i]?.body || '先明确适用前提，再结合标准步骤完成检验。').slice(0, 42),
   }));
 
+  const demoPlates = [
+    '/assets/ppt/ppt_calc_cover.jpg',
+    '/assets/ppt/ppt_calc_objectives.jpg',
+    '/assets/ppt/ppt_calc_compare.jpg',
+    '/assets/ppt/ppt_pedagogy_timeline.jpg',
+    '/assets/ppt/ppt_calc_practice.jpg',
+    '/assets/ppt/ppt_data_ai_cover.jpg',
+  ];
+  const platePath = assetUrl(demoPlates[(slideNo - 1) % demoPlates.length]);
   const svgCode = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
   <rect width="1280" height="720" fill="#F4F1EA"/>
   <rect x="48" y="42" width="1184" height="636" rx="18" fill="#FDFCF9" stroke="#DFD8CB" stroke-width="1.5"/>
   <rect x="48" y="42" width="12" height="636" rx="6" fill="#1B4D3E"/>
-  <text id="${prefix}_kicker" x="84" y="92" style="font-size:15px;font-weight:700;fill:#1B4D3E">${escapeXmlText(cleanKicker)}</text>
-  <text id="${prefix}_title" x="84" y="140" style="font-size:34px;font-weight:700;fill:#14191F">${escapeXmlText(cleanTitle)}</text>
-  <text id="${prefix}_subtitle" x="84" y="176" style="font-size:18px;fill:#3E4750">${escapeXmlText(cleanSub)}</text>
-  <rect x="84" y="214" width="352" height="360" rx="14" fill="#F6F3EC" stroke="#DFD8CB"/>
-  <text id="${prefix}_c1_head" x="108" y="262" style="font-size:20px;font-weight:700;fill:#1B4D3E">${escapeXmlText(safeCards[0].heading)}</text>
-  <text id="${prefix}_c1_body" x="108" y="308" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[0].body)}</text>
-  <rect x="464" y="214" width="352" height="360" rx="14" fill="#F6F3EC" stroke="#DFD8CB"/>
-  <text id="${prefix}_c2_head" x="488" y="262" style="font-size:20px;font-weight:700;fill:#1B4D3E">${escapeXmlText(safeCards[1].heading)}</text>
-  <text id="${prefix}_c2_body" x="488" y="308" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[1].body)}</text>
-  <rect x="844" y="214" width="352" height="360" rx="14" fill="#FAECE9" stroke="#E5C5BE"/>
-  <text id="${prefix}_c3_head" x="868" y="262" style="font-size:20px;font-weight:700;fill:#B43B2A">${escapeXmlText(safeCards[2].heading)}</text>
-  <text id="${prefix}_c3_body" x="868" y="308" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[2].body)}</text>
-  <text id="${prefix}_takeaway" x="84" y="632" style="font-size:17px;font-weight:700;fill:#1B4D3E">${escapeXmlText(`核心结论：${cleanTakeaway}`)}</text>
+  <text id="${prefix}_kicker" x="84" y="88" style="font-size:15px;font-weight:700;fill:#1B4D3E">${escapeXmlText(cleanKicker)}</text>
+  <text id="${prefix}_title" x="84" y="132" style="font-size:33px;font-weight:700;fill:#14191F">${escapeXmlText(cleanTitle)}</text>
+  <text id="${prefix}_subtitle" x="84" y="166" style="font-size:17px;fill:#3E4750">${escapeXmlText(cleanSub)}</text>
+  <rect x="84" y="186" width="1112" height="114" rx="14" fill="#FFFFFF" stroke="#DFD8CB"/>
+  <image id="img_${prefix}_art" href="${platePath}" x="90" y="192" width="1100" height="102" preserveAspectRatio="xMidYMid slice"/>
+  <rect x="84" y="316" width="352" height="272" rx="14" fill="#F6F3EC" stroke="#DFD8CB"/>
+  <text id="${prefix}_c1_head" x="108" y="362" style="font-size:20px;font-weight:700;fill:#1B4D3E">${escapeXmlText(safeCards[0].heading)}</text>
+  <text id="${prefix}_c1_body" x="108" y="406" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[0].body)}</text>
+  <rect x="464" y="316" width="352" height="272" rx="14" fill="#F6F3EC" stroke="#DFD8CB"/>
+  <text id="${prefix}_c2_head" x="488" y="362" style="font-size:20px;font-weight:700;fill:#1B4D3E">${escapeXmlText(safeCards[1].heading)}</text>
+  <text id="${prefix}_c2_body" x="488" y="406" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[1].body)}</text>
+  <rect x="844" y="316" width="352" height="272" rx="14" fill="#FAECE9" stroke="#E5C5BE"/>
+  <text id="${prefix}_c3_head" x="868" y="362" style="font-size:20px;font-weight:700;fill:#B43B2A">${escapeXmlText(safeCards[2].heading)}</text>
+  <text id="${prefix}_c3_body" x="868" y="406" style="font-size:16px;fill:#3E4750">${escapeXmlText(safeCards[2].body)}</text>
+  <text id="${prefix}_takeaway" x="84" y="636" style="font-size:17px;font-weight:700;fill:#1B4D3E">${escapeXmlText(`核心结论：${cleanTakeaway}`)}</text>
 </svg>`;
 
   return {
@@ -4539,12 +4552,68 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
         sl.svg_code = applySvgTextEditsInBrowser(sl.svg_code, svgEdits, 1);
       }
     }
-    deck.edit_count = Number(deck.edit_count || 0) + 1;
+      deck.edit_count = Number(deck.edit_count || 0) + 1;
     persistState();
     return {
       ok: true,
       slides: cloneJson(deck.slides),
       pptx_audit: cloneJson(deck.pptx_audit || { native_verified: true, issues: [] }),
+    } as T;
+  }
+  const slideReillustrateMatch = path.match(/^\/api\/ppt\/decks\/([^/]+)\/slides\/(\d+)\/reillustrate$/);
+  if (slideReillustrateMatch && method === 'POST') {
+    const did = decodeURIComponent(slideReillustrateMatch[1]);
+    const sNo = Number(slideReillustrateMatch[2]);
+    let deck = state.ppt_decks.find((d) => d.id === did) || state.ppt_decks[0];
+    if (!deck && snap.ppt_decks[0]) {
+      deck = cloneJson(snap.ppt_decks[0]);
+      deck.id = did;
+      state.ppt_decks.unshift(deck);
+    }
+    if (!deck) throw new Error('课件不存在');
+    const catalog = [
+      { file: '/assets/ppt/ppt_calc_cover.jpg', label: '数理讲席 · 玻璃切线画屏' },
+      { file: '/assets/ppt/ppt_calc_objectives.jpg', label: '数理坐标 · 四维仪器阵列' },
+      { file: '/assets/ppt/ppt_calc_compare.jpg', label: '正反思辨 · 单调阶梯对照' },
+      { file: '/assets/ppt/ppt_calc_practice.jpg', label: '典例登顶 · 几何测绘星台' },
+      { file: '/assets/ppt/ppt_data_ai_cover.jpg', label: '数智晶格 · 决策树与棱镜矩阵' },
+      { file: '/assets/ppt/ppt_pbl_cover.jpg', label: '生态阈值 · 螺旋穹顶画卷' },
+      { file: '/assets/ppt/ppt_pbl_objectives.jpg', label: '跨界协同 · 生态公卫沙盘' },
+      { file: '/assets/ppt/ppt_pbl_compare.jpg', label: '策略分岔 · 港湾与护盾对照' },
+      { file: '/assets/ppt/ppt_pbl_flow.jpg', label: '削峰滤波 · 六边形屏障流' },
+      { file: '/assets/ppt/ppt_astro_cover.jpg', label: '穹顶观星 · 浑仪与深空光束' },
+      { file: '/assets/ppt/ppt_astro_objectives.jpg', label: '开普勒律 · 轨道扇面与潮汐' },
+      { file: '/assets/ppt/ppt_astro_compare.jpg', label: '中西星图 · 赤道浑仪与星盘' },
+      { file: '/assets/ppt/ppt_astro_ladder.jpg', label: '量天阶梯 · 五级深空测距尺' },
+      { file: '/assets/ppt/ppt_humanities_cover.jpg', label: '书院山水 · 廊柱与星轨长卷' },
+      { file: '/assets/ppt/ppt_chem_sci_cover.jpg', label: '理化实验 · 分子晶格与折射棱镜' },
+      { file: '/assets/ppt/ppt_pedagogy_timeline.jpg', label: '微格节拍 · 四阶连廊时间轴' },
+    ];
+    const slides = (deck.slides as Record<string, unknown>[]) || [];
+    const sl = slides.find((s) => Number(s.slide_number) === sNo) || slides[sNo - 1];
+    let pickedLabel = '知学艺术配图';
+    if (sl) {
+      const nextVar = Number(sl.art_variant || 0) + 1;
+      sl.art_variant = nextVar;
+      const picked = catalog[(sNo - 1 + nextVar) % catalog.length];
+      pickedLabel = picked.label;
+      sl.art_label = picked.label;
+      sl.art_public_path = picked.file;
+      if (typeof sl.svg_code === 'string') {
+        const nextHref = assetUrl(picked.file);
+        if (/<image\b[^>]*\bhref="/.test(sl.svg_code)) {
+          sl.svg_code = sl.svg_code.replace(/(<image\b[^>]*\bhref=")[^"]+(")/, `$1${nextHref}$2`);
+        }
+      }
+    }
+    deck.edit_count = Number(deck.edit_count || 0) + 1;
+    persistState();
+    return {
+      ok: true,
+      slides: cloneJson(deck.slides),
+      art_label: pickedLabel,
+      pptx_audit: cloneJson(deck.pptx_audit || { native_verified: true, issues: [] }),
+      edit_count: deck.edit_count,
     } as T;
   }
   const deckNarrateMatch = path.match(/^\/api\/ppt\/decks\/([^/]+)\/narrate$/);

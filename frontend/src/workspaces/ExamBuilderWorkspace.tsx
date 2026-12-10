@@ -31,10 +31,13 @@ import {
   IconClockTimer,
   IconDownloadBox,
   IconExamPaper,
+  IconLessonDoc,
   IconRefreshSwap,
   IconSaveDisc,
+  IconSearchGlass,
   IconShieldLock,
   IconSlideDeck,
+  IconStopSquare,
   IconVerifyCheck,
 } from '../components/EduIcons';
 
@@ -97,6 +100,132 @@ function getExamLoopActionLabel(kind: AgentLinkedItem['kind']): string {
     default:
       return '打开查看';
   }
+}
+
+const GAOKAO_CN_NUMS = ['一', '二', '三', '四', '五', '六'];
+
+interface GaokaoExamSection {
+  cnNum: string;
+  volumeLabel: string | null;
+  heading: string;
+  score: number;
+  kind: 'choice' | 'blank' | 'free';
+  items: { globalIdx: number; q: ExamQuestion }[];
+}
+
+function groupQuestionsIntoGaokaoSections(questions: ExamQuestion[]): GaokaoExamSection[] {
+  const choiceItems: { globalIdx: number; q: ExamQuestion }[] = [];
+  const blankItems: { globalIdx: number; q: ExamQuestion }[] = [];
+  const freeItems: { globalIdx: number; q: ExamQuestion }[] = [];
+
+  questions.forEach((q, i) => {
+    const t = String(q.type || '');
+    if ((q.options && q.options.length > 0) || t.includes('选择')) {
+      choiceItems.push({ globalIdx: i, q });
+    } else if (t.includes('填空')) {
+      blankItems.push({ globalIdx: i, q });
+    } else {
+      freeItems.push({ globalIdx: i, q });
+    }
+  });
+
+  const sections: GaokaoExamSection[] = [];
+  let secIdx = 0;
+  if (choiceItems.length > 0) {
+    const sc = choiceItems.reduce((acc, it) => acc + (Number(it.q.score) || 5), 0);
+    const cn = GAOKAO_CN_NUMS[secIdx++] || '一';
+    sections.push({
+      cnNum: cn,
+      volumeLabel: '第Ⅰ卷（选择题）',
+      heading: `${cn}、选择题：本题共 ${choiceItems.length} 小题，共 ${sc} 分。在每小题给出的选项中，选出符合题目要求的一项。`,
+      score: sc,
+      kind: 'choice',
+      items: choiceItems,
+    });
+  }
+  let vol2Added = false;
+  if (blankItems.length > 0) {
+    const sc = blankItems.reduce((acc, it) => acc + (Number(it.q.score) || 5), 0);
+    const cn = GAOKAO_CN_NUMS[secIdx++] || '二';
+    sections.push({
+      cnNum: cn,
+      volumeLabel: vol2Added ? null : '第Ⅱ卷（非选择题）',
+      heading: `${cn}、填空题：本题共 ${blankItems.length} 小题，共 ${sc} 分。把答案填在题中的横线上。`,
+      score: sc,
+      kind: 'blank',
+      items: blankItems,
+    });
+    vol2Added = true;
+  }
+  if (freeItems.length > 0) {
+    const sc = freeItems.reduce((acc, it) => acc + (Number(it.q.score) || 10), 0);
+    const cn = GAOKAO_CN_NUMS[secIdx++] || '三';
+    sections.push({
+      cnNum: cn,
+      volumeLabel: vol2Added ? null : '第Ⅱ卷（非选择题）',
+      heading: `${cn}、解答题：本题共 ${freeItems.length} 小题，共 ${sc} 分。解答应写出文字说明、证明过程或演算步骤。`,
+      score: sc,
+      kind: 'free',
+      items: freeItems,
+    });
+  }
+  return sections;
+}
+
+function resolveGaokaoOptionCols(options: string[]): 4 | 2 | 1 {
+  const maxVisual = options.reduce((mx, opt) => {
+    const stripped = opt.replace(/^[A-Fa-f][\.\、\)\s]+/, '').replace(/\\[a-zA-Z]+/g, 'xx');
+    return Math.max(mx, stripped.length);
+  }, 0);
+  if (maxVisual <= 11 && options.length === 4) return 4;
+  if (maxVisual <= 26) return 2;
+  return 1;
+}
+
+function buildGaokaoTexSource(rec: ExamRecord): string {
+  const secs = groupQuestionsIntoGaokaoSections(rec.exam.questions || []);
+  const lines: string[] = [
+    '% 标准高考卷排版源稿 (兼容 GEEexam / NEMT 宏包规范)',
+    '\\documentclass[11pt]{ctexart}',
+    '\\usepackage{amsmath,amssymb,amsthm,bm,geometry,tasks,fancyhdr}',
+    '\\geometry{a4paper,hmargin={2.2cm,1.8cm},vmargin={1.8cm,1.8cm}}',
+    '\\def\\dif{\\mathop{}\\!\\mathrm{d}}',
+    '\\settasks{counter-format={tsk[A].},label-offset={0.4em},item-indent={1pt}}',
+    '\\pagestyle{fancy}\\fancyhf{}\\renewcommand{\\headrulewidth}{0pt}',
+    `\\fancyfoot[C]{\\kaishu ${rec.subject}试题\\quad 第\\,\\thepage\\,页}`,
+    '\\begin{document}\\zihao{5}',
+    '\\noindent{\\heiti\\zihao{-4} 绝密$\\bigstar$启用前}',
+    `\\begin{center}{\\zihao{3} ${rec.exam.title}}\\\\[4pt]{\\zihao{2}\\heiti ${rec.subject}}\\end{center}`,
+    `{\\heiti 注意事项}：本试卷共 ${rec.exam.questions.length} 题，满分 ${rec.exam.total_score} 分，考试用时 ${rec.exam.duration_minutes} 分钟。\\par\\medskip`,
+  ];
+  for (const sec of secs) {
+    if (sec.volumeLabel) {
+      lines.push(`\\begin{center}{\\heiti\\zihao{-4} ${sec.volumeLabel}}\\end{center}`);
+    }
+    lines.push(`\\noindent{\\heiti ${sec.heading}}\\par`);
+    lines.push('\\begin{enumerate}[resume]');
+    for (const { q } of sec.items) {
+      const scorePrefix = sec.kind === 'free' ? `（本小题满分 ${q.score} 分）` : '';
+      const blankSuffix = sec.kind === 'blank' && !q.stem.includes('___') ? ' \\underline{\\makebox[3.5em][c]{}}' : '';
+      lines.push(`  \\item ${scorePrefix}${q.stem}${blankSuffix}`);
+      if (q.options && q.options.length > 0) {
+        const cols = resolveGaokaoOptionCols(q.options);
+        lines.push(`  \\begin{tasks}(${cols})`);
+        for (const opt of q.options) {
+          lines.push(`    \\task ${opt.replace(/^[A-Fa-f][\.\、\)\s]+/, '')}`);
+        }
+        lines.push('  \\end{tasks}');
+      }
+      if (q.parts && q.parts.length > 0) {
+        for (let pi = 0; pi < q.parts.length; pi += 1) {
+          lines.push(`  \\par（${pi + 1}）${q.parts[pi].prompt}（${q.parts[pi].points}分）`);
+        }
+      }
+    }
+    lines.push('\\end{enumerate}');
+  }
+  lines.push('\\end{document}');
+  return lines.join('\n');
 }
 
 function formatExamForPpt(rec: ExamRecord): string {
@@ -1639,7 +1768,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
               onClick={() => streamAbortRef.current?.abort()}
               data-testid="btn-stop-exam"
             >
-              ⏹ 停止生成
+              <IconStopSquare size={12} /> 停止生成
             </button>
           ) : (
             <button
@@ -1880,6 +2009,24 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   >
                     打印试卷
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-surface btn-sm"
+                    onClick={() => {
+                      const tex = buildGaokaoTexSource(activeExam);
+                      const blob = new Blob([tex], { type: 'text/plain;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${(activeExam.exam.title || '标准高考试卷').replace(/[\\/:*?"<>|]/g, '_')}.tex`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      setToastMsg('已导出高考标准试卷排版源稿。');
+                    }}
+                    data-testid="btn-export-gaokao-source"
+                  >
+                    <IconDownloadBox size={13} /> 导出排版稿
+                  </button>
                   {!(viewMode === 'take' && !submissionResult) && (
                     <>
                       <button
@@ -1931,7 +2078,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                           }}
                           data-testid="btn-exam-to-lesson"
                         >
-                          📄 转讲评教案
+                          <IconLessonDoc size={13} /> 转讲评教案
                         </button>
                       )}
                     </>
@@ -1953,80 +2100,149 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   transition: 'opacity 180ms var(--ease-out-expo)',
                 }}
               >
-              {viewMode === 'student' && (
-                <article className="paper-folio-sheet" data-testid="exam-student-sheet">
-                  <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 10, letterSpacing: '0.08em' }}>
-                    — — — — 独立作答完成后再对照教师卷核对答案 — — — —
-                  </div>
-                  <div style={{ textAlign: 'center', borderBottom: '2px solid var(--ink-primary)', paddingBottom: 14, marginBottom: 18 }}>
-                    <h1 className="serif-heading" style={{ margin: '0 0 6px', fontSize: 24, fontWeight: 600 }}>
-                      {activeExam.exam.title}（学生卷）
-                    </h1>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 10 }}>
-                      {activeExam.subject} · {activeExam.grade_level} · 满分 {activeExam.exam.total_score} 分 · 建议用时 {activeExam.exam.duration_minutes} 分钟
-                    </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 14 }}>
-                      班级：_____________ &nbsp;&nbsp; 姓名：_____________ &nbsp;&nbsp; 学号：_____________
-                    </div>
+              {viewMode === 'student' && (() => {
+                const gaokaoSections = groupQuestionsIntoGaokaoSections(activeExam.exam.questions);
+                const spacedSubject =
+                  activeExam.subject.length <= 4
+                    ? activeExam.subject.split('').join('  ')
+                    : activeExam.subject;
+                return (
+                  <article className="hk-gaokao-sheet" data-testid="exam-student-sheet">
+                    <aside className="hk-gaokao-seal-spine" aria-hidden="true">
+                      <span>学校：__________ 班级：________ 姓名：________ 准考证号：____________</span>
+                      <span>— — 密 — — 封 — — 线 — — 内 — — 不 — — 要 — — 答 — — 题 — —</span>
+                    </aside>
 
-                    <div style={{ overflowX: 'auto' }}>
-                      <table className="data-table" style={{ maxWidth: 680, margin: '0 auto', fontSize: 12 }}>
-                        <thead>
-                          <tr>
-                            <th>题号</th>
-                            {activeExam.exam.questions.map((qq, qi) => (
-                              <th key={qi} className="mono-num">第{qi + 1}题 ({qq.score}分)</th>
-                            ))}
-                            <th className="mono-num">总分 ({activeExam.exam.total_score} 分)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr>
-                            <td style={{ fontWeight: 700 }}>得分</td>
-                            {activeExam.exam.questions.map((_, qi) => (
-                              <td key={qi} style={{ height: 28 }}></td>
-                            ))}
-                            <td></td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                    {activeExam.exam.questions.map((q, idx) => (
-                      <div key={q.id || idx} style={{ paddingBottom: 12 }}>
-                        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
-                          <span className="mono-num" style={{ color: 'var(--accent)', marginRight: 6 }}>
-                            {idx + 1}. [{q.type} · {q.score}分]
-                          </span>
-                          <MathText text={q.stem} />
-                        </div>
-                        {q.options && q.options.length > 0 ? (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(180px, 1fr))', gap: '6px 14px', paddingLeft: 18, fontSize: 13.5 }}>
-                            {q.options.map((o, oi) => (
-                              <MathText key={oi} text={o} />
-                            ))}
-                          </div>
-                        ) : q.parts && q.parts.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 18 }}>
-                            {q.parts.map((pt, pi) => (
-                              <div key={pi}>
-                                <div style={{ fontSize: 13.5 }}>
-                                  （{pi + 1}）<MathText text={pt.prompt} /> （{pt.points}分）
-                                </div>
-                                <div style={{ marginTop: 6, height: 52, borderBottom: '1px dashed var(--border-strong)', borderLeft: '2px solid var(--border-hairline)' }} />
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div style={{ marginTop: 10, height: 76, borderBottom: '1px dashed var(--border-strong)', borderLeft: '2px solid var(--border-hairline)', marginLeft: 16 }} />
-                        )}
+                    <div className="hk-gaokao-body">
+                      <div className="hk-gaokao-juemi-row">
+                        <span>绝密 ★ 启用前</span>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                          {activeExam.grade_level} · 标准考试原卷
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                </article>
-              )}
+
+                      <div style={{ textAlign: 'center', marginBottom: 10 }}>
+                        <div className="serif-heading" style={{ fontSize: 18.5, fontWeight: 600, letterSpacing: '0.03em' }}>
+                          {activeExam.exam.title}
+                        </div>
+                        <h1 style={{ margin: '4px 0 6px', fontSize: 26, fontWeight: 800, letterSpacing: '0.14em', color: 'var(--ink-primary)' }}>
+                          {spacedSubject}
+                        </h1>
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                          本试卷共 {activeExam.exam.questions.length} 题，满分 {activeExam.exam.total_score} 分。考试用时 {activeExam.exam.duration_minutes} 分钟。
+                        </div>
+                      </div>
+
+                      <div className="hk-gaokao-notice-box">
+                        <div style={{ fontWeight: 800, color: 'var(--ink-primary)', marginBottom: 2 }}>注意事项：</div>
+                        <div>1. 答卷前，考生务必将自己的姓名、班级和准考证号填写在密封线内及答题卡指定位置上。</div>
+                        <div>2. 回答选择题时，选出每小题答案后，用铅笔把答题卡上对应题目的答案标号涂黑；如需改动，用橡皮擦干净后，再选涂其他答案标号。回答非选择题时，将答案写在答题区域内。</div>
+                        <div>3. 考试结束后，将本试卷和答题卡一并交回。</div>
+                      </div>
+
+                      <div style={{ overflowX: 'auto', marginBottom: 14 }}>
+                        <table className="data-table" style={{ maxWidth: 680, margin: '0 auto', fontSize: 12 }}>
+                          <thead>
+                            <tr>
+                              <th>题号</th>
+                              {gaokaoSections.map((sec) => (
+                                <th key={sec.cnNum} className="mono-num">{sec.cnNum}（{sec.score}分）</th>
+                              ))}
+                              <th className="mono-num">总分（{activeExam.exam.total_score}分）</th>
+                              <th>核分人</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td style={{ fontWeight: 700 }}>得分</td>
+                              {gaokaoSections.map((sec) => (
+                                <td key={sec.cnNum} style={{ height: 26 }}></td>
+                              ))}
+                              <td></td>
+                              <td></td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {gaokaoSections.map((sec) => (
+                        <section key={sec.cnNum}>
+                          {sec.volumeLabel && <div className="hk-gaokao-volume-bar">{sec.volumeLabel}</div>}
+                          <div className="hk-gaokao-sec-head">{sec.heading}</div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                            {sec.items.map(({ globalIdx, q }) => {
+                              const optCols = q.options?.length ? resolveGaokaoOptionCols(q.options) : 1;
+                              return (
+                                <div key={q.id || globalIdx} style={{ paddingBottom: 8 }}>
+                                  <div style={{ fontSize: 14.5, lineHeight: 1.72, color: 'var(--ink-primary)' }}>
+                                    <strong className="mono-num" style={{ marginRight: 6 }}>{globalIdx + 1}.</strong>
+                                    {sec.kind === 'free' && (
+                                      <span style={{ color: 'var(--ink-secondary)', marginRight: 4 }}>
+                                        （本小题满分 {q.score} 分）
+                                      </span>
+                                    )}
+                                    <MathText inline text={q.stem} />
+                                    {sec.kind === 'blank' && !q.stem.includes('___') && (
+                                      <span
+                                        aria-label="填空作答横线"
+                                        style={{
+                                          display: 'inline-block',
+                                          minWidth: 88,
+                                          borderBottom: '1.4px solid var(--ink-primary)',
+                                          marginLeft: 6,
+                                          verticalAlign: 'baseline',
+                                        }}
+                                      >
+                                        &nbsp;
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {q.options && q.options.length > 0 ? (
+                                    <div
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: `repeat(${optCols}, minmax(0, 1fr))`,
+                                        gap: '6px 16px',
+                                        paddingLeft: 20,
+                                        marginTop: 6,
+                                        fontSize: 14,
+                                      }}
+                                    >
+                                      {q.options.map((o, oi) => (
+                                        <MathText key={oi} text={o} />
+                                      ))}
+                                    </div>
+                                  ) : q.parts && q.parts.length > 0 ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 20, marginTop: 6 }}>
+                                      {q.parts.map((pt, pi) => (
+                                        <div key={pi}>
+                                          <div style={{ fontSize: 14, lineHeight: 1.65 }}>
+                                            （{pi + 1}）<MathText inline text={pt.prompt} /> （{pt.points}分）
+                                          </div>
+                                          {sec.kind === 'free' && (
+                                            <div style={{ marginTop: 6, height: 56, borderBottom: '1px dashed var(--border-strong)', borderLeft: '2px solid var(--border-hairline)' }} />
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : sec.kind === 'free' ? (
+                                    <div style={{ marginTop: 10, height: 84, borderBottom: '1px dashed var(--border-strong)', borderLeft: '2px solid var(--border-hairline)', marginLeft: 18 }} />
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      ))}
+
+                      <footer className="hk-gaokao-footer">
+                        {activeExam.subject}试题 &nbsp; 第 1 页（共 1 页）
+                      </footer>
+                    </div>
+                  </article>
+                );
+              })()}
 
               {viewMode === 'take' && (
                 <article className="paper-folio-sheet" data-testid="exam-take-sheet">
@@ -2209,7 +2425,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                 className="btn btn-danger-soft btn-sm"
                                 onClick={() => examLoopAbortRef.current?.abort()}
                               >
-                                ⏹ 停止
+                                <IconStopSquare size={11} /> 停止
                               </button>
                             )}
                           </div>
@@ -2649,7 +2865,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                       }}
                                       data-testid={`take-q${idx}-ask-tutor`}
                                     >
-                                      🔍 分步答疑精讲 →
+                                      <IconSearchGlass size={12} /> 分步答疑精讲 →
                                     </button>
                                   )}
                                 </div>
@@ -2663,199 +2879,259 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                 </article>
               )}
 
-              {viewMode === 'teacher' && (
-                <article className="paper-folio-sheet" data-testid="exam-teacher-sheet">
-                  <div style={{ paddingBottom: 14, borderBottom: '2px solid var(--ink-primary)', marginBottom: 18 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                      <h1 className="serif-heading" style={{ margin: 0, fontSize: 20 }}>
-                        {activeExam.exam.title}（教师解析卷）
-                      </h1>
-                      <span className="stamp-badge stamp-accent mono-num">
-                        {activeExam.exam.total_score} 分 · {activeExam.exam.duration_minutes} 分钟
-                      </span>
-                    </div>
-                  </div>
+              {viewMode === 'teacher' && (() => {
+                const gaokaoSections = groupQuestionsIntoGaokaoSections(activeExam.exam.questions);
+                const spacedSubject =
+                  activeExam.subject.length <= 4
+                    ? activeExam.subject.split('').join('  ')
+                    : activeExam.subject;
+                return (
+                  <article className="hk-gaokao-sheet" data-testid="exam-teacher-sheet">
+                    <aside className="hk-gaokao-seal-spine" aria-hidden="true">
+                      <span>命题与评分标准核验卷 · {activeExam.grade_level}</span>
+                      <span>— — 密 — 封 — 线 · 参 考 答 案 与 采 分 点 细 则 — —</span>
+                    </aside>
 
-                  <div style={{ marginBottom: 20 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 14, marginBottom: 8, color: 'var(--accent)' }}>
-                      <IconExamPaper size={15} color="var(--accent)" /> 一、试题结构与答案核对表
-                    </div>
-                    <div style={{ overflowX: 'auto' }}>
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>题号</th>
-                            <th>题型</th>
-                            <th>知识点</th>
-                            <th>难度 / 分值</th>
-                            <th>状态</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {activeExam.exam.questions.map((q, idx) => (
-                            <tr key={q.id || idx}>
-                              <td className="mono-num" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>第 {idx + 1} 题</td>
-                              <td>{q.type}</td>
-                              <td>{q.knowledge_point}</td>
-                              <td className="mono-num">{q.difficulty} · {q.score}分</td>
-                              <td>
-                                {q.verification?.status === 'verified' ? (
-                                  <span className="stamp-badge stamp-verified"><IconShieldLock size={12} /> {cleanUserFacingText(q.verification.badge)}</span>
-                                ) : (
-                                  <span className="stamp-badge stamp-warn"><IconAlertWarn size={12} /> {cleanUserFacingText(q.verification?.badge || '建议复核')}</span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                    <div className="hk-gaokao-body">
+                      <div className="hk-gaokao-juemi-row">
+                        <span>绝密 ★ 启用前</span>
+                        <span className="stamp-badge stamp-accent mono-num">
+                          教师解析与评分细则卷 · {activeExam.exam.total_score} 分 / {activeExam.exam.duration_minutes} 分钟
+                        </span>
+                      </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    {activeExam.exam.questions.map((q, idx) => (
-                      <div key={q.id || idx} style={{ paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
-                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <span className="stamp-badge stamp-accent mono-num">第 {idx + 1} 题 · {q.type} · {q.score}分</span>
-                            <span className="stamp-badge stamp-neutral">{q.knowledge_point}</span>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <CopyActionBtn
-                              compact
-                              label="复制本题"
-                              className="btn btn-surface btn-sm"
-                              getText={() =>
-                                [
-                                  `${idx + 1}. [${q.type} · ${q.score}分 · ${q.knowledge_point}] ${q.stem}`,
-                                  ...(q.options?.length ? [`选项：${q.options.join('  ')}`] : []),
-                                  ...(q.parts?.length
-                                    ? q.parts.map((pt, pi) => `(${pi + 1}) ${pt.prompt}（${pt.points}分）\n答案：${pt.answer}\n解析：${pt.explanation}`)
-                                    : [`参考答案：${q.answer}`, `解析：${q.analysis}`]),
-                                ].join('\n')
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-surface btn-sm"
-                              onClick={() => setReplaceTargetIdx(replaceTargetIdx === idx ? null : idx)}
-                            >
-                              <IconRefreshSwap size={13} /> 换一题
-                            </button>
-                          </div>
+                      <div style={{ textAlign: 'center', paddingBottom: 14, borderBottom: '2px solid var(--ink-primary)', marginBottom: 16 }}>
+                        <div className="serif-heading" style={{ fontSize: 18, fontWeight: 600 }}>
+                          {activeExam.exam.title}
                         </div>
+                        <h1 style={{ margin: '4px 0 4px', fontSize: 25, fontWeight: 800, letterSpacing: '0.14em', color: 'var(--ink-primary)' }}>
+                          {spacedSubject}（参考答案与评分标准）
+                        </h1>
+                      </div>
 
-                        {replaceTargetIdx === idx && (
-                          <div className="hk-stage-swap" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid={`exam-replace-presets-${idx}`}>
-                              {EXAM_REPLACE_PRESETS.map((pr) => (
-                                <button
-                                  key={pr}
-                                  type="button"
-                                  className={`preset-chip ${replaceInstruction === pr ? 'active' : ''}`}
-                                  onClick={() => setReplaceInstruction(pr)}
-                                >
-                                  {pr}
-                                </button>
+                      <div style={{ marginBottom: 18 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13.5, marginBottom: 8, color: 'var(--accent)' }}>
+                          <IconExamPaper size={15} color="var(--accent)" /> 双向细目与核验矩阵
+                        </div>
+                        <div style={{ overflowX: 'auto' }}>
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>题号</th>
+                                <th>题型</th>
+                                <th>知识点</th>
+                                <th>难度 / 分值</th>
+                                <th>状态</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {activeExam.exam.questions.map((q, idx) => (
+                                <tr key={q.id || idx}>
+                                  <td className="mono-num" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>第 {idx + 1} 题</td>
+                                  <td>{q.type}</td>
+                                  <td>{q.knowledge_point}</td>
+                                  <td className="mono-num">{q.difficulty} · {q.score}分</td>
+                                  <td>
+                                    {q.verification?.status === 'verified' ? (
+                                      <span className="stamp-badge stamp-verified"><IconShieldLock size={12} /> {cleanUserFacingText(q.verification.badge)}</span>
+                                    ) : (
+                                      <span className="stamp-badge stamp-warn"><IconAlertWarn size={12} /> {cleanUserFacingText(q.verification?.badge || '建议复核')}</span>
+                                    )}
+                                  </td>
+                                </tr>
                               ))}
-                            </div>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <div className="hk-input-clear-wrap" style={{ flex: 1 }}>
-                                <input
-                                  className="input"
-                                  autoFocus
-                                  value={replaceInstruction}
-                                  onChange={(e) => setReplaceInstruction(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.nativeEvent.isComposing) return;
-                                    if (e.key === 'Escape') {
-                                      e.stopPropagation();
-                                      setReplaceTargetIdx(null);
-                                    } else if (e.key === 'Enter' && replacingIdx !== idx && replaceInstruction.trim()) {
-                                      e.preventDefault();
-                                      void handleReplaceQuestion(idx);
-                                    }
-                                  }}
-                                  placeholder="输入换题方向…"
-                                />
-                                {replaceInstruction && (
-                                  <button
-                                    type="button"
-                                    className="hk-input-clear-btn"
-                                    aria-label="清空换题要求"
-                                    onClick={() => setReplaceInstruction('')}
-                                  >
-                                    ×
-                                  </button>
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                disabled={replacingIdx === idx || !replaceInstruction.trim()}
-                                onClick={() => handleReplaceQuestion(idx)}
-                              >
-                                {replacingIdx === idx ? '更换中…' : '确认换题'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => setReplaceTargetIdx(null)}
-                              >
-                                取消
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>
-                          <MathText text={q.stem} />
-                        </div>
-                        {q.options && q.options.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 8 }}>
-                            {q.options.map((o, oi) => (
-                              <MathText key={oi} text={o} />
-                            ))}
-                          </div>
-                        )}
-
-                        {q.parts && q.parts.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
-                            {q.parts.map((pt, pi) => (
-                              <div key={pi} style={{ padding: '7px 10px', background: 'var(--bg-subtle)', borderLeft: '2px solid var(--accent)', fontSize: 13 }}>
-                                <div style={{ fontWeight: 600, marginBottom: 3 }}>
-                                  （{pi + 1}）<MathText text={pt.prompt} /> （{pt.points}分）
-                                </div>
-                                <div style={{ color: 'var(--success)' }}>
-                                  <strong>答案：</strong><MathText text={pt.answer} />
-                                </div>
-                                <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>
-                                  <strong>解析：</strong><MathText text={pt.explanation} />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <>
-                            <div className="callout-verified" style={{ fontSize: 13, marginBottom: 8 }}>
-                              <strong>【参考答案】</strong>
-                              <MathText text={q.answer} />
-                            </div>
-                            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.65 }}>
-                              <strong>【解析】</strong>
-                              <MathText text={q.analysis} />
-                            </div>
-                          </>
-                        )}
-
-                        <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-                          说明：<MathText text={q.intent} />
+                            </tbody>
+                          </table>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </article>
-              )}
+
+                      {gaokaoSections.map((sec) => (
+                        <section key={sec.cnNum}>
+                          {sec.volumeLabel && <div className="hk-gaokao-volume-bar">{sec.volumeLabel}</div>}
+                          <div className="hk-gaokao-sec-head">{sec.heading}</div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                            {sec.items.map(({ globalIdx: idx, q }) => {
+                              const optCols = q.options?.length ? resolveGaokaoOptionCols(q.options) : 1;
+                              return (
+                                <div key={q.id || idx} style={{ paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                                      <span className="stamp-badge stamp-accent mono-num">第 {idx + 1} 题 · {q.type} · {q.score}分</span>
+                                      <span className="stamp-badge stamp-neutral">{q.knowledge_point}</span>
+                                    </div>
+                                    <div className="no-print" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                      <CopyActionBtn
+                                        compact
+                                        label="复制本题"
+                                        className="btn btn-surface btn-sm"
+                                        getText={() =>
+                                          [
+                                            `${idx + 1}. [${q.type} · ${q.score}分 · ${q.knowledge_point}] ${q.stem}`,
+                                            ...(q.options?.length ? [`选项：${q.options.join('  ')}`] : []),
+                                            ...(q.parts?.length
+                                              ? q.parts.map((pt, pi) => `(${pi + 1}) ${pt.prompt}（${pt.points}分）\n答案：${pt.answer}\n解析：${pt.explanation}`)
+                                              : [`参考答案：${q.answer}`, `解析：${q.analysis}`]),
+                                          ].join('\n')
+                                        }
+                                      />
+                                      <button
+                                        type="button"
+                                        className="btn btn-surface btn-sm"
+                                        onClick={() => setReplaceTargetIdx(replaceTargetIdx === idx ? null : idx)}
+                                      >
+                                        <IconRefreshSwap size={13} /> 换一题
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {replaceTargetIdx === idx && (
+                                    <div className="hk-stage-swap no-print" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid={`exam-replace-presets-${idx}`}>
+                                        {EXAM_REPLACE_PRESETS.map((pr) => (
+                                          <button
+                                            key={pr}
+                                            type="button"
+                                            className={`preset-chip ${replaceInstruction === pr ? 'active' : ''}`}
+                                            onClick={() => setReplaceInstruction(pr)}
+                                          >
+                                            {pr}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <div style={{ display: 'flex', gap: 6 }}>
+                                        <div className="hk-input-clear-wrap" style={{ flex: 1 }}>
+                                          <input
+                                            className="input"
+                                            autoFocus
+                                            value={replaceInstruction}
+                                            onChange={(e) => setReplaceInstruction(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.nativeEvent.isComposing) return;
+                                              if (e.key === 'Escape') {
+                                                e.stopPropagation();
+                                                setReplaceTargetIdx(null);
+                                              } else if (e.key === 'Enter' && replacingIdx !== idx && replaceInstruction.trim()) {
+                                                e.preventDefault();
+                                                void handleReplaceQuestion(idx);
+                                              }
+                                            }}
+                                            placeholder="输入换题方向…"
+                                          />
+                                          {replaceInstruction && (
+                                            <button
+                                              type="button"
+                                              className="hk-input-clear-btn"
+                                              aria-label="清空换题要求"
+                                              onClick={() => setReplaceInstruction('')}
+                                            >
+                                              ×
+                                            </button>
+                                          )}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          className="btn btn-primary btn-sm"
+                                          disabled={replacingIdx === idx || !replaceInstruction.trim()}
+                                          onClick={() => handleReplaceQuestion(idx)}
+                                        >
+                                          {replacingIdx === idx ? '更换中…' : '确认换题'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          onClick={() => setReplaceTargetIdx(null)}
+                                        >
+                                          取消
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div style={{ fontSize: 14.5, fontWeight: 600, lineHeight: 1.7, marginBottom: 6 }}>
+                                    <span className="mono-num" style={{ marginRight: 6 }}>{idx + 1}.</span>
+                                    {sec.kind === 'free' && (
+                                      <span style={{ fontWeight: 500, color: 'var(--ink-secondary)', marginRight: 4 }}>
+                                        （本小题满分 {q.score} 分）
+                                      </span>
+                                    )}
+                                    <MathText inline text={q.stem} />
+                                  </div>
+
+                                  {q.options && q.options.length > 0 && (
+                                    <div
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: `repeat(${optCols}, minmax(0, 1fr))`,
+                                        gap: '6px 16px',
+                                        paddingLeft: 18,
+                                        fontSize: 13.5,
+                                        color: 'var(--ink-secondary)',
+                                        marginBottom: 8,
+                                      }}
+                                    >
+                                      {q.options.map((o, oi) => (
+                                        <MathText key={oi} text={o} />
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <div className="hk-gaokao-sol-box">
+                                    {q.parts && q.parts.length > 0 ? (
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                        {q.parts.map((pt, pi) => (
+                                          <div key={pi}>
+                                            <div style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>
+                                              （{pi + 1}）<MathText inline text={pt.prompt} />
+                                            </div>
+                                            <div style={{ color: 'var(--success)', marginTop: 2 }}>
+                                              <strong>【答案】</strong><MathText inline text={pt.answer} />
+                                            </div>
+                                            <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>
+                                              <strong>【解】</strong><MathText inline text={pt.explanation} />
+                                            </div>
+                                            <div className="hk-gaokao-defen">
+                                              <span className="hk-gaokao-defen-dots" />
+                                              <span className="mono-num">（{pt.points} 分）</span>
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <div style={{ color: 'var(--success)', marginBottom: 4 }}>
+                                          <strong style={{ color: 'var(--seal)' }}>【答案】</strong>
+                                          <MathText inline text={q.answer} />
+                                        </div>
+                                        <div style={{ color: 'var(--ink-secondary)' }}>
+                                          <strong style={{ color: 'var(--seal)' }}>【解】</strong>
+                                          <MathText inline text={q.analysis} />
+                                        </div>
+                                        <div className="hk-gaokao-defen">
+                                          <span className="hk-gaokao-defen-dots" />
+                                          <span className="mono-num">（{q.score} 分） ◇</span>
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 6 }}>
+                                    命题说明：<MathText inline text={q.intent} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      ))}
+
+                      <footer className="hk-gaokao-footer">
+                        {activeExam.subject}参考答案与评分细则 &nbsp; 第 1 页（共 1 页）
+                      </footer>
+                    </div>
+                  </article>
+                );
+              })()}
 
               {viewMode === 'edit' && (
                 <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="exam-edit-panel">

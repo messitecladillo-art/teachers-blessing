@@ -193,6 +193,7 @@ async def generate_ppt_stream(req: PptGenerateReq) -> StreamingResponse:
                 title=deck_title,
                 slides=slides,
                 theme_id=eff_theme_id,
+                subject=req.subject,
                 transition=req.transition,
             )
 
@@ -281,6 +282,7 @@ async def switch_deck_theme(deck_id: str, req: ThemeSwitchReq) -> dict[str, Any]
         title=deck["title"],
         slides=clean_slides,
         theme_id=eff_theme_id,
+        subject=deck.get("subject", ""),
     )
     edit_count = int(deck.get("edit_count", 0)) + 1
     art = upsert_artifact(
@@ -516,6 +518,77 @@ async def regenerate_single_slide(deck_id: str, slide_number: int, req: SlideReg
     return {"ok": True, "slides": compiled["slides"], "pptx_audit": compiled["pptx_audit"], "artifact": art}
 
 
+@router.post("/decks/{deck_id}/slides/{slide_number}/reillustrate")
+async def reillustrate_single_slide(deck_id: str, slide_number: int) -> dict[str, Any]:
+    """Switch or regenerate the AI editorial illustration for one slide while preserving all edited text."""
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM ppt_decks WHERE id = ?", (deck_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="课件不存在")
+        deck = _row_to_deck(row)
+
+    slides = deck["slides"]
+    idx = slide_number - 1
+    if idx < 0 or idx >= len(slides):
+        raise HTTPException(status_code=400, detail="幻灯片页码越界")
+
+    target = dict(slides[idx])
+    target.pop("svg_code", None)
+    target.pop("editable_texts", None)
+    target.pop("art_plate_id", None)
+    target["art_variant"] = int(target.get("art_variant") or 0) + 1
+    target["use_live_ai_gen"] = True
+    slides[idx] = target
+
+    compiled = compile_ppt_project(
+        deck_id=deck_id,
+        title=deck["title"],
+        slides=slides,
+        theme_id=deck["theme_id"],
+        subject=deck.get("subject", ""),
+    )
+    edit_count = int(deck.get("edit_count", 0)) + 1
+    art = upsert_artifact(
+        deck.get("pptx_artifact_id") or None,
+        title=f"演示课件：{deck['title']}",
+        category="pptx",
+        module="ppt",
+        filename=compiled["pptx_filename"],
+        file_path=compiled["pptx_path"],
+        mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        size_bytes=compiled["size_bytes"],
+        verified_status="verified",
+        revision_count=edit_count,
+        meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
+    )
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE ppt_decks SET slides_json = ?, quality_report_json = ?, pptx_audit_json = ?, pptx_artifact_id = ?, edit_count = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                json.dumps(compiled["slides"], ensure_ascii=False),
+                json.dumps(compiled["quality_report"], ensure_ascii=False),
+                json.dumps(compiled["pptx_audit"], ensure_ascii=False),
+                art["id"],
+                edit_count,
+                time.time(),
+                deck_id,
+            ),
+        )
+    new_label = str(compiled["slides"][idx].get("art_label") or "知学艺术配图")
+    log_telemetry("ppt", "reillustrate_slide", verified_ok=True, human_edited=True)
+    return {
+        "ok": True,
+        "slides": compiled["slides"],
+        "art_label": new_label,
+        "pptx_audit": compiled["pptx_audit"],
+        "artifact": art,
+        "edit_count": edit_count,
+    }
+
+
 @router.put("/decks/{deck_id}/structure")
 async def update_deck_structure(deck_id: str, req: DeckStructureReq) -> dict[str, Any]:
     """Reorder, duplicate, or remove slides (keeping 2..20 slides), re-number 1..N, and recompile SVG & .pptx."""
@@ -532,7 +605,7 @@ async def update_deck_structure(deck_id: str, req: DeckStructureReq) -> dict[str
     for raw_sl in req.slides:
         sl = dict(raw_sl)
         custom_svg = str(sl.get("svg_code") or "")
-        is_custom_figure = bool(sl.get("custom_visual")) or "<image" in custom_svg
+        is_custom_figure = bool(sl.get("custom_visual")) or ("<image" in custom_svg and 'id="img_s' not in custom_svg)
         if not is_custom_figure:
             sl.pop("svg_code", None)
             sl.pop("editable_texts", None)

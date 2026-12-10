@@ -25,10 +25,14 @@ import {
   IconCloseX,
   IconDownloadBox,
   IconEditPen,
+  IconExamPaper,
+  IconLessonDoc,
   IconPaletteSwatch,
   IconShieldLock,
   IconSlideDeck,
+  IconSpeakerPlay,
   IconStageExpand,
+  IconStopSquare,
   IconUploadCloud,
   IconVerifyCheck,
   IconVoiceWave,
@@ -70,10 +74,10 @@ function formatDeckForLesson(deck: PptDeck): string {
 }
 
 const PPT_PRESETS = [
-  { label: '高二数学·导数几何意义', domainId: 'math', branch: '初等与高中数学', subject: '高中数学', grade: '高二年级', title: '导数的几何意义与切线求解策略' },
-  { label: '概率论·全概率与贝叶斯', domainId: 'math', branch: '概率论与数理统计', subject: '概率论', grade: '大学数学', title: '全概率公式与贝叶斯逆概率思维' },
-  { label: '高中物理·动量守恒定律', domainId: 'physics', branch: '经典力学与运动学', subject: '高中物理', grade: '高二年级', title: '动量守恒定律实验验证与碰撞模型' },
-  { label: '跨学科项目·传染病增长防控', domainId: 'interdisciplinary', branch: '数学×生态×公卫（动力学建模）', subject: '跨学科项目式学习', grade: '高中/大学通识', title: '受限增长动力学与公共卫生干预阈值' },
+  { label: '高二数学·导数几何意义', domainId: 'math', branch: '初等与高中数学', subject: '高中数学', grade: '高二年级', title: '导数的几何意义与切线求解策略', themeId: 'porcelain_daylight' },
+  { label: '数智交叉·凸函数与梯度下降', domainId: 'cs_ai', branch: '机器学习与优化基础', subject: '人工智能数学基础', grade: '本科/研究生', title: '凸损失地形、梯度下降与矩阵奇异值分解', themeId: 'math_for_ai' },
+  { label: '随机过程·马尔可夫链与布朗运动', domainId: 'math', branch: '概率论与数理统计', subject: '应用概率与随机过程', grade: '大学数学', title: '条件期望、马尔可夫转移与布朗运动导引', themeId: 'azure_scholar' },
+  { label: '跨学科项目·传染病增长防控', domainId: 'interdisciplinary', branch: '数学×生态×公卫（动力学建模）', subject: '跨学科项目式学习', grade: '高中/大学通识', title: '受限增长动力学与公共卫生干预阈值', themeId: 'emerald_chalkboard' },
 ];
 
 const PPT_REGEN_PRESETS = [
@@ -83,7 +87,7 @@ const PPT_REGEN_PRESETS = [
   '强化易错反例警示',
 ];
 
-const EDITORIAL_THEME_IDS = new Set(['porcelain_daylight', 'emerald_chalkboard', 'warm_academy']);
+const EDITORIAL_THEME_IDS = new Set(['porcelain_daylight', 'math_for_ai', 'emerald_chalkboard', 'warm_academy']);
 
 const ELEMENT_ROLE_ZH: Record<string, string> = {
   title: '主标题',
@@ -163,6 +167,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [switchingTheme, setSwitchingTheme] = useState(false);
   const [regenInstruction, setRegenInstruction] = useState('强化典型例题易错提醒，并用直观比喻精简投影文字');
   const [regenerating, setRegenerating] = useState(false);
+  const [reillustrating, setReillustrating] = useState(false);
 
   // TTS & Presenter view
   const [selectedVoice, setSelectedVoice] = useState('zh-CN-XiaoxiaoNeural');
@@ -790,6 +795,51 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
     }
   };
 
+  const handleReillustrateSlide = async () => {
+    if (!activeDeck || !currentSlide || reillustrating || savingSlide) return;
+    if (isSlideDirty) {
+      const saved = await handleSaveInlineEdit();
+      if (!saved) return;
+    }
+    setReillustrating(true);
+    setToastMsg('');
+    setErrorMsg('');
+    try {
+      const res = await apiJson<{ slides: PptDeck['slides']; art_label?: string; pptx_audit: PptDeck['pptx_audit']; edit_count?: number }>(
+        `/api/ppt/decks/${activeDeck.id}/slides/${currentSlide.slide_number}/reillustrate`,
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      setActiveDeck((prev) =>
+        prev
+          ? {
+              ...prev,
+              slides: res.slides,
+              pptx_audit: res.pptx_audit,
+              edit_count: res.edit_count ?? prev.edit_count + 1,
+            }
+          : prev
+      );
+      setDecks((prev) =>
+        prev.map((d) =>
+          d.id === activeDeck.id
+            ? {
+                ...d,
+                slides: res.slides,
+                pptx_audit: res.pptx_audit,
+                edit_count: res.edit_count ?? d.edit_count + 1,
+              }
+            : d
+        )
+      );
+      setToastMsg(`第 ${currentSlide.slide_number} 页已更换视觉艺术配图（${res.art_label || '知学艺术画幅'}）。`);
+      onArtifactsChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '切换配图失败');
+    } finally {
+      setReillustrating(false);
+    }
+  };
+
   const handleDeckStructureChange = async (
     nextSlides: PptDeck['slides'],
     nextIdx: number,
@@ -938,6 +988,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     setSubject(p.subject);
                     setGradeLevel(p.grade);
                     setTitle(p.title);
+                    if (p.themeId) setSelectedTheme(p.themeId);
                   }}
                 >
                   {p.label}
@@ -976,6 +1027,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               setBranch(next.branch);
               setSubject(next.subject);
               setGradeLevel(next.gradeLevel);
+              if (next.domainId === 'cs_ai') {
+                setSelectedTheme('math_for_ai');
+              }
             }}
           />
 
@@ -1174,7 +1228,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               onClick={() => streamAbortRef.current?.abort()}
               data-testid="btn-stop-ppt"
             >
-              ⏹ 停止生成
+              <IconStopSquare size={12} /> 停止生成
             </button>
           ) : (
             <button
@@ -1248,8 +1302,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4, fontSize: 12, color: 'var(--ink-muted)' }}>
                       <span className="stamp-badge stamp-verified">
-                        <IconShieldLock size={12} /> 版式已核对
+                        <IconShieldLock size={12} /> 艺术图文精排已核对
                       </span>
+                      {currentSlide.art_label && (
+                        <span className="stamp-badge stamp-accent">
+                          <IconPaletteSwatch size={12} /> {currentSlide.art_label}
+                        </span>
+                      )}
                       <span className="mono-num">
                         共 {activeDeck.slides.length} 页 · 点击画布文字可直接修改
                       </span>
@@ -1308,7 +1367,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         }}
                         data-testid="btn-ppt-to-lesson"
                       >
-                        📄 同步教案
+                        <IconLessonDoc size={13} /> 同步教案
                       </button>
                     )}
                     {onCreateQuizFromDeck && (
@@ -1346,7 +1405,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         }}
                         data-testid="btn-ppt-to-exam"
                       >
-                        {creatingDeckQuiz ? '组卷中…' : '📝 出随堂卷'}
+                        {creatingDeckQuiz ? '组卷中…' : <><IconExamPaper size={13} /> 出随堂卷</>}
                       </button>
                     )}
                     {downloadPptxUrl && (
@@ -1530,6 +1589,17 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       )}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={reillustrating || structuringSlide || savingSlide}
+                        title="为当前页智能切换或重新生成主题艺术配图"
+                        onClick={() => void handleReillustrateSlide()}
+                        data-testid="btn-ppt-reillustrate"
+                      >
+                        <IconWandRefine size={13} color="var(--accent)" />
+                        {reillustrating ? '生成配图中…' : '切换本页配图'}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-surface btn-sm"
@@ -1845,7 +1915,11 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         onClick={handleBrowserSpeak}
                         data-testid="btn-browser-tts-preview"
                       >
-                        {isPptSpeaking ? '⏹ 停止朗读' : '🔊 本页拟人试听'}
+                        {isPptSpeaking ? (
+                          <><IconStopSquare size={12} /> 停止朗读</>
+                        ) : (
+                          <><IconSpeakerPlay size={13} /> 本页拟人试听</>
+                        )}
                       </button>
                       <CopyActionBtn
                         compact
@@ -2182,9 +2256,16 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                           padding: '1px 8px',
                           fontSize: 11,
                           cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
                         }}
                       >
-                        {isPptSpeaking ? '⏹ 停止' : '🔊 拟人领读'}
+                        {isPptSpeaking ? (
+                          <><IconStopSquare size={10} /> 停止</>
+                        ) : (
+                          <><IconSpeakerPlay size={11} /> 拟人领读</>
+                        )}
                       </button>
                     </div>
                   </div>

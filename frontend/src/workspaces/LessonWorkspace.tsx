@@ -13,10 +13,14 @@ import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import {
   IconDownloadBox,
   IconEditPen,
+  IconExamPaper,
   IconLessonDoc,
   IconPaperView,
   IconSaveDisc,
+  IconSearchGlass,
   IconSlideDeck,
+  IconSpeakerPlay,
+  IconStopSquare,
   IconUploadCloud,
   IconVerifyCheck,
   IconWandRefine,
@@ -79,9 +83,10 @@ function formatLessonForPpt(draft: LessonContent, domainId: string, branch: stri
 }
 
 const LESSON_PRESETS = [
-  { label: '导数的几何意义 (15min微格)', subject: '高中数学', grade: '高二年级', topic: '导数的几何意义与切线方程', ltype: '师范生微格试讲 (15分钟)' },
-  { label: '等差数列前n项和 (45min新授)', subject: '高中数学', grade: '高二年级', topic: '等差数列的前n项和公式推导与应用', ltype: '45分钟新授课' },
-  { label: '牛顿第二定律探究实验', subject: '高中物理', grade: '高一年级', topic: '探究加速度与力、质量的关系', ltype: '实验探究课' },
+  { label: '导数的几何意义 (15min微格)', domainId: 'math', branch: '初等与高中数学', subject: '高中数学', grade: '高二年级', topic: '导数的几何意义与切线方程', ltype: '师范生微格试讲 (15分钟)' },
+  { label: '数智交叉·凸函数与梯度下降', domainId: 'cs_ai', branch: '机器学习与优化基础', subject: '人工智能数学基础', grade: '大学本科/研究生', topic: '凸损失函数地形、梯度下降与非凸鞍点辨析', ltype: '数智交叉专题课 (45分钟)' },
+  { label: '随机过程·马尔可夫链与布朗运动', domainId: 'math', branch: '概率论与数理统计', subject: '应用概率与随机过程', grade: '大学本科/研究生', topic: '条件期望信息流、马尔可夫转移与布朗运动直观', ltype: '45分钟新授课' },
+  { label: '牛顿第二定律探究实验', domainId: 'physics', branch: '经典力学与运动学', subject: '高中物理', grade: '高一年级', topic: '探究加速度与力、质量的关系', ltype: '实验探究课' },
 ];
 
 export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
@@ -572,6 +577,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                   className="preset-chip"
                   onClick={() => {
                     userTouchedFormRef.current = true;
+                    setDomainId(p.domainId);
+                    setBranch(p.branch);
                     setSubject(p.subject);
                     setGradeLevel(p.grade);
                     setTopic(p.topic);
@@ -604,6 +611,8 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                 if (pr && isStillPreset) setTopic(pr.topicTitle);
                 if (next.domainId === 'interdisciplinary') {
                   setLessonType('跨学科项目式学习 (45分钟)');
+                } else if (next.domainId === 'cs_ai') {
+                  setLessonType('数智交叉专题课 (45分钟)');
                 }
               }}
             />
@@ -639,6 +648,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               }}
             >
               <option value="师范生微格试讲 (15分钟)">师范生微格试讲 (15分钟)</option>
+              <option value="数智交叉专题课 (45分钟)">数智交叉专题课（数学 × 智能科学）</option>
               <option value="跨学科项目式学习 (45分钟)">跨学科项目式学习 (45分钟)</option>
               <option value="新课标大单元教学设计">新课标大单元教学设计</option>
               <option value="45分钟新授课">45分钟新授课</option>
@@ -646,6 +656,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               <option value="实验探究课">实验探究课</option>
               {![
                 '师范生微格试讲 (15分钟)',
+                '数智交叉专题课 (45分钟)',
                 '跨学科项目式学习 (45分钟)',
                 '新课标大单元教学设计',
                 '45分钟新授课',
@@ -851,7 +862,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               onClick={() => streamAbortRef.current?.abort()}
               data-testid="btn-stop-lesson"
             >
-              ⏹ 停止生成
+              <IconStopSquare size={12} /> 停止生成
             </button>
           ) : (
             <button
@@ -1033,22 +1044,47 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
               >
               {viewMode === 'paper' ? (
                 <article className="paper-folio-sheet" data-testid="lesson-paper-sheet">
-                  {/* Formal Paper Header */}
-                  <div style={{ textAlign: 'center', paddingBottom: 16, borderBottom: '2px solid var(--ink-primary)', marginBottom: 20 }}>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 6, letterSpacing: '0.06em' }}>
-                      教学设计方案
-                    </div>
-                    <h1 className="serif-heading" style={{ margin: '0 0 8px', fontSize: 24, fontWeight: 600 }}>
-                      <MathText inline text={draft.title} />
-                    </h1>
-                    <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                      <span>学科：{draft.subject}</span>
-                      <span>学段：{draft.grade_level}</span>
-                      <span>课型：{draft.lesson_type}</span>
-                      <span>时长：{draft.duration}</span>
-                      <span className="stamp-badge stamp-neutral mono-num">修订 {activeLesson.edit_count} 次</span>
-                    </div>
-                  </div>
+                  {/* Formal Paper Header (auto-adopts Math-for-AI crimson rule chapter aesthetic for AI/Math interdisciplinary topics) */}
+                  {(() => {
+                    const isMathForAiStyle =
+                      domainId === 'cs_ai' ||
+                      /数智交叉|人工智能|机器学习|信息论|凸函数|梯度|矩阵分解|随机过程/.test(
+                        `${draft.subject} ${draft.lesson_type} ${draft.title}`
+                      );
+                    return isMathForAiStyle ? (
+                      <div style={{ paddingBottom: 16, marginBottom: 22 }}>
+                        <div style={{ textAlign: 'right', fontSize: 11.5, fontWeight: 700, letterSpacing: '0.12em', color: 'var(--ink-muted)', marginBottom: 6 }}>
+                          数智交叉专题讲义 · {draft.subject}
+                        </div>
+                        <div style={{ height: 2.5, background: '#B3002D', borderRadius: 2, marginBottom: 14 }} />
+                        <h1 className="serif-heading" style={{ margin: '0 0 10px', fontSize: 25, fontWeight: 700, textAlign: 'right' }}>
+                          <MathText inline text={draft.title} />
+                        </h1>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                          <span>学段：{draft.grade_level}</span>
+                          <span>课型：{draft.lesson_type}</span>
+                          <span>时长：{draft.duration}</span>
+                          <span className="stamp-badge stamp-neutral mono-num">修订 {activeLesson.edit_count} 次</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ textAlign: 'center', paddingBottom: 16, borderBottom: '2px solid var(--ink-primary)', marginBottom: 20 }}>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 6, letterSpacing: '0.06em' }}>
+                          教学设计方案
+                        </div>
+                        <h1 className="serif-heading" style={{ margin: '0 0 8px', fontSize: 24, fontWeight: 600 }}>
+                          <MathText inline text={draft.title} />
+                        </h1>
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                          <span>学科：{draft.subject}</span>
+                          <span>学段：{draft.grade_level}</span>
+                          <span>课型：{draft.lesson_type}</span>
+                          <span>时长：{draft.duration}</span>
+                          <span className="stamp-badge stamp-neutral mono-num">修订 {activeLesson.edit_count} 次</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Section 1 */}
                   <section style={{ marginBottom: 20 }}>
@@ -1208,7 +1244,11 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                             }}
                             data-testid="btn-speak-blackboard"
                           >
-                            {isBbSpeaking ? '⏹ 停止领读' : '🔊 领读板书'}
+                            {isBbSpeaking ? (
+                              <><IconStopSquare size={12} /> 停止领读</>
+                            ) : (
+                              <><IconSpeakerPlay size={13} /> 领读板书</>
+                            )}
                           </button>
                         )}
                       </div>
@@ -1354,7 +1394,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                             }}
                             data-testid="lesson-exercises-to-exam-btn"
                           >
-                            {creatingLessonQuiz ? '组卷中…' : '📝 扩充为随堂测验卷'}
+                            {creatingLessonQuiz ? '组卷中…' : <><IconExamPaper size={12} /> 扩充为随堂测验卷</>}
                           </button>
                         </div>
                       </div>
@@ -1429,7 +1469,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                                     onClick={() => onVerifyExerciseInTutor(draft.subject, draft.grade_level, String(ex.question))}
                                     data-testid={`lesson-verify-ex-${i}`}
                                   >
-                                    🔍 答疑验算
+                                    <IconSearchGlass size={12} /> 答疑验算
                                   </button>
                                 )}
                               </div>

@@ -12,11 +12,13 @@ import {
   IconCloseX,
   IconDownloadBox,
   IconEditPen,
+  IconExamPaper,
   IconLessonDoc,
   IconMindMap,
   IconSaveDisc,
   IconSlideDeck,
   IconStageExpand,
+  IconStopSquare,
   IconUploadCloud,
   IconVerifyCheck,
 } from './EduIcons';
@@ -1011,7 +1013,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
                 onClick={() => void handleBridgeToTeach('exam')}
                 data-testid="btn-mindmap-to-exam"
               >
-                📝 转为测验
+                <IconExamPaper size={13} color="var(--accent)" />
+                <span>转为测验</span>
               </button>
             </>
           )}
@@ -1106,7 +1109,8 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
             onClick={handleStopGenerateMap}
             data-testid="btn-stop-mindmap"
           >
-            ⏹ 停止
+            <IconStopSquare size={12} />
+            <span>停止</span>
           </button>
         ) : (
           <button

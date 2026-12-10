@@ -463,54 +463,173 @@ def compile_lesson_docx(lesson: dict[str, Any], lesson_id: str) -> Path:
     return out_path
 
 
+_CN_NUMS = ["一", "二", "三", "四", "五", "六"]
+
+
+def _group_gaokao_sections(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Partition exam questions into authentic National Gaokao (GEEexam) Volume I & Volume II sections."""
+    choice_qs: list[tuple[int, dict[str, Any]]] = []
+    blank_qs: list[tuple[int, dict[str, Any]]] = []
+    free_qs: list[tuple[int, dict[str, Any]]] = []
+
+    for idx, q in enumerate(questions, start=1):
+        qtype = str(q.get("type", ""))
+        opts = q.get("options") or []
+        if opts or "选择" in qtype:
+            choice_qs.append((idx, q))
+        elif "填空" in qtype:
+            blank_qs.append((idx, q))
+        else:
+            free_qs.append((idx, q))
+
+    sections: list[dict[str, Any]] = []
+    sec_no = 0
+    if choice_qs:
+        sec_score = sum(int(q.get("score", 5)) for _, q in choice_qs)
+        cn = _CN_NUMS[sec_no]
+        sec_no += 1
+        sections.append(
+            {
+                "cn_num": cn,
+                "volume": "第Ⅰ卷（选择题）",
+                "short_title": f"{cn}、选择题",
+                "heading": f"{cn}、选择题：本题共 {len(choice_qs)} 小题，共 {sec_score} 分。在每小题给出的选项中，选出符合题目要求的一项。",
+                "score": sec_score,
+                "kind": "choice",
+                "items": choice_qs,
+            }
+        )
+    vol2_emitted = False
+    if blank_qs:
+        sec_score = sum(int(q.get("score", 5)) for _, q in blank_qs)
+        cn = _CN_NUMS[sec_no]
+        sec_no += 1
+        sections.append(
+            {
+                "cn_num": cn,
+                "volume": None if vol2_emitted else "第Ⅱ卷（非选择题）",
+                "short_title": f"{cn}、填空题",
+                "heading": f"{cn}、填空题：本题共 {len(blank_qs)} 小题，共 {sec_score} 分。把答案填在题中的横线上。",
+                "score": sec_score,
+                "kind": "blank",
+                "items": blank_qs,
+            }
+        )
+        vol2_emitted = True
+    if free_qs:
+        sec_score = sum(int(q.get("score", 10)) for _, q in free_qs)
+        cn = _CN_NUMS[sec_no]
+        sec_no += 1
+        sections.append(
+            {
+                "cn_num": cn,
+                "volume": None if vol2_emitted else "第Ⅱ卷（非选择题）",
+                "short_title": f"{cn}、解答题",
+                "heading": f"{cn}、解答题：本题共 {len(free_qs)} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。",
+                "score": sec_score,
+                "kind": "free",
+                "items": free_qs,
+            }
+        )
+    return sections
+
+
 def compile_exam_docx(exam: dict[str, Any], exam_id: str, *, edition: str) -> Path:
-    """Compile either 'student' (blank printable test) or 'teacher' (verified answer key & spec matrix) DOCX."""
+    """Compile either 'student' or 'teacher' DOCX adhering to the National Gaokao (GEEexam/NEMT) exam layout."""
     doc = _setup_doc_base()
     title = str(exam.get("title", "单元测验试卷"))
     subject = str(exam.get("subject", "数学"))
     grade = str(exam.get("grade_level", "高中"))
-    total_score = exam.get("total_score", 100)
+    q_list = list(exam.get("questions") or [])
+    total_score = exam.get("total_score", sum(int(q.get("score", 5)) for q in q_list) or 100)
     duration = exam.get("duration_minutes", 45)
     is_teacher = edition == "teacher"
 
-    tag = "【教师解析卷】" if is_teacher else "【学生卷】"
-    _add_title_banner(
-        doc,
-        f"{title} {tag}",
-        f"学科：{subject}  ｜  学段：{grade}  ｜  满分：{total_score} 分  ｜  建议用时：{duration} 分钟",
+    # 1. Gaokao Top Secret Stamp (\juemi)
+    p_jm = doc.add_paragraph()
+    p_jm.paragraph_format.space_before = Pt(0)
+    p_jm.paragraph_format.space_after = Pt(4)
+    _add_cn_run(p_jm, "绝密 ★ 启用前", bold=True, size=11, color=(20, 25, 31), cn_font="黑体")
+    _add_cn_run(
+        p_jm,
+        f"        【{'教师解析与评分标准卷' if is_teacher else '标准考试原卷'} · {grade}】",
+        bold=False,
+        size=9.5,
+        color=(100, 116, 139),
+        cn_font="楷体",
     )
 
-    if not is_teacher:
-        bind_p = doc.add_paragraph()
-        bind_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        bind_p.paragraph_format.space_after = Pt(4)
-        _add_cn_run(bind_p, "— — — — 独立作答完成后再核对教师解析卷 — — — —", size=8.5, color=(110, 119, 129), cn_font="微软雅黑")
+    # 2. Dual Centered Gaokao Header (\biaoti + \fubiaoti)
+    p_bt = doc.add_paragraph()
+    p_bt.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_bt.paragraph_format.space_before = Pt(2)
+    p_bt.paragraph_format.space_after = Pt(2)
+    _add_cn_run(p_bt, title, bold=False, size=15, color=(20, 25, 31), cn_font="宋体")
 
+    spaced_subj = "  ".join(list(subject)) if len(subject) <= 4 else subject
+    p_fbt = doc.add_paragraph()
+    p_fbt.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_fbt.paragraph_format.space_after = Pt(4)
+    _add_cn_run(p_fbt, spaced_subj, bold=True, size=20, color=(20, 25, 31), cn_font="黑体")
+
+    p_meta = doc.add_paragraph()
+    p_meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_meta.paragraph_format.space_after = Pt(6)
+    _add_cn_run(
+        p_meta,
+        f"本试卷共 {len(q_list)} 题，满分 {total_score} 分。考试用时 {duration} 分钟。",
+        size=10,
+        color=(71, 85, 105),
+        cn_font="宋体",
+    )
+
+    sections = _group_gaokao_sections(q_list)
+
+    if not is_teacher:
         info_p = doc.add_paragraph()
         info_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         info_p.paragraph_format.space_after = Pt(6)
-        _add_cn_run(info_p, "班级：______________    姓名：______________    学号：______________    得分：________", size=10)
+        _add_cn_run(
+            info_p,
+            "学校：____________  班级：____________  姓名：____________  准考证号：________________",
+            size=9.5,
+            cn_font="楷体",
+        )
 
-        # Standard Exam Score Box Table
-        q_list = exam.get("questions", [])
-        stbl = doc.add_table(rows=2, cols=len(q_list) + 2)
+        # Verbatim Gaokao 3-clause Notice Block (注意事项)
+        p_nt_h = doc.add_paragraph()
+        p_nt_h.paragraph_format.space_before = Pt(2)
+        p_nt_h.paragraph_format.space_after = Pt(2)
+        _add_cn_run(p_nt_h, "注意事项：", bold=True, size=10.5, cn_font="黑体")
+        for clause in (
+            "1. 答卷前，考生务必将自己的姓名、班级和准考证号填写在答题卡及试卷指定位置上。",
+            "2. 回答选择题时，选出每小题答案后，用铅笔把答题卡对应题目的答案标号涂黑。如需改动，用橡皮擦干净后，再选涂其他答案标号。回答非选择题时，将答案写在答题卡上，写在本试卷上无效。",
+            "3. 考试结束后，将本试卷和答题卡一并交回。",
+        ):
+            p_cl = doc.add_paragraph()
+            p_cl.paragraph_format.left_indent = Cm(0.4)
+            p_cl.paragraph_format.space_after = Pt(1.5)
+            _add_cn_run(p_cl, clause, size=9.5, color=(51, 65, 85))
+
+        # Section-level Gaokao Score Tally Table (统分栏)
+        stbl = doc.add_table(rows=2, cols=len(sections) + 3)
         _fill_cell(stbl.rows[0].cells[0], "题号", bold=True, size=9)
         _fill_cell(stbl.rows[1].cells[0], "得分", bold=True, size=9)
-        for q_i, qq in enumerate(q_list, start=1):
-            _fill_cell(stbl.rows[0].cells[q_i], f"第{q_i}题 ({qq.get('score', 5)}分)", bold=True, size=9)
-            _fill_cell(stbl.rows[1].cells[q_i], "", size=9)
-        _fill_cell(stbl.rows[0].cells[len(q_list) + 1], f"总分 ({total_score}分)", bold=True, size=9)
-        _fill_cell(stbl.rows[1].cells[len(q_list) + 1], "", size=9)
+        for s_i, sec in enumerate(sections, start=1):
+            _fill_cell(stbl.rows[0].cells[s_i], f"{sec['cn_num']} ({sec['score']}分)", bold=True, size=9)
+            _fill_cell(stbl.rows[1].cells[s_i], "", size=9)
+        _fill_cell(stbl.rows[0].cells[len(sections) + 1], f"总分 ({total_score}分)", bold=True, size=9)
+        _fill_cell(stbl.rows[1].cells[len(sections) + 1], "", size=9)
+        _fill_cell(stbl.rows[0].cells[len(sections) + 2], "核分人", bold=True, size=9)
+        _fill_cell(stbl.rows[1].cells[len(sections) + 2], "", size=9)
         _style_booktabs_table(stbl)
     else:
-        # Blueprint specification table for teachers
-        _add_section_heading(doc, "一、试题分布与知识点明细")
-        questions = exam.get("questions", [])
-        if questions:
-            tbl = doc.add_table(rows=len(questions) + 1, cols=5)
+        _add_section_heading(doc, "双向细目与核验矩阵")
+        if q_list:
+            tbl = doc.add_table(rows=len(q_list) + 1, cols=5)
             for c, h in enumerate(["题号", "题型", "考查知识点", "预估难度/分值", "答案核对"]):
                 _fill_cell(tbl.rows[0].cells[c], h, bold=True, size=9)
-            for idx, q in enumerate(questions, start=1):
+            for idx, q in enumerate(q_list, start=1):
                 _fill_cell(tbl.rows[idx].cells[0], f"第 {idx} 题", size=9)
                 _fill_cell(tbl.rows[idx].cells[1], str(q.get("type", "")), size=9)
                 _fill_cell(tbl.rows[idx].cells[2], str(q.get("knowledge_point", "")), size=9)
@@ -519,74 +638,101 @@ def compile_exam_docx(exam: dict[str, Any], exam_id: str, *, edition: str) -> Pa
                 _fill_cell(tbl.rows[idx].cells[4], str(v_badge), size=9)
             _style_booktabs_table(tbl)
 
-    _add_section_heading(doc, "二、试题正文与参考解析" if is_teacher else "试题正文")
-    for idx, q in enumerate(exam.get("questions", []), start=1):
-        p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(8)
-        p.paragraph_format.space_after = Pt(3)
-        qtype = q.get("type", "解答题")
-        score = q.get("score", 5)
-        _add_cn_run(p, f"{idx}. [{qtype} · {score}分] ", bold=True, size=11, color=(27, 77, 62), cn_font="黑体")
-        _add_cn_run(p, str(q.get("stem", "")), size=11)
+    for sec in sections:
+        if sec.get("volume"):
+            pv = doc.add_paragraph()
+            pv.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            pv.paragraph_format.space_before = Pt(12)
+            pv.paragraph_format.space_after = Pt(4)
+            _add_cn_run(pv, str(sec["volume"]), bold=True, size=12, color=(20, 25, 31), cn_font="黑体")
 
-        options = q.get("options") or []
-        if options:
-            opt_p = doc.add_paragraph()
-            opt_p.paragraph_format.left_indent = Cm(0.6)
-            opt_p.paragraph_format.space_after = Pt(4)
-            _add_cn_run(opt_p, "    ".join(str(o) for o in options), size=10.5)
+        psh = doc.add_paragraph()
+        psh.paragraph_format.space_before = Pt(8)
+        psh.paragraph_format.space_after = Pt(4)
+        _add_cn_run(psh, str(sec["heading"]), bold=True, size=10.5, color=(20, 25, 31), cn_font="黑体")
 
-        parts = q.get("parts") or []
-        if parts:
-            for p_i, pt in enumerate(parts, start=1):
-                part_p = doc.add_paragraph()
-                part_p.paragraph_format.left_indent = Cm(0.6)
-                part_p.paragraph_format.space_after = Pt(2)
-                p_pts = pt.get("points")
-                pts_txt = f"（{p_pts}分）" if p_pts else ""
-                _add_cn_run(part_p, f"（{p_i}）{pt.get('prompt', '')}{pts_txt}", size=10.5)
-                if not is_teacher:
-                    for _ in range(2):
-                        doc.add_paragraph()
+        for idx, q in sec["items"]:
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(6)
+            p.paragraph_format.space_after = Pt(3)
+            qtype = str(q.get("type", "解答题"))
+            score = q.get("score", 5)
+            _add_cn_run(p, f"{idx}. ", bold=True, size=11)
+            stem_str = str(q.get("stem", ""))
+            if sec["kind"] == "free":
+                _add_cn_run(p, f"（本小题满分 {score} 分）", bold=False, size=10.5, cn_font="楷体")
+            _add_cn_run(p, stem_str, size=11)
+            if sec["kind"] == "blank" and "___" not in stem_str:
+                _add_cn_run(p, "  ____________", bold=True, size=11)
 
-        if is_teacher:
+            options = [str(o) for o in (q.get("options") or [])]
+            if options:
+                max_opt_len = max((len(o) for o in options), default=0)
+                if max_opt_len <= 14:
+                    opt_p = doc.add_paragraph()
+                    opt_p.paragraph_format.left_indent = Cm(0.5)
+                    opt_p.paragraph_format.space_after = Pt(3)
+                    _add_cn_run(opt_p, "      ".join(options), size=10.5)
+                elif max_opt_len <= 28 and len(options) >= 4:
+                    for r_pair in (options[:2], options[2:]):
+                        opt_p = doc.add_paragraph()
+                        opt_p.paragraph_format.left_indent = Cm(0.5)
+                        opt_p.paragraph_format.space_after = Pt(2)
+                        _add_cn_run(opt_p, "        ".join(r_pair), size=10.5)
+                else:
+                    for o in options:
+                        opt_p = doc.add_paragraph()
+                        opt_p.paragraph_format.left_indent = Cm(0.5)
+                        opt_p.paragraph_format.space_after = Pt(1.5)
+                        _add_cn_run(opt_p, o, size=10.5)
+
+            parts = q.get("parts") or []
             if parts:
                 for p_i, pt in enumerate(parts, start=1):
-                    pa = doc.add_paragraph()
-                    pa.paragraph_format.left_indent = Cm(0.8)
-                    _add_cn_run(pa, f"（{p_i}）答案：", bold=True, size=10, color=(4, 120, 87), cn_font="黑体")
-                    _add_cn_run(pa, str(pt.get("answer", "")), size=10, color=(4, 120, 87))
-                    pe = doc.add_paragraph()
-                    pe.paragraph_format.left_indent = Cm(0.8)
-                    _add_cn_run(pe, "解析：", bold=True, size=10, cn_font="黑体")
-                    _add_cn_run(pe, str(pt.get("explanation", "")), size=10, color=(51, 65, 85))
+                    part_p = doc.add_paragraph()
+                    part_p.paragraph_format.left_indent = Cm(0.6)
+                    part_p.paragraph_format.space_after = Pt(2)
+                    p_pts = pt.get("points")
+                    pts_txt = f"（{p_pts}分）" if p_pts else ""
+                    _add_cn_run(part_p, f"（{p_i}）{pt.get('prompt', '')}{pts_txt}", size=10.5)
+                    if not is_teacher:
+                        for _ in range(2):
+                            doc.add_paragraph()
+
+            if is_teacher:
+                if parts:
+                    for p_i, pt in enumerate(parts, start=1):
+                        pa = doc.add_paragraph()
+                        pa.paragraph_format.left_indent = Cm(0.8)
+                        _add_cn_run(pa, f"解（{p_i}）：", bold=True, size=10, color=(180, 59, 42), cn_font="黑体")
+                        _add_cn_run(pa, f"{pt.get('answer', '')}  ", size=10, color=(4, 120, 87))
+                        _add_cn_run(pa, f"{pt.get('explanation', '')} …… ({pt.get('points', '')}分)", size=10, color=(51, 65, 85))
+                else:
+                    ans_p = doc.add_paragraph()
+                    ans_p.paragraph_format.left_indent = Cm(0.5)
+                    _add_cn_run(ans_p, "【答案】", bold=True, size=10, color=(180, 59, 42), cn_font="黑体")
+                    _add_cn_run(ans_p, str(q.get("answer", "")), size=10, color=(4, 120, 87))
+
+                    sol_p = doc.add_paragraph()
+                    sol_p.paragraph_format.left_indent = Cm(0.5)
+                    _add_cn_run(sol_p, "【解】", bold=True, size=10, color=(180, 59, 42), cn_font="黑体")
+                    _add_cn_run(sol_p, f"{q.get('analysis', '')}  …… ({score}分) ◇", size=10, color=(51, 65, 85))
+
+                ver_p = doc.add_paragraph()
+                ver_p.paragraph_format.left_indent = Cm(0.5)
+                ver_p.paragraph_format.space_after = Pt(6)
+                v_info = q.get("verification") or {}
+                _add_cn_run(
+                    ver_p,
+                    f"【命题立意与核对】{v_info.get('badge', '已核对')} ｜ {q.get('intent', '考查核心概念与规范推演')}",
+                    size=9,
+                    color=(100, 116, 139),
+                    cn_font="楷体",
+                )
             else:
-                ans_p = doc.add_paragraph()
-                ans_p.paragraph_format.left_indent = Cm(0.5)
-                _add_cn_run(ans_p, "【标准答案】", bold=True, size=10, color=(4, 120, 87), cn_font="黑体")
-                _add_cn_run(ans_p, str(q.get("answer", "")), size=10, color=(4, 120, 87))
-
-                sol_p = doc.add_paragraph()
-                sol_p.paragraph_format.left_indent = Cm(0.5)
-                _add_cn_run(sol_p, "【分步解析】", bold=True, size=10, cn_font="黑体")
-                _add_cn_run(sol_p, str(q.get("analysis", "")), size=10, color=(51, 65, 85))
-
-            ver_p = doc.add_paragraph()
-            ver_p.paragraph_format.left_indent = Cm(0.5)
-            ver_p.paragraph_format.space_after = Pt(6)
-            v_info = q.get("verification") or {}
-            _add_cn_run(
-                ver_p,
-                f"【核对状态】{v_info.get('badge', '已核对')} ｜ {q.get('intent', '检测核心概念应用')}",
-                size=9,
-                color=(100, 116, 139),
-                cn_font="微软雅黑",
-            )
-        else:
-            # Leave clean answer space for students when not already left per part
-            if not parts and ("解答" in str(qtype) or "计算" in str(qtype) or "证明" in str(qtype)):
-                for _ in range(4):
-                    doc.add_paragraph()
+                if not parts and sec["kind"] == "free":
+                    for _ in range(4):
+                        doc.add_paragraph()
 
     prefix = "教师解析卷" if is_teacher else "学生原卷"
     out_path = EXPORTS_DIR / f"{prefix}_{_safe_filename(title, exam_id)}_{exam_id}.docx"

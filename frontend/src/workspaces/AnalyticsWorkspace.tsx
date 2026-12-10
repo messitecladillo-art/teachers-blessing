@@ -14,6 +14,8 @@ import {
   IconLessonDoc,
   IconShieldLock,
   IconSlideDeck,
+  IconSparkPulse,
+  IconStopSquare,
   IconTeacherSign,
   IconUploadCloud,
   IconVerifyCheck,
@@ -940,7 +942,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               onClick={() => streamAbortRef.current?.abort()}
               data-testid="btn-stop-analytics"
             >
-              ⏹ 停止统计
+              <IconStopSquare size={12} /> 停止统计
             </button>
           ) : (
             <button
@@ -1012,76 +1014,110 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 transition: 'opacity 180ms var(--ease-out-expo)',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, paddingBottom: 14, borderBottom: '1px solid var(--border-hairline)' }}>
-                <div>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span className="stamp-badge stamp-accent mono-num">共 {activeReport.stats.student_count} 人</span>
-                    {activeReport.teacher_reviewed ? (
-                      <span className="stamp-badge stamp-verified"><IconTeacherSign size={12} /> 教师已确认</span>
-                    ) : (
-                      <span className="stamp-badge stamp-warn"><IconAlertWarn size={12} /> 待教师核对</span>
+              {/* Executive Report Header + Structured Teaching-Loop Dock */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 16, borderBottom: '1px solid var(--border-hairline)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+                  <div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span className="stamp-badge stamp-accent mono-num">样本 {activeReport.stats.student_count} 人</span>
+                      <span className="stamp-badge stamp-neutral">
+                        <IconShieldLock size={12} /> 隐私脱敏
+                      </span>
+                      {activeReport.teacher_reviewed ? (
+                        <span className="stamp-badge stamp-verified"><IconTeacherSign size={12} /> 教师已确认</span>
+                      ) : (
+                        <span className="stamp-badge stamp-warn"><IconAlertWarn size={12} /> 待教师核对</span>
+                      )}
+                    </div>
+                    <h2 className="serif-heading" style={{ margin: '10px 0 0', fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>
+                      <MathText inline text={activeReport.title} />
+                    </h2>
+                  </div>
+
+                  <div className="no-print" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <CopyActionBtn
+                      label="复制摘要"
+                      className="btn btn-surface btn-sm"
+                      getText={() => formatAnalyticsForPpt(activeReport)}
+                    />
+                    {activeReport.artifact_id && (
+                      <a
+                        href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download`)}
+                        download
+                        onClick={async (e) => {
+                          const url = `/api/artifacts/${activeReport.artifact_id}/download`;
+                          const fname = `${activeReport.title || '成绩分析报告'}.docx`;
+                          if (savingReview) {
+                            e.preventDefault();
+                            return;
+                          }
+                          if (isReviewDirty) {
+                            e.preventDefault();
+                            const ok = await handleSaveReview();
+                            if (!ok) return;
+                            await triggerArtifactDownload(url, fname);
+                            return;
+                          }
+                          handleSafeDownload(e, url, fname);
+                        }}
+                        className="btn btn-surface btn-sm"
+                        style={{ textDecoration: 'none' }}
+                        data-testid="btn-download-analytics-docx"
+                      >
+                        <IconDownloadBox size={13} color="var(--accent)" />
+                        <span>导出报告</span>
+                      </a>
                     )}
                   </div>
-                  <h2 className="serif-heading" style={{ margin: '8px 0 0', fontSize: 20, fontWeight: 600 }}>
-                    <MathText inline text={activeReport.title} />
-                  </h2>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <CopyActionBtn
-                    label="复制诊断摘要"
-                    className="btn btn-surface btn-sm"
-                    getText={() => formatAnalyticsForPpt(activeReport)}
-                  />
-                  {activeReport.artifact_id && (
-                    <a
-                      href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download`)}
-                      download
-                      onClick={async (e) => {
-                        const url = `/api/artifacts/${activeReport.artifact_id}/download`;
-                        const fname = `${activeReport.title || '成绩分析报告'}.docx`;
-                        if (savingReview) {
-                          e.preventDefault();
-                          return;
-                        }
-                        if (isReviewDirty) {
-                          e.preventDefault();
-                          const ok = await handleSaveReview();
-                          if (!ok) return;
-                          await triggerArtifactDownload(url, fname);
-                          return;
-                        }
-                        handleSafeDownload(e, url, fname);
-                      }}
-                      className="btn btn-primary btn-sm"
-                      style={{ textDecoration: 'none' }}
-                      data-testid="btn-download-analytics-docx"
-                    >
-                      <IconDownloadBox size={13} /> 导出报告
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-sm"
-                    disabled={creatingRemediation}
-                    onClick={handleRemediationQuiz}
-                    data-testid="btn-analytics-remediation-quiz"
-                  >
-                    <IconExamPaper size={13} color="var(--accent)" />
-                    {creatingRemediation ? '组卷中…' : '生成靶向巩固卷'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={runningDiagLoop}
-                    onClick={handleRunDiagnosticLoop}
-                    data-testid="btn-analytics-agent-loop"
-                  >
-                    {runningDiagLoop
-                      ? '正在生成讲评与巩固包…'
-                      : '一键生成讲评与巩固包（巩固卷 + 讲评课件 + 复习计划）'}
-                  </button>
-                  {onExportAnalyticsToLesson && (
+                {/* Clean 1-Row Teaching Follow-up Dock (Single Primary CTA on trailing edge) */}
+                <div
+                  className="no-print"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '10px 14px',
+                    borderRadius: 14,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>诊后讲评流转：</span>
+                    {onExportAnalyticsToLesson && (
+                      <button
+                        type="button"
+                        className="btn btn-surface btn-sm"
+                        disabled={savingReview}
+                        onClick={async () => {
+                          if (isReviewDirty) {
+                            if (savingReview) return;
+                            const ok = await handleSaveReview();
+                            if (!ok) return;
+                          }
+                          const inferred = inferReportSubjectAndGrade(
+                            activeReport.title,
+                            activeReport.dataset_name || datasetName
+                          );
+                          onExportAnalyticsToLesson(
+                            `${activeReport.title}·讲评教案`,
+                            inferred.subject,
+                            inferred.gradeLevel,
+                            formatAnalyticsForPpt(activeReport),
+                            inferred.domain,
+                            inferred.branch
+                          );
+                        }}
+                        data-testid="btn-analytics-to-lesson"
+                      >
+                        <IconLessonDoc size={13} color="var(--accent)" />
+                        <span>生成讲评教案</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-surface btn-sm"
@@ -1096,8 +1132,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                           activeReport.title,
                           activeReport.dataset_name || datasetName
                         );
-                        onExportAnalyticsToLesson(
-                          `${activeReport.title}·讲评教案`,
+                        onExportAnalyticsToPpt(
+                          `${activeReport.title}·讲评课件`,
                           inferred.subject,
                           inferred.gradeLevel,
                           formatAnalyticsForPpt(activeReport),
@@ -1105,36 +1141,36 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                           inferred.branch
                         );
                       }}
-                      data-testid="btn-analytics-to-lesson"
                     >
-                      <IconLessonDoc size={13} color="var(--accent)" /> 生成讲评教案
+                      <IconSlideDeck size={13} color="var(--accent)" />
+                      <span>生成讲评课件</span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      disabled={creatingRemediation}
+                      onClick={handleRemediationQuiz}
+                      data-testid="btn-analytics-remediation-quiz"
+                    >
+                      <IconExamPaper size={13} color="var(--accent)" />
+                      <span>{creatingRemediation ? '组卷中…' : '生成靶向巩固卷'}</span>
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    className="btn btn-surface btn-sm"
-                    disabled={savingReview}
-                    onClick={async () => {
-                      if (isReviewDirty) {
-                        if (savingReview) return;
-                        const ok = await handleSaveReview();
-                        if (!ok) return;
-                      }
-                      const inferred = inferReportSubjectAndGrade(
-                        activeReport.title,
-                        activeReport.dataset_name || datasetName
-                      );
-                      onExportAnalyticsToPpt(
-                        `${activeReport.title}·讲评课件`,
-                        inferred.subject,
-                        inferred.gradeLevel,
-                        formatAnalyticsForPpt(activeReport),
-                        inferred.domain,
-                        inferred.branch
-                      );
-                    }}
+                    className="btn btn-primary btn-sm"
+                    style={{ height: 32, padding: '0 15px' }}
+                    disabled={runningDiagLoop}
+                    onClick={handleRunDiagnosticLoop}
+                    data-testid="btn-analytics-agent-loop"
                   >
-                    <IconSlideDeck size={13} color="var(--accent)" /> 生成讲评课件
+                    <IconSparkPulse size={14} />
+                    <span>
+                      {runningDiagLoop
+                        ? '正在生成讲评与巩固包…'
+                        : '一键生成讲评与巩固套包'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1157,7 +1193,8 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                         className="btn btn-danger-soft btn-sm"
                         onClick={() => diagAbortRef.current?.abort()}
                       >
-                        ⏹ 停止
+                        <IconStopSquare size={12} />
+                        <span>停止</span>
                       </button>
                     )}
                   </div>
@@ -1215,33 +1252,96 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               )}
 
               {/* 5 Psychometric KPI Tiles */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))', gap: 10 }}>
                 {[
-                  { label: '平均分', val: animMean, color: 'var(--accent)' },
-                  { label: '中位数', val: animMedian, color: 'var(--ink-primary)' },
-                  { label: '标准差', val: animStd, color: 'var(--ink-secondary)' },
-                  { label: '及格率', val: `${animPassRate}%`, color: 'var(--success)' },
-                  { label: '优秀率', val: `${animExcRate}%`, color: 'var(--accent)' },
+                  { label: '班级平均分', val: animMean, sub: '整体得分中枢', color: 'var(--accent)', bar: 'var(--accent)' },
+                  { label: '得分中位数', val: animMedian, sub: '中位样本水平', color: 'var(--ink-primary)', bar: '#64748b' },
+                  { label: '离散标准差', val: animStd, sub: '班内分化程度', color: 'var(--ink-secondary)', bar: '#94a3b8' },
+                  { label: '总体及格率', val: `${animPassRate}%`, sub: '达标样本占比', color: 'var(--success)', bar: 'var(--success)' },
+                  { label: '高分优秀率', val: `${animExcRate}%`, sub: '拔尖样本占比', color: 'var(--accent)', bar: '#6366f1' },
                 ].map((kpi) => (
-                  <div key={kpi.label} style={{ textAlign: 'center', background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', borderRadius: 8, padding: '12px 10px' }}>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{kpi.label}</div>
-                    <div className="mono-num tabular-nums" style={{ fontSize: 22, fontWeight: 800, color: kpi.color, marginTop: 2 }}>{kpi.val}</div>
+                  <div
+                    key={kpi.label}
+                    style={{
+                      position: 'relative',
+                      overflow: 'hidden',
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-hairline)',
+                      borderRadius: 14,
+                      padding: '14px 16px 12px',
+                      boxShadow: 'var(--shadow-paper)',
+                    }}
+                  >
+                    <div style={{ position: 'absolute', inset: '0 0 auto 0', height: 3, background: kpi.bar, opacity: 0.78 }} />
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>{kpi.label}</div>
+                    <div className="mono-num tabular-nums" style={{ fontSize: 25, fontWeight: 800, color: kpi.color, marginTop: 4, letterSpacing: '-0.02em' }}>
+                      {kpi.val}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 2 }}>{kpi.sub}</div>
                   </div>
                 ))}
               </div>
 
               {/* Distribution + Item Mastery Charts */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16 }}>
-                <div style={{ padding: '14px 16px', border: '1px solid var(--border-hairline)', borderRadius: 8, display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>分数段分布（点按柱形生成分层巩固卷）</span>
-                    <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>单位：人 (占比)</span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+                <div
+                  style={{
+                    padding: '16px 18px',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 16,
+                    background: 'var(--bg-elevated)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, marginBottom: 14 }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>分数段人数分布</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>点击任意分段柱形可生成对应分层巩固卷</div>
+                    </div>
+                    <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                      单位：人 / 占比
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 156, paddingTop: 14, borderBottom: '1px solid var(--border-strong)', paddingBottom: 4 }}>
+
+                  <div
+                    style={{
+                      position: 'relative',
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      gap: 10,
+                      height: 184,
+                      padding: '12px 4px 0',
+                      borderBottom: '1px solid var(--border-strong)',
+                    }}
+                  >
+                    {/* Subtle horizontal guide lines */}
+                    {[0.28, 0.56, 0.84].map((gl) => (
+                      <div
+                        key={gl}
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          bottom: `${Math.round(gl * 140) + 26}px`,
+                          borderTop: '1px dashed var(--border-hairline)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    ))}
+
                     {activeReport.stats.distribution.map((d) => {
-                      const ratio = Math.max(0.08, Math.min(1, d.count / Math.max(1, maxBucketCount)));
+                      const ratio = Math.max(0.1, Math.min(1, d.count / Math.max(1, maxBucketCount)));
                       const pctShare = Math.round((d.count / totalStudents) * 100);
                       const isSelected = selectedBucket === d.bucket;
+                      const barHeightPx = Math.round(ratio * 108);
+                      const barFill =
+                        d.bucket === '<60'
+                          ? 'linear-gradient(180deg, #dc2626 0%, #b43b2a 100%)'
+                          : d.bucket === '60-69'
+                            ? 'linear-gradient(180deg, #d97706 0%, #9a5b13 100%)'
+                            : 'linear-gradient(180deg, #4b649e 0%, #344773 100%)';
                       return (
                         <button
                           key={d.bucket}
@@ -1250,38 +1350,57 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                           onClick={() => setSelectedBucket((cur) => (cur === d.bucket ? null : d.bucket))}
                           data-testid={`analytics-bar-${d.bucket}`}
                           style={{
+                            position: 'relative',
+                            zIndex: 1,
                             flex: 1,
+                            height: '100%',
                             border: 'none',
                             background: isSelected ? 'var(--accent-soft)' : 'transparent',
-                            borderRadius: 6,
-                            padding: '4px 2px 2px',
+                            borderRadius: '10px 10px 0 0',
+                            padding: '6px 4px 6px',
                             cursor: 'pointer',
                             fontFamily: 'inherit',
                             display: 'flex',
                             flexDirection: 'column',
+                            justifyContent: 'flex-end',
                             alignItems: 'center',
-                            gap: 4,
+                            gap: 5,
                             transition: 'background-color 160ms var(--ease-out-expo)',
                           }}
                         >
-                          <span className="mono-num tabular-nums" style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>
-                            {d.count}人 ({pctShare}%)
-                          </span>
-                          <div style={{ width: '74%', height: 100, display: 'flex', alignItems: 'flex-end' }}>
-                            <div
-                              style={{
-                                width: '100%',
-                                height: '100%',
-                                background: d.bucket === '<60' ? 'var(--danger)' : d.bucket === '60-69' ? 'var(--warn)' : 'var(--accent)',
-                                borderRadius: '4px 4px 1px 1px',
-                                transform: `scaleY(${ratio})`,
-                                transformOrigin: 'bottom',
-                                transition: 'transform 340ms var(--ease-out-expo)',
-                                outline: isSelected ? '2px solid var(--ink-primary)' : 'none',
-                              }}
-                            />
+                          {/* Stacked non-colliding label anchored directly above each bar cap */}
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.18 }}>
+                            <span className="mono-num tabular-nums" style={{ fontSize: 12, fontWeight: 800, color: 'var(--ink-primary)' }}>
+                              {d.count}人
+                            </span>
+                            <span className="mono-num tabular-nums" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                              {pctShare}%
+                            </span>
                           </div>
-                          <span className="mono-num" style={{ fontSize: 11, fontWeight: isSelected ? 800 : 600, color: isSelected ? 'var(--accent)' : 'var(--ink-muted)' }}>{d.bucket}</span>
+                          <div
+                            style={{
+                              width: '68%',
+                              maxWidth: 44,
+                              height: barHeightPx,
+                              background: barFill,
+                              borderRadius: '7px 7px 2px 2px',
+                              boxShadow: isSelected
+                                ? '0 0 0 2px var(--accent), 0 4px 12px rgba(59, 79, 125, 0.24)'
+                                : 'inset 0 1px 0 rgba(255,255,255,0.28)',
+                              transition: 'height 340ms var(--ease-out-expo), box-shadow 180ms ease',
+                            }}
+                          />
+                          <span
+                            className="mono-num"
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: isSelected ? 800 : 600,
+                              color: isSelected ? 'var(--accent)' : 'var(--ink-secondary)',
+                              marginTop: 2,
+                            }}
+                          >
+                            {d.bucket}
+                          </span>
                         </button>
                       );
                     })}
@@ -1347,73 +1466,133 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div style={{ padding: '14px 16px', border: '1px solid var(--border-hairline)', borderRadius: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                    <span style={{ fontWeight: 700, fontSize: 13.5 }}>各题知识点掌握率</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="hk-chip-btn"
-                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                        onClick={() => setItemSortMode((m) => (m === 'order' ? 'weak_first' : 'order'))}
-                        data-testid="btn-analytics-sort-items"
-                      >
-                        {itemSortMode === 'weak_first' ? '薄弱优先 ↑' : '按题号排序'}
-                      </button>
+                <div
+                  style={{
+                    padding: '16px 18px',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 16,
+                    background: 'var(--bg-elevated)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>各题知识点掌握率</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>掌握率低于 75% 的薄弱题支持一键生成专项练习</div>
                     </div>
+                    <button
+                      type="button"
+                      className="hk-chip-btn"
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      onClick={() => setItemSortMode((m) => (m === 'order' ? 'weak_first' : 'order'))}
+                      data-testid="btn-analytics-sort-items"
+                    >
+                      {itemSortMode === 'weak_first' ? '薄弱优先 ↑' : '按题号排序'}
+                    </button>
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                     {(itemSortMode === 'weak_first'
                       ? [...activeReport.stats.item_metrics].sort((a, b) => a.mastery_pct - b.mastery_pct)
                       : activeReport.stats.item_metrics
-                    ).map((m, mIdx) => (
-                      <div key={m.item} style={{ fontSize: 12 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 3 }}>
-                          <span style={{ fontWeight: 600 }}><MathText inline text={m.item} /></span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <span className="mono-num" style={{ fontWeight: 700, color: m.mastery_pct < 70 ? 'var(--seal)' : 'var(--success)' }}>
-                              {m.mastery_pct}% · 区分度 {m.discrimination}
-                            </span>
-                            {m.mastery_pct < 75 && onCreateRemediationQuiz && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ padding: '1px 7px', fontSize: 11, color: 'var(--accent)' }}
-                                disabled={remediatingItemKey !== null || creatingRemediation}
-                                onClick={async () => {
-                                  if (remediatingItemKey !== null || creatingRemediation) return;
-                                  setRemediatingItemKey(m.item);
-                                  setErrorMsg('');
-                                  try {
-                                    await onCreateRemediationQuiz([m.item]);
-                                  } catch (err) {
-                                    setErrorMsg(err instanceof Error ? err.message : '生成单点专项练习失败');
-                                  } finally {
-                                    setRemediatingItemKey(null);
-                                  }
+                    ).map((m, mIdx) => {
+                      const rawLabel = String(m.item || '');
+                      const matchQ = rawLabel.match(/^(Q\d+)[_·\s]+(.+?)(?:[（(](\d+分)[)）])?$/i);
+                      const qBadge = matchQ ? matchQ[1].toUpperCase() : null;
+                      const cleanTopic = matchQ
+                        ? matchQ[2].replace(/_/g, ' ')
+                        : rawLabel.replace(/_/g, ' ');
+                      const scoreBadge = matchQ?.[3] || null;
+                      return (
+                        <div key={m.item} style={{ fontSize: 12.5 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 5, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                              {qBadge && (
+                                <span
+                                  className="mono-num"
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: 5,
+                                    background: 'var(--bg-muted)',
+                                    color: 'var(--ink-secondary)',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {qBadge}
+                                </span>
+                              )}
+                              <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
+                                <MathText inline text={cleanTopic} />
+                              </span>
+                              {scoreBadge && (
+                                <span className="mono-num" style={{ fontSize: 11, color: 'var(--ink-faint)', flexShrink: 0 }}>
+                                  {scoreBadge}
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <span
+                                className="mono-num tabular-nums"
+                                style={{
+                                  fontWeight: 700,
+                                  whiteSpace: 'nowrap',
+                                  color: m.mastery_pct < 70 ? 'var(--seal)' : m.mastery_pct < 80 ? 'var(--warn)' : 'var(--success)',
                                 }}
-                                data-testid={`btn-item-remediation-${mIdx}`}
                               >
-                                {remediatingItemKey === m.item ? '组卷中…' : '专项练习 →'}
-                              </button>
-                            )}
-                          </span>
+                                {m.mastery_pct}%
+                              </span>
+                              <span
+                                className="mono-num tabular-nums"
+                                style={{
+                                  fontSize: 11,
+                                  color: 'var(--ink-muted)',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                D={Number(m.discrimination).toFixed(2)}
+                              </span>
+                              {m.mastery_pct < 75 && onCreateRemediationQuiz && (
+                                <button
+                                  type="button"
+                                  className="btn btn-surface btn-sm"
+                                  style={{ height: 24, padding: '0 8px', fontSize: 11, color: 'var(--accent)' }}
+                                  disabled={remediatingItemKey !== null || creatingRemediation}
+                                  onClick={async () => {
+                                    if (remediatingItemKey !== null || creatingRemediation) return;
+                                    setRemediatingItemKey(m.item);
+                                    setErrorMsg('');
+                                    try {
+                                      await onCreateRemediationQuiz([m.item]);
+                                    } catch (err) {
+                                      setErrorMsg(err instanceof Error ? err.message : '生成单点专项练习失败');
+                                    } finally {
+                                      setRemediatingItemKey(null);
+                                    }
+                                  }}
+                                  data-testid={`btn-item-remediation-${mIdx}`}
+                                >
+                                  {remediatingItemKey === m.item ? '组卷中…' : '专项练习 →'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div style={{ height: 7, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                background: m.mastery_pct < 70 ? 'var(--danger)' : m.mastery_pct < 82 ? 'var(--warn)' : 'var(--success)',
+                                borderRadius: 999,
+                                transform: `scaleX(${Math.max(0, Math.min(1, m.mastery_pct / 100))})`,
+                                transformOrigin: 'left',
+                                transition: 'transform 320ms var(--ease-out-expo)',
+                              }}
+                            />
+                          </div>
                         </div>
-                        <div style={{ height: 7, background: 'var(--bg-muted)', borderRadius: 999, overflow: 'hidden' }}>
-                          <div
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              background: m.mastery_pct < 70 ? 'var(--danger)' : m.mastery_pct < 82 ? 'var(--warn)' : 'var(--success)',
-                              borderRadius: 999,
-                              transform: `scaleX(${Math.max(0, Math.min(1, m.mastery_pct / 100))})`,
-                              transformOrigin: 'left',
-                              transition: 'transform 320ms var(--ease-out-expo)',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>

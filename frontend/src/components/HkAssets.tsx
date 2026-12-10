@@ -121,7 +121,7 @@ export const HkScholarAvatar: React.FC<{ size?: number }> = ({ size = 32 }) => (
       objectFit: 'cover',
       display: 'block',
       flexShrink: 0,
-      border: '1.5px solid #E5E7EB',
+      border: '1.5px solid var(--border-strong)',
       userSelect: 'none',
     }}
   />

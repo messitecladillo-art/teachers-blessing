@@ -1,8 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { AgentThread, AnalyticsReport, CourseRecord, ErrorBookEntry, ExamRecord, HkRoute, LessonRecord, PptDeck } from '../types';
 import { MathText } from '../components/MathText';
 import { useAutoDismiss } from '../utils/motion';
+import { HkIcon } from '../components/HkAssets';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
+import { IconEditPen, IconSearchGlass } from '../components/EduIcons';
 
 interface HkHistoryViewProps {
   threads: AgentThread[];
@@ -71,12 +74,6 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
   const [savingThreadRename, setSavingThreadRename] = useState(false);
   const [historyNotice, setHistoryNotice] = useState('');
   const [historyNoticeSeq, setHistoryNoticeSeq] = useState(0);
-  const subTabRefs = useRef<Record<'chat' | 'courses' | 'teach' | 'exams', HTMLButtonElement | null>>({
-    chat: null,
-    courses: null,
-    teach: null,
-    exams: null,
-  });
   useAutoDismiss(historyNotice, () => setHistoryNotice(''), 3600, historyNoticeSeq);
   useAutoDismiss(
     confirmDeleteThreadId,
@@ -376,14 +373,105 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
 
   return (
     <div className="hk-page-wrap">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700 }}>历史</h1>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div className="hk-input-clear-wrap">
+      <div
+        className="paper-folio"
+        style={{
+          padding: '20px 24px',
+          borderRadius: 20,
+          marginBottom: 20,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 16,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 13,
+                background: 'linear-gradient(145deg, var(--accent-soft) 0%, rgba(115, 162, 254, 0.14) 100%)',
+                border: '1px solid rgba(59, 79, 125, 0.16)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <HkIcon name="history" size={23} />
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 23, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2 }}>历史归档</h1>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+                统一检索并管理历史问答会话、白板课程、教案课件、测验试卷与脱敏学情档案
+              </div>
+            </div>
+          </div>
+
+          <button type="button" className="btn btn-primary" onClick={onNewChat} style={{ padding: '8px 18px' }}>
+            + 新建对话
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            paddingTop: 12,
+            borderTop: '1px solid var(--border-hairline)',
+          }}
+        >
+          <LiquidSegmentedTabs<'chat' | 'courses' | 'teach' | 'exams'>
+            ariaLabel="历史归档分类"
+            size="md"
+            value={subTab}
+            onChange={setSubTab}
+            options={[
+              { value: 'chat', label: `对话 (${filteredThreads.length})` },
+              { value: 'courses', label: `白板课堂 (${filteredCourses.length})` },
+              {
+                value: 'teach',
+                label: `教案与课件 (${loadingRecords && decks.length + lessons.length === 0 ? '…' : filteredLessons.length + filteredDecks.length})`,
+              },
+              {
+                value: 'exams',
+                label: `试卷与学情 (${loadingRecords && exams.length + errors.length + reports.length === 0 ? '…' : filteredExams.length + filteredErrors.length + filteredReports.length})`,
+                testId: 'history-tab-exams',
+              },
+            ]}
+          />
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              minWidth: 240,
+              flex: '0 1 300px',
+              height: 38,
+              padding: '0 12px',
+              borderRadius: 999,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-strong)',
+            }}
+          >
+            <IconSearchGlass size={15} color="var(--ink-muted)" />
             <input
-              className="input"
-              style={{ width: 240, borderRadius: 999, height: 38 }}
-              placeholder="搜索对话或记录..."
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: 'none',
+                outline: 'none',
+                background: 'transparent',
+                fontSize: 13,
+                color: 'var(--ink-primary)',
+                fontFamily: 'inherit',
+              }}
+              placeholder="搜索对话或教学档案..."
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
@@ -396,80 +484,23 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
             {q && (
               <button
                 type="button"
-                className="hk-input-clear-btn"
                 aria-label="清空搜索词"
                 onClick={() => setQ('')}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--ink-muted)',
+                  cursor: 'pointer',
+                  fontSize: 15,
+                  padding: '0 2px',
+                  lineHeight: 1,
+                }}
               >
                 ×
               </button>
             )}
           </div>
-          <button type="button" className="hk-pill-control" onClick={onNewChat}>
-            <span>+</span>
-            <span>新建对话</span>
-          </button>
         </div>
-      </div>
-
-      <div
-        role="tablist"
-        aria-label="历史归档分类"
-        style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-          e.preventDefault();
-          const order: ('chat' | 'courses' | 'teach' | 'exams')[] = ['chat', 'courses', 'teach', 'exams'];
-          const idx = order.indexOf(subTab);
-          const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
-          setSubTab(next);
-          subTabRefs.current[next]?.focus();
-        }}
-      >
-        <button
-          ref={(el) => { subTabRefs.current.chat = el; }}
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'chat'}
-          tabIndex={subTab === 'chat' ? 0 : -1}
-          className={`hk-chip-btn tabular-nums ${subTab === 'chat' ? 'active' : ''}`}
-          onClick={() => setSubTab('chat')}
-        >
-          对话 ({filteredThreads.length})
-        </button>
-        <button
-          ref={(el) => { subTabRefs.current.courses = el; }}
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'courses'}
-          tabIndex={subTab === 'courses' ? 0 : -1}
-          className={`hk-chip-btn tabular-nums ${subTab === 'courses' ? 'active' : ''}`}
-          onClick={() => setSubTab('courses')}
-        >
-          白板课堂 ({filteredCourses.length})
-        </button>
-        <button
-          ref={(el) => { subTabRefs.current.teach = el; }}
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'teach'}
-          tabIndex={subTab === 'teach' ? 0 : -1}
-          className={`hk-chip-btn tabular-nums ${subTab === 'teach' ? 'active' : ''}`}
-          onClick={() => setSubTab('teach')}
-        >
-          教案与课件 ({loadingRecords && decks.length + lessons.length === 0 ? '…' : filteredLessons.length + filteredDecks.length})
-        </button>
-        <button
-          ref={(el) => { subTabRefs.current.exams = el; }}
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'exams'}
-          tabIndex={subTab === 'exams' ? 0 : -1}
-          className={`hk-chip-btn tabular-nums ${subTab === 'exams' ? 'active' : ''}`}
-          onClick={() => setSubTab('exams')}
-          data-testid="history-tab-exams"
-        >
-          试卷与学情 ({loadingRecords && exams.length + errors.length + reports.length === 0 ? '…' : filteredExams.length + filteredErrors.length + filteredReports.length})
-        </button>
       </div>
 
       {loadError && (
@@ -599,7 +630,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                     }}
                     data-testid={`history-rename-thread-${t.id}`}
                   >
-                    ✎ 重命名
+                    <IconEditPen size={12} /> 重命名
                   </button>
                 )}
                 {confirmDeleteThreadId === t.id ? (

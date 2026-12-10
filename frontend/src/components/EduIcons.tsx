@@ -457,8 +457,114 @@ export const IconTaskHub: React.FC<IconProps> = ({ size = 16, color = 'currentCo
 
 export const IconSearchGlass: React.FC<IconProps> = ({ size = 15, color = 'currentColor', className, style }) => (
   <svg {...baseProps(size, color, className, style)}>
-    <circle cx="10.5" cy="10.5" r="6" fill={color} fillOpacity="0.10" />
+    <circle cx="10.5" cy="10.5" r="6" fill={color} fillOpacity="0.12" />
     <path d="M15 15L20 20" strokeWidth={2} />
+    <path d="M8.5 8.8C9.1 8.2 9.9 7.9 10.8 7.9" strokeOpacity="0.65" />
+  </svg>
+);
+
+/** 39. 剪贴板复制（双层光学页片） */
+export const IconCopyClip: React.FC<IconProps> = ({ size = 14, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <rect x="8" y="7.5" width="11.5" height="12.5" rx="2.4" fill={color} fillOpacity="0.13" />
+    <path d="M15.5 7.5V5.8C15.5 4.8 14.7 4 13.7 4H6.3C5.3 4 4.5 4.8 4.5 5.8V14.7C4.5 15.7 5.3 16.5 6.3 16.5H8" />
+    <path d="M11 11.5H16.5M11 15H14.8" />
+  </svg>
+);
+
+/** 40. 知学晶钻积分徽标 */
+export const IconDiamondGem: React.FC<IconProps> = ({ size = 15, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <polygon points="12,3.2 19.8,9 12,20.8 4.2,9" fill={color} fillOpacity="0.16" />
+    <path d="M4.2 9H19.8M8.4 3.8L12 9L15.6 3.8M12 9V20.8" strokeOpacity="0.85" />
+  </svg>
+);
+
+/** 41. 昼间日曜图标 */
+export const IconSunDay: React.FC<IconProps> = ({ size = 16, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <circle cx="12" cy="12" r="4.2" fill={color} fillOpacity="0.2" />
+    <path d="M12 3V5.2M12 18.8V21M3 12H5.2M18.8 12H21M5.6 5.6L7.2 7.2M16.8 16.8L18.4 18.4M18.4 5.6L16.8 7.2M7.2 16.8L5.6 18.4" />
+  </svg>
+);
+
+/** 42. 夜间星月图标 */
+export const IconMoonNight: React.FC<IconProps> = ({ size = 16, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path
+      d="M19.5 14.5C18.3 15.1 16.9 15.4 15.5 15.4C10.8 15.4 7 11.6 7 6.9C7 5.6 7.3 4.4 7.8 3.3C5.2 4.6 3.5 7.4 3.5 10.6C3.5 15.3 7.3 19.1 12 19.1C15.4 19.1 18.3 17.2 19.5 14.5Z"
+      fill={color}
+      fillOpacity="0.18"
+    />
+    <path d="M17.5 5L18.1 6.5L19.6 7.1L18.1 7.7L17.5 9.2L16.9 7.7L15.4 7.1L16.9 6.5L17.5 5Z" fill={color} stroke="none" />
+  </svg>
+);
+
+/** 43. 拟人语音播报声场图标 */
+export const IconSpeakerPlay: React.FC<IconProps> = ({ size = 14, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path d="M4.5 9.5H8L12.8 5.5V18.5L8 14.5H4.5V9.5Z" fill={color} fillOpacity="0.18" />
+    <path d="M15.8 9C16.9 10.1 17.5 11 17.5 12C17.5 13 16.9 13.9 15.8 15" />
+    <path d="M18.4 6.6C20.1 8.1 21 9.9 21 12C21 14.1 20.1 15.9 18.4 17.4" strokeOpacity="0.7" />
+  </svg>
+);
+
+/** 44. 停止播报圆角方块 */
+export const IconStopSquare: React.FC<IconProps> = ({ size = 13, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <rect x="5.5" y="5.5" width="13" height="13" rx="2.8" fill={color} fillOpacity="0.24" />
+  </svg>
+);
+
+/** 45. 拍题与图像采集取景器 */
+export const IconCameraSnap: React.FC<IconProps> = ({ size = 15, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path
+      d="M4 8.5C4 7.4 4.9 6.5 6 6.5H8L9.5 4.5H14.5L16 6.5H18C19.1 6.5 20 7.4 20 8.5V17.5C20 18.6 19.1 19.5 18 19.5H6C4.9 19.5 4 18.6 4 17.5V8.5Z"
+      fill={color}
+      fillOpacity="0.12"
+    />
+    <circle cx="12" cy="12.8" r="3.2" fill={color} fillOpacity="0.2" />
+  </svg>
+);
+
+/** 46. 互动追问对话棱泡 */
+export const IconChatBubble: React.FC<IconProps> = ({ size = 14, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path
+      d="M4.5 6.8C4.5 5.5 5.5 4.5 6.8 4.5H17.2C18.5 4.5 19.5 5.5 19.5 6.8V14.2C19.5 15.5 18.5 16.5 17.2 16.5H9.6L5.2 19.6V16.5H6.8C5.5 16.5 4.5 15.5 4.5 14.2V6.8Z"
+      fill={color}
+      fillOpacity="0.14"
+    />
+    <path d="M8.5 9.2H15.5M8.5 12.4H13" />
+  </svg>
+);
+
+/** 47. 考点靶向自测准星 */
+export const IconTargetAim: React.FC<IconProps> = ({ size = 15, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <circle cx="12" cy="12" r="8" fill={color} fillOpacity="0.1" />
+    <circle cx="12" cy="12" r="4.2" fill={color} fillOpacity="0.18" />
+    <circle cx="12" cy="12" r="1.4" fill={color} stroke="none" />
+    <path d="M12 2.8V5.2M12 18.8V21.2M2.8 12H5.2M18.8 12H21.2" />
+  </svg>
+);
+
+/** 48. 签到奖励礼匣 */
+export const IconGiftCheckin: React.FC<IconProps> = ({ size = 15, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <rect x="4.5" y="9.5" width="15" height="10" rx="2.2" fill={color} fillOpacity="0.14" />
+    <rect x="3.5" y="6.5" width="17" height="3.2" rx="1.2" />
+    <path d="M12 6.5V19.5M12 6.5C10.2 6.5 8.5 5.6 8.5 4.3C8.5 3.4 9.3 2.8 10.2 2.8C11.3 2.8 12 4.3 12 6.5ZM12 6.5C13.8 6.5 15.5 5.6 15.5 4.3C15.5 3.4 14.7 2.8 13.8 2.8C12.7 2.8 12 4.3 12 6.5Z" />
+  </svg>
+);
+
+/** 49. 几何圆规三角尺 */
+export const IconCompassRuler: React.FC<IconProps> = ({ size = 15, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <polygon points="4.5,19.5 18.5,19.5 4.5,5.5" fill={color} fillOpacity="0.13" />
+    <polygon points="7.5,16.5 11.8,16.5 7.5,12.2" />
+    <path d="M15.5 4.5L19.5 8.5" strokeOpacity="0.7" />
   </svg>
 );
 

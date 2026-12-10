@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { IconCopyClip, IconVerifyCheck } from './EduIcons';
 
 interface CopyActionBtnProps {
   text?: string;
@@ -15,7 +16,7 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
   text,
   getText,
   label = '复制',
-  copiedLabel = '✓ 已复制',
+  copiedLabel = '已复制',
   compact = false,
   className = 'hk-wb-anchor-chip',
   style,
@@ -56,6 +57,8 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
     }
   };
 
+  const cleanCopiedText = copiedLabel.replace(/^[✓✔]\s*/, '');
+
   return (
     <button
       type="button"
@@ -65,7 +68,10 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
       data-testid={testId}
       style={{
         marginBottom: 0,
-        ...(compact ? { padding: '2px 7px', fontSize: 11.5 } : null),
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 5,
+        ...(compact ? { padding: '2px 8px', fontSize: 11.5 } : null),
         ...(copied
           ? {
               color: 'var(--success)',
@@ -79,7 +85,8 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
         ...style,
       }}
     >
-      <span>{copied ? copiedLabel : `📋 ${label}`}</span>
+      {copied ? <IconVerifyCheck size={13} /> : <IconCopyClip size={13} />}
+      <span>{copied ? cleanCopiedText : label}</span>
     </button>
   );
 };

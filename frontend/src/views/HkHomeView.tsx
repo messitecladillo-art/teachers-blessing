@@ -24,6 +24,8 @@ import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 import { OpticalBackdrop } from '../components/OpticalBackdrop';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { GlassLayer } from '../components/liquid-glass';
+import { CourseCoverArt } from '../components/CourseCoverArt';
+import { IconEditPen, IconLessonDoc, IconSpeakerPlay, IconStopSquare } from '../components/EduIcons';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -1150,7 +1152,8 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         onClick={() => handleToggleSpeakMsg(msg.id, msg.content)}
                         data-testid={`instant-speak-msg-${msg.id}`}
                       >
-                        {activeHomeSpeechMsgId === msg.id ? '⏹ 停止' : '🔊 朗读'}
+                        {activeHomeSpeechMsgId === msg.id ? <IconStopSquare size={12} /> : <IconSpeakerPlay size={13} />}
+                        <span>{activeHomeSpeechMsgId === msg.id ? '停止' : '朗读'}</span>
                       </button>
                       <CopyActionBtn text={msg.content} compact />
                     </div>
@@ -1323,7 +1326,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     className="btn btn-danger-soft btn-sm"
                     onClick={() => abortControllerRef.current?.abort()}
                   >
-                    ⏹ 停止
+                    <IconStopSquare size={12} /> 停止
                   </button>
                 </div>
                 {livePlanSteps.length > 0 && (
@@ -1411,7 +1414,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px' }}
                       data-testid={`instant-ref-pill-${rd.id}`}
                     >
-                      <span>📄 《{rd.title}》</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <IconLessonDoc size={13} />
+                      <span>《{rd.title}》</span>
+                    </span>
                       <button
                         type="button"
                         onClick={() => toggleReferencedDoc(rd)}
@@ -1587,7 +1593,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     onClick={() => abortControllerRef.current?.abort()}
                     aria-label="停止执行"
                   >
-                    ⏹ 停止
+                    <IconStopSquare size={12} /> 停止
                   </button>
                 ) : (
                   <button
@@ -1880,7 +1886,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     aria-label="停止生成课程"
                     data-testid="craft-stop-btn"
                   >
-                    ⏹ 停止生成
+                    <IconStopSquare size={12} /> 停止生成
                   </button>
                 ) : (
                   <button
@@ -2092,7 +2098,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     }}
                   >
                     <div style={{ height: 138, overflow: 'hidden', background: 'var(--bg-subtle)', position: 'relative' }}>
-                      <img src={assetUrl(item.cover_image)} alt={item.title.replace(/\$/g, '')} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                      <CourseCoverArt coverImage={item.cover_image} title={item.title} subject={item.subject} />
                       {enrolled && (
                         <span
                           className="badge badge-verified"
@@ -2185,7 +2191,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px' }}
                       data-testid={`instant-ref-pill-${rd.id}`}
                     >
-                      <span>📄 《{rd.title}》</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <IconLessonDoc size={13} />
+                      <span>《{rd.title}》</span>
+                    </span>
                       <button
                         type="button"
                         onClick={() => toggleReferencedDoc(rd)}
@@ -2496,7 +2505,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     onClick={() => abortControllerRef.current?.abort()}
                     aria-label="停止执行"
                   >
-                    ⏹ 停止
+                    <IconStopSquare size={12} /> 停止
                   </button>
                 ) : (
                   <button

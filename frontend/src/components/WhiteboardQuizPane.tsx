@@ -3,6 +3,7 @@ import { apiJson } from '../services/api';
 import { CourseLecture, CourseRecord, LectureQuizItem, LectureQuizSubmitResult } from '../types';
 import { smoothScrollBehavior, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import { MathText } from './MathText';
+import { IconChatBubble } from './EduIcons';
 
 interface WhiteboardQuizPaneProps {
   courseId: string;
@@ -767,7 +768,8 @@ export const WhiteboardQuizPane: React.FC<WhiteboardQuizPaneProps> = ({
                               onClick={() => onAskAboutWrongQuiz(q, graded.selected, graded.expected)}
                               data-testid={`wb-ask-wrong-${q.id}`}
                             >
-                              💬 追问错因
+                              <IconChatBubble size={13} />
+                            <span>追问错因</span>
                             </button>
                           )}
                           <button

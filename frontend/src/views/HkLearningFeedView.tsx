@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CalendarTaskItem, LearnerWeakTopic, StudyPlanRecord } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import { IconEditPen, IconHintBulb } from '../components/EduIcons';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 
 interface HkLearningFeedViewProps {
@@ -898,43 +900,16 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
         <div className="paper-folio" style={{ padding: '18px 20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div
-                className="hk-segmented"
-                role="tablist"
-                aria-label="学习日程分类"
-                style={{ '--seg-count': 2, '--seg-index': taskTab === 'confirmed' ? 0 : 1 } as React.CSSProperties}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-                  e.preventDefault();
-                  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-                  if (tabs.length < 2) return;
-                  const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-                  const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-                  tabs[nextIdx]?.click();
-                  tabs[nextIdx]?.focus();
-                }}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={taskTab === 'confirmed'}
-                  tabIndex={taskTab === 'confirmed' ? 0 : -1}
-                  className={`hk-segmented-btn ${taskTab === 'confirmed' ? 'active' : ''}`}
-                  onClick={() => setTaskTab('confirmed')}
-                >
-                  已确认任务
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={taskTab === 'pending'}
-                  tabIndex={taskTab === 'pending' ? 0 : -1}
-                  className={`hk-segmented-btn tabular-nums ${taskTab === 'pending' ? 'active' : ''}`}
-                  onClick={() => setTaskTab('pending')}
-                >
-                  待复习薄弱点 ({weakTopics.length})
-                </button>
-              </div>
+              <LiquidSegmentedTabs<'confirmed' | 'pending'>
+                ariaLabel="学习日程分类"
+                size="md"
+                value={taskTab}
+                onChange={setTaskTab}
+                options={[
+                  { value: 'confirmed', label: '已确认任务' },
+                  { value: 'pending', label: `待复习薄弱点 (${weakTopics.length})` },
+                ]}
+              />
               {(activePlan?.ics_artifact_id || activePlan?.ics_artifact?.id) && (
                 <a
                   href={resolveApiUrl(`/api/artifacts/${activePlan.ics_artifact_id || activePlan.ics_artifact?.id}/download`)}
@@ -955,47 +930,16 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
 
             {taskTab === 'confirmed' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div
-                  className="hk-segmented"
-                  role="tablist"
-                  aria-label="日历时间范围视图"
-                  style={{ '--seg-count': 2, '--seg-index': calRange === 'month' ? 0 : 1, padding: 2 } as React.CSSProperties}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-                    e.preventDefault();
-                    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'));
-                    if (tabs.length < 2) return;
-                    const curIdx = Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
-                    const nextIdx = (curIdx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-                    tabs[nextIdx]?.click();
-                    tabs[nextIdx]?.focus();
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={calRange === 'month'}
-                    tabIndex={calRange === 'month' ? 0 : -1}
-                    className={`hk-segmented-btn ${calRange === 'month' ? 'active' : ''}`}
-                    style={{ padding: '3px 9px', fontSize: 12 }}
-                    onClick={() => setCalRange('month')}
-                    data-testid="cal-range-month"
-                  >
-                    整月
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={calRange === 'week'}
-                    tabIndex={calRange === 'week' ? 0 : -1}
-                    className={`hk-segmented-btn ${calRange === 'week' ? 'active' : ''}`}
-                    style={{ padding: '3px 9px', fontSize: 12 }}
-                    onClick={() => setCalRange('week')}
-                    data-testid="cal-range-week"
-                  >
-                    本周
-                  </button>
-                </div>
+                <LiquidSegmentedTabs<'month' | 'week'>
+                  ariaLabel="日历时间范围视图"
+                  size="sm"
+                  value={calRange}
+                  onChange={setCalRange}
+                  options={[
+                    { value: 'month', label: '整月', testId: 'cal-range-month' },
+                    { value: 'week', label: '本周', testId: 'cal-range-week' },
+                  ]}
+                />
                 {isViewingNonToday && (
                   <button
                     type="button"
@@ -1351,7 +1295,8 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                             onClick={() => onPracticeTopic(w.topic_tag, w.subject)}
                             data-testid={`cal-tutor-weak-${w.id}`}
                           >
-                            💡 分步精讲
+                            <IconHintBulb size={13} />
+                            <span>分步精讲</span>
                           </button>
                         )}
                         <button

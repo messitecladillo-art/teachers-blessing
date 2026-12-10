@@ -70,6 +70,39 @@ function formatPlainSegment(raw: string, highlightRe: RegExp | null = null): str
 }
 
 /**
+ * Normalizes mathematical formulas according to scholarly typesetting habits
+ * (upright differential operator d, slanted Chinese inequalities ⩽/⩾, varnothing ∅,
+ * and upright multi-letter probability / linear-algebra operators).
+ */
+export function normalizeMathTypography(rawTex: string): string {
+  if (!rawTex) return rawTex;
+  let s = rawTex;
+  // Slanted inequality convention & varnothing
+  s = s
+    .replace(/\\leq(?![a-zA-Z])/g, '\\leqslant')
+    .replace(/\\geq(?![a-zA-Z])/g, '\\geqslant')
+    .replace(/\\le(?![a-zA-Z])/g, '\\leqslant')
+    .replace(/\\ge(?![a-zA-Z])/g, '\\geqslant')
+    .replace(/\\emptyset(?![a-zA-Z])/g, '\\varnothing');
+  // Upright differential operator in Leibniz derivatives \frac{d}{dx}, \frac{d^2 y}{dx^2}
+  s = s.replace(
+    /\\frac\{\s*d(\^[0-9]+)?(\s*[a-zA-Z])?\s*\}\{\s*d([a-zA-Z])(\^[0-9]+)?\s*\}/g,
+    (_m, p1, fn, v, p2) => `\\frac{\\mathrm{d}${p1 || ''}${fn || ''}}{\\mathrm{d}${v}${p2 || ''}}`
+  );
+  // Upright differential in integrals \int ... dx
+  if (/\\(?:i{1,3}|o)?int\b/.test(s)) {
+    s = s.replace(/(\\(?:i{1,3}|o)?int[\s\S]*?)(?<![\\a-zA-Z])(?:\s*|\\,)d([xyztuvsrθφω])\b/g, '$1\\,\\mathrm{d}$2');
+  }
+  // Upright multi-letter statistical & matrix operators when written bare before ( or {
+  s = s.replace(
+    /(?<![\\a-zA-Z])(Var|Cov|Corr|Bias|MSE|KL|rank|diag|supp)\s*(?=\(|\{|\[)/g,
+    '\\operatorname{$1}'
+  );
+  s = s.replace(/(?<![\\a-zA-Z])(argmax|argmin)(?![a-zA-Z])/g, '\\operatorname*{$1}');
+  return s;
+}
+
+/**
  * Splits text into math tokens ($$...$$, \[...\], \(...\), and unescaped $...$) and plain text tokens
  * so HTML line breaks, bold rules, and search highlights never corrupt KaTeX inline <svg><path d="..."/></svg> geometry.
  */
@@ -98,7 +131,7 @@ export const MathText: React.FC<MathTextProps> = ({
       const isDisplay = rawTok.startsWith('$$') || rawTok.startsWith('\\[');
       const isParenOrBracket =
         rawTok.startsWith('$$') || rawTok.startsWith('\\[') || rawTok.startsWith('\\(');
-      const tex = isParenOrBracket ? rawTok.slice(2, -2) : rawTok.slice(1, -1);
+      const tex = normalizeMathTypography(isParenOrBracket ? rawTok.slice(2, -2) : rawTok.slice(1, -1));
       try {
         const rendered = katex.renderToString(tex, {
           displayMode: isDisplay && !inline,

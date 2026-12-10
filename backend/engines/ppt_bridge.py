@@ -19,6 +19,7 @@ from pptx import Presentation
 
 from core.config import EXPORTS_DIR, PPT_MASTER_SCRIPTS_DIR, PPT_PROJECTS_DIR
 from engines.math_verifier import sample_function_plot
+from engines.ppt_image_artist import prepare_slide_visual_asset
 
 SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
@@ -159,6 +160,28 @@ THEMES: dict[str, ThemePalette] = {
         warn="#B45309",
         warn_soft="#FEF3C7",
         success="#15803D",
+        success_soft="#DCFCE7",
+    ),
+    "math_for_ai": ThemePalette(
+        id="math_for_ai",
+        name="朱砂数智 · 交叉讲义",
+        short_name="朱砂数智",
+        subtitle="源自现代智能数学教材美学，留白纸感配绯红标尺与炭墨推演框",
+        bg_primary="#FAF9F7",
+        bg_secondary="#F2F0EC",
+        surface="#FFFFFF",
+        surface_alt="#F3F3F5",
+        border="#DCD9D2",
+        ink_primary="#222222",
+        ink_secondary="#3D3D43",
+        ink_muted="#6E6E77",
+        accent="#B3002D",
+        accent_soft="#FCECEF",
+        accent_alt="#1E3A8A",
+        accent_alt_soft="#EEF2FF",
+        warn="#9A4E0A",
+        warn_soft="#FEF3C7",
+        success="#166534",
         success_soft="#DCFCE7",
     ),
 }
@@ -810,8 +833,36 @@ def _render_data_chart_panel(slide: dict[str, Any], slide_index: int, theme: The
     return "".join(parts)
 
 
-def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_slides: int, theme: ThemePalette) -> str:
-    """Compile a structured instructional slide dict into a strictly conforming ppt-master 1280x720 SVG."""
+def slide_layout_image_box(layout: str) -> tuple[int, int]:
+    """Return exact (width, height) pixel box for each AI-illustrated slide layout."""
+    key = str(layout or "steps").strip().lower()
+    if key == "cover":
+        return (1280, 720)
+    if key == "objectives":
+        return (336, 368)
+    if key in ("visual_graph", "data_chart"):
+        return (468, 108)
+    if key == "compare":
+        return (1144, 122)
+    if key == "timeline":
+        return (1144, 104)
+    if key == "example":
+        return (384, 174)
+    if key == "quiz":
+        return (320, 368)
+    return (1144, 114)
+
+
+def render_structured_slide_svg(
+    slide: dict[str, Any],
+    slide_index: int,
+    total_slides: int,
+    theme: ThemePalette,
+    *,
+    image_href: str = "",
+    art_label: str = "",
+) -> str:
+    """Compile a structured instructional slide dict into a strictly conforming ppt-master 1280x720 SVG with embedded AI editorial art."""
     layout = str(slide.get("layout", "steps")).strip().lower()
     if layout not in {"cover", "objectives", "compare", "steps", "timeline", "visual_graph", "data_chart", "example", "quiz"}:
         layout = "steps"
@@ -821,17 +872,18 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
     kicker = str(slide.get("kicker", f"SLIDE {slide_index:02d}")).strip()
     takeaway = str(slide.get("takeaway", "")).strip()
     cards: list[dict[str, Any]] = slide.get("cards") or []
+    safe_art_label = (art_label or "知学艺术配图")[:18]
 
     kicker_short = kicker[:22]
     kicker_w = max(188, min(420, int(sum(_visual_len(c) for c in kicker_short) * 14.5) + 44))
 
     header_pill = (
         f'<g id="slide_header_{slide_index}">'
-        f'<rect x="64" y="40" width="{kicker_w}" height="32" rx="16" ry="16" style="fill:{theme.accent_soft};stroke:{theme.accent};stroke-width:1"/>'
+        f'<rect x="60" y="34" width="{kicker_w}" height="30" rx="15" ry="15" style="fill:{theme.accent_soft};stroke:{theme.accent};stroke-width:1"/>'
         + _render_text_block(
             el_id=f"txt_s{slide_index}_kicker",
-            x=64 + kicker_w // 2,
-            y=61,
+            x=60 + kicker_w // 2,
+            y=54,
             text=kicker_short,
             font_size=13,
             fill=theme.accent,
@@ -842,8 +894,8 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
         )
         + _render_text_block(
             el_id=f"txt_s{slide_index}_page_num",
-            x=1216,
-            y=61,
+            x=1220,
+            y=54,
             text=f"{slide_index:02d} / {total_slides:02d}",
             font_size=14,
             fill=theme.ink_muted,
@@ -854,27 +906,27 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
         )
         + _render_text_block(
             el_id=f"txt_s{slide_index}_title",
-            x=64,
-            y=114,
+            x=60,
+            y=106,
             text=title,
-            font_size=34,
+            font_size=33,
             fill=theme.ink_primary,
             font_family="SimSun",
-            max_width=1140,
+            max_width=1150,
             font_weight="bold",
             max_lines=1,
         )
         + _render_text_block(
             el_id=f"txt_s{slide_index}_subtitle",
-            x=64,
-            y=150,
+            x=60,
+            y=142,
             text=subtitle,
-            font_size=17,
+            font_size=16,
             fill=theme.ink_muted,
-            max_width=1140,
+            max_width=1150,
             max_lines=1,
         )
-        + f'<line x1="64" y1="170" x2="1216" y2="170" style="stroke:{theme.border};stroke-width:1"/>'
+        + f'<line x1="60" y1="164" x2="1220" y2="164" style="stroke:{theme.border};stroke-width:1"/>'
         + "</g>"
     )
 
@@ -882,16 +934,16 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
     if takeaway and layout != "cover":
         footer_takeaway = (
             f'<g id="takeaway_bar_{slide_index}">'
-            f'<rect x="64" y="636" width="1152" height="52" rx="12" ry="12" style="fill:{theme.surface_alt};stroke:{theme.border};stroke-width:1"/>'
-            f'<rect x="64" y="636" width="6" height="52" rx="3" ry="3" style="fill:{theme.accent};stroke:none"/>'
+            f'<rect x="60" y="636" width="1160" height="50" rx="12" ry="12" style="fill:{theme.surface_alt};stroke:{theme.border};stroke-width:1"/>'
+            f'<rect x="60" y="636" width="6" height="50" rx="3" ry="3" style="fill:{theme.accent};stroke:none"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_takeaway",
-                x=88,
-                y=668,
+                x=84,
+                y=667,
                 text=f"核心结论：{takeaway}",
                 font_size=16,
                 fill=theme.ink_secondary,
-                max_width=1100,
+                max_width=1112,
                 font_weight="bold",
                 max_lines=1,
             )
@@ -904,32 +956,30 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
         badge_1 = str(cards[0].get("heading", "可核验推理")) if len(cards) > 0 else "师范生微格教学"
         badge_2 = str(cards[1].get("heading", "可直接编辑课件")) if len(cards) > 1 else "关键步骤与计算核对"
         badge_3 = str(cards[2].get("heading", "分层探究练习")) if len(cards) > 2 else "学情闭环导学"
+        img_tag = (
+            f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="0" y="0" width="1280" height="720" preserveAspectRatio="xMidYMid slice"/>'
+            if image_href
+            else ""
+        )
         body_parts.append(
             f'<g id="hero_decor_{slide_index}">'
-            f'<rect x="0" y="0" width="1280" height="720" style="fill:{theme.bg_primary};stroke:none"/>'
-            f'<circle cx="1120" cy="140" r="220" style="fill:{theme.accent_soft};fill-opacity:0.75;stroke:none"/>'
-            f'<circle cx="1180" cy="540" r="180" style="fill:{theme.accent_alt_soft};fill-opacity:0.7;stroke:none"/>'
-            f'<rect x="76" y="76" width="1128" height="568" rx="22" ry="22" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
-            f'<rect x="76" y="76" width="16" height="568" rx="8" ry="8" style="fill:{theme.accent};stroke:none"/>'
-            f'<line x1="940" y1="220" x2="1156" y2="220" style="stroke:{theme.border};stroke-width:1;stroke-dasharray:4,4"/>'
-            f'<line x1="940" y1="300" x2="1156" y2="300" style="stroke:{theme.border};stroke-width:1;stroke-dasharray:4,4"/>'
-            f'<line x1="1048" y1="140" x2="1048" y2="380" style="stroke:{theme.border};stroke-width:1;stroke-dasharray:4,4"/>'
-            f'<polyline points="948,348 980,290 1018,224 1052,256 1094,296 1128,236 1152,162" style="fill:none;stroke:{theme.accent};stroke-width:3.5"/>'
-            f'<circle cx="1018" cy="224" r="6" style="fill:{theme.surface};stroke:{theme.accent_alt};stroke-width:3"/>'
-            f'<circle cx="1094" cy="296" r="6" style="fill:{theme.surface};stroke:{theme.accent_alt};stroke-width:3"/>'
-            "</g>"
+            f'<rect id="bg_canvas" x="0" y="0" width="1280" height="720" style="fill:{theme.bg_primary};stroke:none"/>'
+            + img_tag
+            + f'<rect x="52" y="58" width="612" height="604" rx="24" ry="24" style="fill:{theme.surface};fill-opacity:0.92;stroke:{theme.border};stroke-width:1.5"/>'
+            + f'<rect x="52" y="58" width="12" height="604" rx="6" ry="6" style="fill:{theme.accent};stroke:none"/>'
+            + "</g>"
         )
         hero_kicker = kicker[:24]
-        hero_kw = max(236, min(480, int(sum(_visual_len(c) for c in hero_kicker) * 16.0) + 48))
+        hero_kw = max(230, min(460, int(sum(_visual_len(c) for c in hero_kicker) * 15.5) + 44))
         body_parts.append(
             f'<g id="hero_content_{slide_index}">'
-            f'<rect x="136" y="136" width="{hero_kw}" height="38" rx="19" ry="19" style="fill:{theme.accent_soft};stroke:{theme.accent};stroke-width:1"/>'
+            f'<rect x="92" y="102" width="{hero_kw}" height="36" rx="18" ry="18" style="fill:{theme.accent_soft};stroke:{theme.accent};stroke-width:1"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_kicker",
-                x=136 + hero_kw // 2,
-                y=161,
+                x=92 + hero_kw // 2,
+                y=126,
                 text=hero_kicker,
-                font_size=15,
+                font_size=14,
                 fill=theme.accent,
                 max_width=hero_kw - 24,
                 font_weight="bold",
@@ -938,46 +988,47 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
             )
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_title",
-                x=136,
-                y=246,
+                x=92,
+                y=198,
                 text=title,
-                font_size=46,
+                font_size=40,
                 fill=theme.ink_primary,
                 font_family="SimSun",
-                max_width=770,
+                max_width=532,
                 font_weight="bold",
-                line_height=1.28,
+                line_height=1.30,
                 max_lines=2,
             )
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_subtitle",
-                x=136,
-                y=384,
-                text=subtitle or "面向师范生微格教学与高校深度学习的可核验课件系统",
-                font_size=21,
+                x=92,
+                y=320,
+                text=subtitle or "面向微格教学与深度学习的结构化视觉讲义",
+                font_size=18,
                 fill=theme.ink_secondary,
-                max_width=780,
+                max_width=524,
                 line_height=1.45,
                 max_lines=2,
             )
-            + f'<line x1="136" y1="472" x2="1144" y2="472" style="stroke:{theme.border};stroke-width:1"/>'
+            + f'<line x1="92" y1="402" x2="624" y2="402" style="stroke:{theme.border};stroke-width:1"/>'
             + "</g>"
         )
-        # 3 capability pills at bottom of cover
+        # 3 vertical editorial capsules inside the left card so the right 50% AI illustration remains 100% unobstructed
         for i, btxt in enumerate([badge_1, badge_2, badge_3]):
-            bx = 136 + i * 338
+            by = 428 + i * 64
+            dot_c = theme.accent if i % 2 == 0 else theme.accent_alt
             body_parts.append(
                 f'<g id="cover_pill_{i+1}">'
-                f'<rect x="{bx}" y="512" width="312" height="72" rx="14" ry="14" style="fill:{theme.surface_alt};stroke:{theme.border};stroke-width:1"/>'
-                f'<circle cx="{bx+30}" cy="548" r="10" style="fill:{theme.accent if i%2==0 else theme.accent_alt};stroke:none"/>'
+                f'<rect x="92" y="{by}" width="532" height="50" rx="13" ry="13" style="fill:{theme.surface_alt};stroke:{theme.border};stroke-width:1"/>'
+                f'<circle cx="120" cy="{by+25}" r="8" style="fill:{dot_c};stroke:none"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_pill_{i+1}",
-                    x=bx + 54,
-                    y=554,
+                    x=142,
+                    y=by + 31,
                     text=btxt,
-                    font_size=17,
+                    font_size=16,
                     fill=theme.ink_primary,
-                    max_width=242,
+                    max_width=462,
                     font_weight="bold",
                     max_lines=1,
                 )
@@ -1001,25 +1052,36 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
         else:
             body_parts.append(_render_data_chart_panel(slide, slide_index, theme))
 
+        if image_href:
+            body_parts.append(
+                f'<g id="side_art_banner_{slide_index}">'
+                f'<rect x="744" y="186" width="476" height="120" rx="15" ry="15" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="752" y="192" width="460" height="108" preserveAspectRatio="xMidYMid slice"/>'
+                "</g>"
+            )
+
         right_cards = (cards or [
             {"heading": "直观观察锚点", "body": "观察曲线升降区间与导数在零点两侧的正负变号规律。"},
             {"heading": "核心逻辑闭环", "body": "驻点未必是极值点，需同时检验左右两侧导数符号是否异号。"},
             {"heading": "教学板演贴士", "body": "课堂演示先画导数正负草图，再反推原函数增减轮廓。"},
         ])[:3]
+        start_y = 316 if image_href else 192
+        step_y = 102 if image_href else 144
+        card_h = 94 if image_href else 130
         for idx, card in enumerate(right_cards):
-            cy = 192 + idx * 144
+            cy = start_y + idx * step_y
             is_warn = idx == 2
             ac = theme.accent_alt if is_warn else theme.accent
             soft = theme.accent_alt_soft if is_warn else theme.accent_soft
             body_parts.append(
                 f'<g id="side_insight_{idx+1}">'
-                f'<rect x="748" y="{cy}" width="468" height="130" rx="14" ry="14" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
-                f'<rect x="748" y="{cy}" width="6" height="130" rx="3" ry="3" style="fill:{ac};stroke:none"/>'
-                f'<rect x="772" y="{cy+18}" width="32" height="24" rx="8" ry="8" style="fill:{soft};stroke:none"/>'
+                f'<rect x="744" y="{cy}" width="476" height="{card_h}" rx="14" ry="14" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<rect x="744" y="{cy}" width="6" height="{card_h}" rx="3" ry="3" style="fill:{ac};stroke:none"/>'
+                f'<rect x="766" y="{cy+14}" width="32" height="22" rx="7" ry="7" style="fill:{soft};stroke:none"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_vg{idx+1}_num",
-                    x=788,
-                    y=cy + 35,
+                    x=782,
+                    y=cy + 30,
                     text=f"0{idx+1}",
                     font_size=12,
                     fill=ac,
@@ -1030,84 +1092,93 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
                 )
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_vg{idx+1}_head",
-                    x=814,
-                    y=cy + 36,
+                    x=808,
+                    y=cy + 31,
                     text=str(card.get("heading", f"洞察 {idx+1}")),
-                    font_size=18,
+                    font_size=17,
                     fill=theme.ink_primary,
-                    max_width=384,
+                    max_width=392,
                     font_weight="bold",
                     max_lines=1,
                 )
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_vg{idx+1}_body",
-                    x=772,
-                    y=cy + 68,
+                    x=766,
+                    y=cy + 56,
                     text=str(card.get("body", "")),
-                    font_size=15,
+                    font_size=14,
                     fill=theme.ink_secondary,
-                    max_width=424,
-                    line_height=1.42,
-                    max_lines=3,
+                    max_width=436,
+                    line_height=1.36,
+                    max_lines=2 if image_href else 3,
                 )
                 + "</g>"
             )
 
     elif layout == "timeline":
         four_cards = (cards + [{"heading": "课堂收束", "body": "回顾核心方法与随堂检验。"}] * 4)[:4]
+        if image_href:
+            body_parts.append(
+                f'<g id="timeline_art_frieze_{slide_index}">'
+                f'<rect x="60" y="180" width="1160" height="116" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="68" y="186" width="1144" height="104" preserveAspectRatio="xMidYMid slice"/>'
+                "</g>"
+            )
+        axis_y = 330 if image_href else 262
+        card_top = 358 if image_href else 300
+        card_h = 260 if image_href else 312
         body_parts.append(
             f'<g id="timeline_backbone_{slide_index}">'
-            f'<line x1="160" y1="262" x2="1120" y2="262" style="stroke:{theme.border};stroke-width:4"/>'
+            f'<line x1="160" y1="{axis_y}" x2="1120" y2="{axis_y}" style="stroke:{theme.border};stroke-width:4"/>'
             "</g>"
         )
         for idx, card in enumerate(four_cards):
-            cx = 64 + idx * 294
-            nx = cx + 135
+            cx = 60 + idx * 296
+            nx = cx + 136
             ac = theme.accent if idx % 2 == 0 else theme.accent_alt
             soft = theme.accent_soft if idx % 2 == 0 else theme.accent_alt_soft
             dur_txt = str(card.get("tag") or card.get("duration") or f"阶段 {idx+1}")
             body_parts.append(
                 f'<g id="timeline_node_{idx+1}">'
-                f'<rect x="{nx-48}" y="206" width="96" height="28" rx="14" ry="14" style="fill:{soft};stroke:{ac};stroke-width:1"/>'
+                f'<rect x="{nx-48}" y="{axis_y-26}" width="96" height="24" rx="12" ry="12" style="fill:{soft};stroke:{ac};stroke-width:1"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_tl{idx+1}_time",
                     x=nx,
-                    y=225,
+                    y=axis_y - 10,
                     text=dur_txt[:10],
-                    font_size=13,
+                    font_size=12,
                     fill=ac,
                     max_width=86,
                     font_weight="bold",
                     text_anchor="middle",
                     max_lines=1,
                 )
-                + f'<circle cx="{nx}" cy="262" r="14" style="fill:{theme.surface};stroke:{ac};stroke-width:4"/>'
-                + f'<circle cx="{nx}" cy="262" r="5" style="fill:{ac};stroke:none"/>'
-                + f'<rect x="{cx}" y="300" width="270" height="312" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
-                + f'<rect x="{cx}" y="300" width="270" height="8" rx="4" ry="4" style="fill:{ac};stroke:none"/>'
+                + f'<circle cx="{nx}" cy="{axis_y+8}" r="10" style="fill:{theme.surface};stroke:{ac};stroke-width:3.5"/>'
+                + f'<rect x="{cx}" y="{card_top}" width="272" height="{card_h}" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                + f'<rect x="{cx}" y="{card_top}" width="272" height="7" rx="3.5" ry="3.5" style="fill:{ac};stroke:none"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_tl{idx+1}_head",
-                    x=cx + 22,
-                    y=346,
+                    x=cx + 20,
+                    y=card_top + 42,
                     text=str(card.get("heading", f"环节 {idx+1}")),
-                    font_size=20,
+                    font_size=19,
                     fill=theme.ink_primary,
-                    max_width=226,
+                    max_width=232,
                     font_weight="bold",
-                    line_height=1.3,
+                    line_height=1.28,
                     max_lines=2,
                 )
-                + f'<line x1="{cx+22}" y1="398" x2="{cx+248}" y2="398" style="stroke:{theme.border};stroke-width:1"/>'
+                + f'<line x1="{cx+20}" y1="{card_top+82}" x2="{cx+252}" y2="{card_top+82}" style="stroke:{theme.border};stroke-width:1"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_tl{idx+1}_body",
-                    x=cx + 22,
-                    y=432,
+                    x=cx + 20,
+                    y=card_top + 112,
                     text=str(card.get("body", "")),
-                    font_size=16,
+                    font_size=15,
                     fill=theme.ink_secondary,
-                    max_width=226,
-                    line_height=1.48,
-                    max_lines=6,
+                    max_width=232,
+                    line_height=1.44,
+                    max_lines=5,
                 )
                 + "</g>"
             )
@@ -1115,8 +1186,17 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
     elif layout == "compare":
         left = cards[0] if len(cards) > 0 else {"heading": "核心概念 A", "body": "定义与判定条件说明", "tag": "正例特征"}
         right = cards[1] if len(cards) > 1 else {"heading": "核心概念 B / 易错辨析", "body": "对比差异与常见误区警示", "tag": "辨析对照"}
+        if image_href:
+            body_parts.append(
+                f'<g id="compare_art_diptych_{slide_index}">'
+                f'<rect x="60" y="180" width="1160" height="134" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="68" y="186" width="1144" height="122" preserveAspectRatio="xMidYMid slice"/>'
+                "</g>"
+            )
+        card_y = 328 if image_href else 196
+        card_h = 290 if image_href else 416
         for idx, (card, is_warn) in enumerate([(left, False), (right, True)]):
-            cx = 64 + idx * 592
+            cx = 60 + idx * 598
             accent_c = theme.warn if is_warn else theme.accent
             soft_c = theme.warn_soft if is_warn else theme.accent_soft
             heading = str(card.get("heading", f"维度 {idx+1}"))
@@ -1125,63 +1205,63 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
             bullets = card.get("bullets") or ([b.strip() for b in body.split("；") if b.strip()] if "；" in body else [body])
             body_parts.append(
                 f'<g id="compare_card_{idx+1}">'
-                f'<rect x="{cx}" y="196" width="560" height="416" rx="18" ry="18" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
-                f'<rect x="{cx}" y="196" width="560" height="10" rx="5" ry="5" style="fill:{accent_c};stroke:none"/>'
-                f'<rect x="{cx+28}" y="228" width="120" height="28" rx="14" ry="14" style="fill:{soft_c};stroke:none"/>'
+                f'<rect x="{cx}" y="{card_y}" width="562" height="{card_h}" rx="18" ry="18" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<rect x="{cx}" y="{card_y}" width="562" height="8" rx="4" ry="4" style="fill:{accent_c};stroke:none"/>'
+                f'<rect x="{cx+24}" y="{card_y+22}" width="116" height="26" rx="13" ry="13" style="fill:{soft_c};stroke:none"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_c{idx+1}_tag",
-                    x=cx + 88,
-                    y=247,
+                    x=cx + 82,
+                    y=card_y + 40,
                     text=tag[:12],
                     font_size=13,
                     fill=accent_c,
-                    max_width=108,
+                    max_width=106,
                     font_weight="bold",
                     text_anchor="middle",
                     max_lines=1,
                 )
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_c{idx+1}_head",
-                    x=cx + 28,
-                    y=292,
+                    x=cx + 154,
+                    y=card_y + 41,
                     text=heading,
-                    font_size=24,
+                    font_size=21,
                     fill=theme.ink_primary,
-                    max_width=504,
+                    max_width=384,
                     font_weight="bold",
                     max_lines=1,
                 )
-                + f'<line x1="{cx+28}" y1="312" x2="{cx+532}" y2="312" style="stroke:{theme.border};stroke-width:1"/>'
+                + f'<line x1="{cx+24}" y1="{card_y+62}" x2="{cx+538}" y2="{card_y+62}" style="stroke:{theme.border};stroke-width:1"/>'
             )
-            for bi, btext in enumerate(bullets[:4]):
-                by = 352 + bi * 64
+            for bi, btext in enumerate(bullets[:3]):
+                by = card_y + 98 + bi * 64
                 body_parts.append(
-                    f'<circle cx="{cx+38}" cy="{by-5}" r="5" style="fill:{accent_c};stroke:none"/>'
+                    f'<circle cx="{cx+34}" cy="{by-5}" r="5" style="fill:{accent_c};stroke:none"/>'
                     + _render_text_block(
                         el_id=f"txt_s{slide_index}_c{idx+1}_b{bi+1}",
-                        x=cx + 56,
+                        x=cx + 50,
                         y=by,
                         text=str(btext),
-                        font_size=18,
+                        font_size=16,
                         fill=theme.ink_secondary,
-                        max_width=476,
-                        line_height=1.35,
+                        max_width=486,
+                        line_height=1.36,
                         max_lines=2,
                     )
                 )
             body_parts.append("</g>")
-        # Center VS medallion
+        vs_y = card_y + card_h // 2
         body_parts.append(
             f'<g id="compare_vs_{slide_index}">'
-            f'<circle cx="640" cy="404" r="24" style="fill:{theme.surface};stroke:{theme.accent};stroke-width:2"/>'
+            f'<circle cx="640" cy="{vs_y}" r="22" style="fill:{theme.surface};stroke:{theme.accent};stroke-width:2"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_vs",
                 x=640,
-                y=410,
+                y=vs_y + 5,
                 text="VS",
-                font_size=14,
+                font_size=13,
                 fill=theme.accent,
-                max_width=40,
+                max_width=36,
                 font_weight="bold",
                 text_anchor="middle",
                 max_lines=1,
@@ -1194,28 +1274,29 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
         step_card = cards[1] if len(cards) > 1 else {"heading": "规范求解步骤", "body": "第 1 步：确定定义域；第 2 步：求导找驻点；第 3 步：列表判单调性与极值。"}
         trap_card = cards[2] if len(cards) > 2 else {"heading": "易错警示与核对", "body": "注意区间端点与不可导点检验，逐步核对导数正负变号。"}
 
+        left_w = 744 if image_href else 1152
         body_parts.append(
             f'<g id="example_problem_box">'
-            f'<rect x="64" y="192" width="1152" height="128" rx="16" ry="16" style="fill:{theme.accent_soft};stroke:{theme.accent};stroke-width:1.5"/>'
+            f'<rect x="60" y="184" width="{left_w}" height="132" rx="16" ry="16" style="fill:{theme.accent_soft};stroke:{theme.accent};stroke-width:1.5"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_prob_head",
-                x=92,
-                y=226,
+                x=86,
+                y=218,
                 text=str(main_card.get("heading", "典型例题")),
-                font_size=20,
+                font_size=19,
                 fill=theme.accent,
-                max_width=1090,
+                max_width=left_w - 52,
                 font_weight="bold",
                 max_lines=1,
             )
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_prob_body",
-                x=92,
-                y=260,
+                x=86,
+                y=252,
                 text=str(main_card.get("body", "")),
-                font_size=19,
+                font_size=17,
                 fill=theme.ink_primary,
-                max_width=1090,
+                max_width=left_w - 52,
                 line_height=1.42,
                 max_lines=2,
             )
@@ -1223,170 +1304,279 @@ def render_structured_slide_svg(slide: dict[str, Any], slide_index: int, total_s
         )
         body_parts.append(
             f'<g id="example_solution_box">'
-            f'<rect x="64" y="340" width="724" height="274" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+            f'<rect x="60" y="330" width="744" height="288" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_sol_head",
-                x=92,
-                y=380,
+                x=86,
+                y=368,
                 text=str(step_card.get("heading", "分步规范推导")),
-                font_size=22,
+                font_size=21,
                 fill=theme.ink_primary,
-                max_width=668,
+                max_width=690,
                 font_weight="bold",
                 max_lines=1,
             )
-            + f'<line x1="92" y1="398" x2="760" y2="398" style="stroke:{theme.border};stroke-width:1"/>'
+            + f'<line x1="86" y1="386" x2="778" y2="386" style="stroke:{theme.border};stroke-width:1"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_sol_body",
-                x=92,
-                y=432,
+                x=86,
+                y=418,
                 text=str(step_card.get("body", "")),
-                font_size=18,
+                font_size=17,
                 fill=theme.ink_secondary,
-                max_width=668,
-                line_height=1.48,
+                max_width=690,
+                line_height=1.46,
                 max_lines=6,
             )
             + "</g>"
         )
+        if image_href:
+            body_parts.append(
+                f'<g id="example_art_box_{slide_index}">'
+                f'<rect x="822" y="184" width="398" height="186" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="830" y="190" width="382" height="174" preserveAspectRatio="xMidYMid slice"/>'
+                "</g>"
+            )
+        trap_y = 384 if image_href else 340
+        trap_h = 234 if image_href else 274
         body_parts.append(
             f'<g id="example_trap_box">'
-            f'<rect x="812" y="340" width="404" height="274" rx="16" ry="16" style="fill:{theme.warn_soft};stroke:{theme.warn};stroke-width:1.5"/>'
+            f'<rect x="822" y="{trap_y}" width="398" height="{trap_h}" rx="16" ry="16" style="fill:{theme.warn_soft};stroke:{theme.warn};stroke-width:1.5"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_trap_head",
-                x=840,
-                y=380,
+                x=846,
+                y=trap_y + 36,
                 text=str(trap_card.get("heading", "易错警示与计算核对")),
-                font_size=21,
+                font_size=19,
                 fill=theme.warn,
-                max_width=348,
+                max_width=350,
                 font_weight="bold",
                 max_lines=1,
             )
-            + f'<line x1="840" y1="398" x2="1188" y2="398" style="stroke:{theme.warn};stroke-opacity:0.35;stroke-width:1"/>'
+            + f'<line x1="846" y1="{trap_y+52}" x2="1194" y2="{trap_y+52}" style="stroke:{theme.warn};stroke-opacity:0.35;stroke-width:1"/>'
             + _render_text_block(
                 el_id=f"txt_s{slide_index}_trap_body",
-                x=840,
-                y=434,
+                x=846,
+                y=trap_y + 84,
                 text=str(trap_card.get("body", "")),
-                font_size=18,
+                font_size=16,
                 fill=theme.ink_primary,
-                max_width=348,
-                line_height=1.48,
-                max_lines=6,
+                max_width=350,
+                line_height=1.45,
+                max_lines=5,
             )
             + "</g>"
         )
 
     elif layout == "objectives":
         grid_cards = (cards + [{"heading": "课堂巩固", "body": "完成对应练习巩固知识。"}] * 4)[:4]
+        if image_href:
+            body_parts.append(
+                f'<g id="objectives_art_showcase_{slide_index}">'
+                f'<rect x="60" y="184" width="352" height="434" rx="18" ry="18" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="68" y="192" width="336" height="368" preserveAspectRatio="xMidYMid slice"/>'
+                f'<rect x="68" y="570" width="336" height="38" rx="10" ry="10" style="fill:{theme.accent_soft};stroke:none"/>'
+                + _render_text_block(
+                    el_id=f"txt_s{slide_index}_art_cap",
+                    x=236,
+                    y=595,
+                    text=safe_art_label,
+                    font_size=13,
+                    fill=theme.accent,
+                    max_width=312,
+                    font_weight="bold",
+                    text_anchor="middle",
+                    max_lines=1,
+                )
+                + "</g>"
+            )
+        base_x = 434 if image_href else 64
+        col_step = 402 if image_href else 588
+        card_w = 384 if image_href else 564
         for idx, card in enumerate(grid_cards):
             col = idx % 2
             row = idx // 2
-            cx = 64 + col * 588
-            cy = 194 + row * 212
+            cx = base_x + col * col_step
+            cy = 184 + row * 224
             is_alt = idx in (1, 2)
             ac = theme.accent_alt if is_alt else theme.accent
             soft = theme.accent_alt_soft if is_alt else theme.accent_soft
             body_parts.append(
                 f'<g id="grid_card_{idx+1}">'
-                f'<rect x="{cx}" y="{cy}" width="564" height="192" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
-                f'<rect x="{cx}" y="{cy}" width="564" height="6" rx="3" ry="3" style="fill:{ac};stroke:none"/>'
-                f'<rect x="{cx+24}" y="{cy+26}" width="44" height="44" rx="12" ry="12" style="fill:{soft};stroke:none"/>'
+                f'<rect x="{cx}" y="{cy}" width="{card_w}" height="210" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<rect x="{cx}" y="{cy}" width="{card_w}" height="6" rx="3" ry="3" style="fill:{ac};stroke:none"/>'
+                f'<rect x="{cx+22}" y="{cy+24}" width="40" height="40" rx="11" ry="11" style="fill:{soft};stroke:none"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_g{idx+1}_num",
-                    x=cx + 46,
-                    y=cy + 55,
+                    x=cx + 42,
+                    y=cy + 51,
                     text=f"0{idx+1}",
-                    font_size=19,
+                    font_size=17,
                     fill=ac,
-                    max_width=40,
+                    max_width=36,
                     font_weight="bold",
                     text_anchor="middle",
                     max_lines=1,
                 )
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_g{idx+1}_head",
-                    x=cx + 84,
-                    y=cy + 55,
+                    x=cx + 74,
+                    y=cy + 51,
                     text=str(card.get("heading", f"要点 {idx+1}")),
-                    font_size=22,
+                    font_size=20,
                     fill=theme.ink_primary,
-                    max_width=456,
+                    max_width=card_w - 94,
                     font_weight="bold",
                     max_lines=1,
                 )
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_g{idx+1}_body",
-                    x=cx + 24,
-                    y=cy + 100,
+                    x=cx + 22,
+                    y=cy + 96,
                     text=str(card.get("body", "")),
-                    font_size=17,
+                    font_size=15,
                     fill=theme.ink_secondary,
-                    max_width=516,
+                    max_width=card_w - 44,
                     line_height=1.42,
-                    max_lines=3,
+                    max_lines=4,
                 )
                 + "</g>"
             )
 
-    else:
-        # "steps" or "quiz": 3-column architectural flow with vector polygon arrowheads
+    elif layout == "quiz" and image_href:
         three_cards = (cards + [{"heading": "拓展归纳", "body": "迁移到同类综合题型。"}] * 3)[:3]
+        body_parts.append(
+            f'<g id="quiz_art_showcase_{slide_index}">'
+            f'<rect x="60" y="184" width="336" height="434" rx="18" ry="18" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+            f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="68" y="192" width="320" height="368" preserveAspectRatio="xMidYMid slice"/>'
+            f'<rect x="68" y="570" width="320" height="38" rx="10" ry="10" style="fill:{theme.accent_soft};stroke:none"/>'
+            + _render_text_block(
+                el_id=f"txt_s{slide_index}_quiz_cap",
+                x=228,
+                y=595,
+                text=safe_art_label,
+                font_size=13,
+                fill=theme.accent,
+                max_width=300,
+                font_weight="bold",
+                text_anchor="middle",
+                max_lines=1,
+            )
+            + "</g>"
+        )
         for idx, card in enumerate(three_cards):
-            cx = 64 + idx * 394
+            cy = 184 + idx * 148
             ac = theme.accent if idx != 1 else theme.accent_alt
             soft = theme.accent_soft if idx != 1 else theme.accent_alt_soft
-            step_label = "STEP" if layout == "steps" else "TASK"
             body_parts.append(
                 f'<g id="step_card_{idx+1}">'
-                f'<rect x="{cx}" y="198" width="364" height="414" rx="18" ry="18" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
-                f'<rect x="{cx+26}" y="226" width="96" height="30" rx="15" ry="15" style="fill:{soft};stroke:none"/>'
+                f'<rect x="416" y="{cy}" width="804" height="136" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<rect x="416" y="{cy}" width="8" height="136" rx="4" ry="4" style="fill:{ac};stroke:none"/>'
+                f'<rect x="442" y="{cy+20}" width="92" height="26" rx="13" ry="13" style="fill:{soft};stroke:none"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_st{idx+1}_badge",
-                    x=cx + 74,
-                    y=247,
-                    text=f"{step_label} 0{idx+1}",
-                    font_size=13,
+                    x=488,
+                    y=cy + 38,
+                    text=f"TASK 0{idx+1}",
+                    font_size=12,
                     fill=ac,
-                    max_width=88,
+                    max_width=84,
                     font_weight="bold",
                     text_anchor="middle",
                     max_lines=1,
                 )
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_st{idx+1}_head",
-                    x=cx + 26,
-                    y=292,
-                    text=str(card.get("heading", f"阶段 {idx+1}")),
-                    font_size=24,
+                    x=548,
+                    y=cy + 39,
+                    text=str(card.get("heading", f"任务 {idx+1}")),
+                    font_size=20,
                     fill=theme.ink_primary,
-                    max_width=312,
+                    max_width=648,
                     font_weight="bold",
-                    line_height=1.32,
-                    max_lines=2,
+                    max_lines=1,
                 )
-                + f'<line x1="{cx+26}" y1="348" x2="{cx+338}" y2="348" style="stroke:{theme.border};stroke-width:1"/>'
                 + _render_text_block(
                     el_id=f"txt_s{slide_index}_st{idx+1}_body",
-                    x=cx + 26,
-                    y=386,
+                    x=442,
+                    y=cy + 76,
                     text=str(card.get("body", "")),
-                    font_size=18,
+                    font_size=16,
                     fill=theme.ink_secondary,
-                    max_width=312,
-                    line_height=1.48,
-                    max_lines=6,
+                    max_width=752,
+                    line_height=1.42,
+                    max_lines=2,
+                )
+                + "</g>"
+            )
+
+    else:
+        # "steps" (or un-illustrated "quiz"): Top panoramic AI flow banner + 3-column architectural flow
+        three_cards = (cards + [{"heading": "拓展归纳", "body": "迁移到同类综合题型。"}] * 3)[:3]
+        if image_href:
+            body_parts.append(
+                f'<g id="steps_art_banner_{slide_index}">'
+                f'<rect x="60" y="180" width="1160" height="126" rx="16" ry="16" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<image id="img_s{slide_index}_art" href="{xml_escape(image_href)}" x="68" y="186" width="1144" height="114" preserveAspectRatio="xMidYMid slice"/>'
+                "</g>"
+            )
+        card_y = 322 if image_href else 198
+        card_h = 296 if image_href else 414
+        for idx, card in enumerate(three_cards):
+            cx = 60 + idx * 398
+            ac = theme.accent if idx != 1 else theme.accent_alt
+            soft = theme.accent_soft if idx != 1 else theme.accent_alt_soft
+            step_label = "STEP" if layout == "steps" else "TASK"
+            body_parts.append(
+                f'<g id="step_card_{idx+1}">'
+                f'<rect x="{cx}" y="{card_y}" width="364" height="{card_h}" rx="18" ry="18" style="fill:{theme.surface};stroke:{theme.border};stroke-width:1.5"/>'
+                f'<rect x="{cx+24}" y="{card_y+22}" width="94" height="28" rx="14" ry="14" style="fill:{soft};stroke:none"/>'
+                + _render_text_block(
+                    el_id=f"txt_s{slide_index}_st{idx+1}_badge",
+                    x=cx + 71,
+                    y=card_y + 41,
+                    text=f"{step_label} 0{idx+1}",
+                    font_size=13,
+                    fill=ac,
+                    max_width=86,
+                    font_weight="bold",
+                    text_anchor="middle",
+                    max_lines=1,
+                )
+                + _render_text_block(
+                    el_id=f"txt_s{slide_index}_st{idx+1}_head",
+                    x=cx + 24,
+                    y=card_y + 82,
+                    text=str(card.get("heading", f"阶段 {idx+1}")),
+                    font_size=22,
+                    fill=theme.ink_primary,
+                    max_width=316,
+                    font_weight="bold",
+                    line_height=1.30,
+                    max_lines=2,
+                )
+                + f'<line x1="{cx+24}" y1="{card_y+128}" x2="{cx+340}" y2="{card_y+128}" style="stroke:{theme.border};stroke-width:1"/>'
+                + _render_text_block(
+                    el_id=f"txt_s{slide_index}_st{idx+1}_body",
+                    x=cx + 24,
+                    y=card_y + 160,
+                    text=str(card.get("body", "")),
+                    font_size=16,
+                    fill=theme.ink_secondary,
+                    max_width=316,
+                    line_height=1.46,
+                    max_lines=5,
                 )
                 + "</g>"
             )
             if idx < 2:
                 ax1 = cx + 368
-                ax2 = cx + 382
+                ax2 = cx + 384
+                ay = card_y + card_h // 2
                 body_parts.append(
                     f'<g id="arrow_{idx+1}">'
-                    f'<line x1="{ax1}" y1="404" x2="{ax2}" y2="404" style="stroke:{theme.accent};stroke-width:3"/>'
-                    f'<polygon points="{ax2+10},404 {ax2-1},397 {ax2-1},411" style="fill:{theme.accent};stroke:none"/>'
+                    f'<line x1="{ax1}" y1="{ay}" x2="{ax2}" y2="{ay}" style="stroke:{theme.accent};stroke-width:3"/>'
+                    f'<polygon points="{ax2+10},{ay} {ax2-1},{ay-7} {ax2-1},{ay+7}" style="fill:{theme.accent};stroke:none"/>'
                     "</g>"
                 )
 
@@ -1529,6 +1719,7 @@ def compile_ppt_project(
     title: str,
     slides: list[dict[str, Any]],
     theme_id: str = "porcelain_daylight",
+    subject: str = "",
     transition: str = "fade",
     animation: str = "auto",
 ) -> dict[str, Any]:
@@ -1540,10 +1731,11 @@ def compile_ppt_project(
         project_dir.mkdir(parents=True, exist_ok=True)
 
     svg_output_dir = project_dir / "svg_output"
+    images_dir = project_dir / "images"
     notes_dir = project_dir / "notes"
     validation_dir = project_dir / "validation"
     exports_dir = project_dir / "exports"
-    for d in (svg_output_dir, notes_dir, validation_dir, exports_dir):
+    for d in (svg_output_dir, images_dir, notes_dir, validation_dir, exports_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     # Clear previous slide files when slide count changes
@@ -1555,26 +1747,56 @@ def compile_ppt_project(
     total = len(slides)
     rendered_slides: list[dict[str, Any]] = []
     for idx, slide_data in enumerate(slides, start=1):
+        layout_key = str(slide_data.get("layout", "steps")).strip().lower()
+        box_w, box_h = slide_layout_image_box(layout_key)
+        art_info = prepare_slide_visual_asset(
+            deck_title=title,
+            subject=subject or str(slide_data.get("kicker") or ""),
+            slide=slide_data,
+            slide_index=idx,
+            project_images_dir=images_dir,
+            target_w=box_w,
+            target_h=box_h,
+        )
+
         custom_svg = slide_data.get("svg_code")
         if custom_svg and isinstance(custom_svg, str) and "<svg" in custom_svg:
-            raw_svg = custom_svg
+            # Swap inline web data URI back to project-relative ../images/ path for svg_quality_checker & svg_to_pptx
+            disk_raw_svg = re.sub(
+                r'(<image\b[^>]*\bid="img_s\d+_art"[^>]*\bhref=")data:image/[^"]+(")',
+                rf'\1{art_info["pptx_href"]}\2',
+                custom_svg,
+            )
+            disk_clean_svg = sanitize_ppt_svg(disk_raw_svg, fallback_bg=theme.bg_primary)
+            web_clean_svg = disk_clean_svg.replace(f'href="{art_info["pptx_href"]}"', f'href="{art_info["web_data_uri"]}"')
         else:
-            raw_svg = render_structured_slide_svg(slide_data, idx, total, theme)
+            raw_svg = render_structured_slide_svg(
+                slide_data,
+                idx,
+                total,
+                theme,
+                image_href=art_info["pptx_href"],
+                art_label=art_info["plate_label"],
+            )
+            disk_clean_svg = sanitize_ppt_svg(raw_svg, fallback_bg=theme.bg_primary)
+            web_clean_svg = disk_clean_svg.replace(f'href="{art_info["pptx_href"]}"', f'href="{art_info["web_data_uri"]}"')
 
-        clean_svg = sanitize_ppt_svg(raw_svg, fallback_bg=theme.bg_primary)
         svg_filename = f"slide_{idx:02d}.svg"
-        (svg_output_dir / svg_filename).write_text(clean_svg, encoding="utf-8")
+        (svg_output_dir / svg_filename).write_text(disk_clean_svg, encoding="utf-8")
 
         note_text = str(slide_data.get("speaker_notes") or f"第 {idx} 页讲解：{slide_data.get('title', '')}。{slide_data.get('takeaway', '')}").strip()
         (notes_dir / f"slide_{idx:02d}.md").write_text(f"# Slide {idx}\n\n{note_text}\n", encoding="utf-8")
 
-        editable_items = extract_editable_texts(clean_svg)
+        editable_items = extract_editable_texts(disk_clean_svg)
         rendered_slides.append(
             {
                 **slide_data,
                 "slide_number": idx,
                 "svg_filename": svg_filename,
-                "svg_code": clean_svg,
+                "svg_code": web_clean_svg,
+                "art_plate_id": art_info["plate_id"],
+                "art_label": art_info["plate_label"],
+                "art_public_path": art_info["public_path"],
                 "speaker_notes": note_text,
                 "editable_texts": editable_items,
             }

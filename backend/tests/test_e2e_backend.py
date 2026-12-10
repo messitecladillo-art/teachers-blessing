@@ -1781,7 +1781,7 @@ def test_v91_version_and_offline_mindmap_resilience(monkeypatch) -> None:
     import engines.agent_tools as agent_tools
     from core.database import get_conn
 
-    assert SHOWCASE_VERSION == "v9.2"
+    assert SHOWCASE_VERSION == "v9.4"
 
     async def _boom_llm(*args, **kwargs):
         raise RuntimeError("simulated transient cloud disconnect")
@@ -1907,6 +1907,89 @@ def test_v92_neural_tts_streaming_caching_and_voices(monkeypatch) -> None:
             assert r3.content == fake_mp3
         finally:
             cache_p.unlink(missing_ok=True)
+
+
+def test_v94_ai_illustrated_ppt_gaokao_exam_and_math_ai_corpus() -> None:
+    from engines.docx_compiler import compile_exam_docx
+
+    with TestClient(app) as client:
+        # 1. Verify math_for_ai theme + AI-illustrated showcase decks
+        th_res = client.get("/api/ppt/themes")
+        assert th_res.status_code == 200
+        theme_ids = {t["id"] for t in th_res.json()["themes"]}
+        assert "math_for_ai" in theme_ids
+
+        dk_res = client.get("/api/ppt/decks/deck_showcase_01")
+        assert dk_res.status_code == 200
+        deck = dk_res.json()["deck"]
+        assert deck["pptx_audit"]["native_verified"] is True
+        assert all("data:image/jpeg;base64," in s["svg_code"] for s in deck["slides"])
+        assert all(bool(s.get("art_label")) for s in deck["slides"])
+
+        # 2. Re-illustrate slide 2 and confirm AI artwork swaps cleanly while keeping native_verified
+        re_res = client.post("/api/ppt/decks/deck_showcase_01/slides/2/reillustrate")
+        assert re_res.status_code == 200
+        re_body = re_res.json()
+        assert re_body["ok"] is True
+        assert re_body["pptx_audit"]["native_verified"] is True
+        assert "data:image/jpeg;base64," in re_body["slides"][1]["svg_code"]
+
+        # 3. Verify Gaokao exam DOCX layout markers (绝密 ★ 启用前, 注意事项, 第Ⅰ卷/第Ⅱ卷)
+        sample_exam = {
+            "title": "普通高等学校招生全国统一考试模拟卷",
+            "subject": "数学",
+            "grade_level": "高三年级",
+            "total_score": 20,
+            "duration_minutes": 45,
+            "questions": [
+                {
+                    "id": "q1",
+                    "type": "单选题",
+                    "score": 5,
+                    "knowledge_point": "导数几何意义",
+                    "difficulty": "基础",
+                    "stem": "函数 $f(x)=x^3$ 在 $x=1$ 处的切线斜率为",
+                    "options": ["A. 1", "B. 2", "C. 3", "D. 6"],
+                    "answer": "C",
+                    "analysis": "$f'(x)=3x^2$，代入 $x=1$ 得 $3$。",
+                },
+                {
+                    "id": "q2",
+                    "type": "填空题",
+                    "score": 5,
+                    "knowledge_point": "布朗运动二次变差",
+                    "difficulty": "中等",
+                    "stem": "标准布朗运动在 $[0,2]$ 上的二次变差等于",
+                    "answer": "2",
+                    "analysis": "由 $(\\mathrm{d}W_t)^2 = \\mathrm{d}t$ 积分得 $2$。",
+                },
+                {
+                    "id": "q3",
+                    "type": "解答题",
+                    "score": 10,
+                    "knowledge_point": "凸函数梯度下降",
+                    "difficulty": "进阶",
+                    "stem": "证明二次损失 $L(x)=(x-3)^2$ 在 $\\mathbb{R}$ 上为严格凸函数并求全局极小点。",
+                    "answer": "$x^*=3$",
+                    "analysis": "$L''(x)=2>0$ 恒成立，故严格凸，令 $L'(x)=0$ 得唯一全局极小点 $x^*=3$。",
+                },
+            ],
+        }
+        stu_docx = compile_exam_docx(sample_exam, "gk_smoke", edition="student")
+        doc_obj = Document(str(stu_docx))
+        full_doc_txt = "\n".join(p.text for p in doc_obj.paragraphs)
+        assert "绝密 ★ 启用前" in full_doc_txt
+        assert "注意事项" in full_doc_txt
+        assert "第Ⅰ卷（选择题）" in full_doc_txt
+        assert "第Ⅱ卷（非选择题）" in full_doc_txt
+        stu_docx.unlink(missing_ok=True)
+
+        # 4. Verify new Math-for-AI, Stochastic Processes, and Open Textbooks KB docs are indexed
+        kb_res = client.get("/api/sources/list")
+        assert kb_res.status_code == 200
+        doc_ids = {d["id"] for d in kb_res.json()["documents"]}
+        assert {"doc_showcase_math_ai_04", "doc_showcase_stoch_05", "doc_showcase_open_books_06"}.issubset(doc_ids)
+
 
 
 

@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 录播课级拟人讲师领读、多音色即时切换与悬浮实时字幕语音舱</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 全画幅艺术生图课件工坊、标准高考试卷模板与数智交叉体系</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              新增「晓然、云泽、云峥、知夏」四款拟人讲师音色与语速精细调节，覆盖互动板书、课件试讲、分步答疑、教案板书、速查表串讲及讲义切片朗读；朗读时底部自动浮现光学语音控制台，支持实时同步字幕、暂停继续、讲师随时切换与讲授音频一键下载。
+              课件工坊全版式升级为 16:9 建筑线描与光学玻璃风专属艺术插画图文精排，支持一键「切换本页配图」与「朱砂数智」交叉学科主题；组卷工坊全面采用全国高考试卷标准版式（密封线、绝密启用标识、注意事项、统分栏、第Ⅰ/Ⅱ卷、自适应选项分栏与评分采分点）；新增人工智能数学基础、应用概率与随机过程及十三门核心数学教材导读体系，并统一升级教科书级数学公式排版规范。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 光学折射透镜分段控件、液态弹性按压与深浅色光波切换</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 录播课级拟人讲师领读、多音色即时切换与悬浮实时字幕语音舱</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              全站核心模式切换器升级为实体光学滑动透镜，切换时边缘自然折射放大底层内容并带弹簧回弹；主操作按钮具备液态果冻牵引与高光边缘，深浅色外观切换支持光波扩散过渡，并完整兼容系统「减少动态效果」偏好。
+              支持「晓然、云泽、云峥、知夏」四款拟人讲师音色与语速精细调节，覆盖互动板书、课件试讲、分步答疑、教案板书、速查表串讲及讲义切片朗读；朗读时底部自动浮现光学语音控制台，支持实时同步字幕、暂停继续、讲师随时切换与讲授音频一键下载。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 讲义胶囊多选、画布双击直编与题库跨册搜考点闭环</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 光学折射透镜分段控件、液态弹性按压与深浅色光波切换</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              即刻协助支持多份知识库讲义胶囊引用与执行前确认开关；课件画布支持双击文字直编与全套讲稿复制；组卷工坊支持全册跨单元搜考点与在线作答 J / K 键逐题跳转，动态函数实验舱支持极值驻点一键吸附定位。
+              核心模式切换器采用实体光学滑动透镜，切换时边缘自然折射放大底层内容并带弹性回弹；主操作按钮具备柔和牵引与高光边缘，深浅色外观切换支持光波扩散过渡，并完整兼容系统「减少动态效果」偏好。
             </div>
           </div>
 

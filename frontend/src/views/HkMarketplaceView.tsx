@@ -7,6 +7,8 @@ import { assetUrl } from '../utils/assets';
 import { smoothScrollBehavior, useAnimatedPresence } from '../utils/motion';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { OpticalBackdrop } from '../components/OpticalBackdrop';
+import { CourseCoverArt } from '../components/CourseCoverArt';
+import { IconCloseX } from '../components/EduIcons';
 
 function normCourseTitle(s: string): string {
   return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
@@ -281,7 +283,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   className={`hk-bento-card size-${b.size || 'medium'}`}
                   onClick={() => setPreviewItem(b)}
                 >
-                  <img src={assetUrl(b.cover_image)} alt={plainAttrText(b.title)} />
+                  <CourseCoverArt coverImage={b.cover_image} title={b.title} subject={b.subject} />
                   <div className="hk-bento-overlay">
                     <div className="hk-bento-meta-row">
                       <span className="hk-frosted-tag">{b.level}</span>
@@ -480,11 +482,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
               >
                 <div>
                   <div style={{ height: 148, overflow: 'hidden', background: 'var(--bg-subtle)' }}>
-                    <img
-                      src={assetUrl(it.cover_image)}
-                      alt={plainAttrText(it.title)}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
+                    <CourseCoverArt coverImage={it.cover_image} title={it.title} subject={it.subject} />
                   </div>
                   <div style={{ padding: '14px 16px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
@@ -661,14 +659,10 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                   boxShadow: 'var(--shadow-paper)',
                 }}
               >
-                ✕
+                <IconCloseX size={15} />
               </button>
               <div style={{ height: 190, borderRadius: 12, overflow: 'hidden', marginBottom: 16 }}>
-                <img
-                  src={assetUrl(cachedPreview.cover_image)}
-                  alt={plainAttrText(cachedPreview.title)}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                />
+                <CourseCoverArt coverImage={cachedPreview.cover_image} title={cachedPreview.title} subject={cachedPreview.subject} />
               </div>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                 <span className="badge badge-info">{cachedPreview.subject}</span>

@@ -3,6 +3,18 @@ import { createPortal } from 'react-dom';
 import { apiJson, uploadSourceFile } from '../services/api';
 import { SourceChunkHit, SourceDocMeta } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import {
+  IconCloseX,
+  IconEditPen,
+  IconLessonDoc,
+  IconSearchGlass,
+  IconSlideDeck,
+  IconSpeakerPlay,
+  IconStopSquare,
+  IconTrashClean,
+  IconUploadCloud,
+} from '../components/EduIcons';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { cleanUserFacingText, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
@@ -622,16 +634,165 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         onChange={handleUpload}
       />
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <HkIcon name="kb" size={24} />
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700 }}>个人知识库</h1>
-          <span className="badge badge-neutral">已收录 {docs.length} 份文档</span>
+      {/* Editorial Hero Command Card */}
+      <div
+        className="paper-folio"
+        style={{
+          padding: '22px 24px',
+          marginBottom: 20,
+          borderRadius: 20,
+          background:
+            'linear-gradient(180deg, rgba(232, 238, 249, 0.38) 0%, var(--bg-paper) 64%)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 16,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div
+              style={{
+                width: 46,
+                height: 46,
+                borderRadius: 14,
+                background: 'var(--accent-soft)',
+                border: '1px solid rgba(59, 79, 125, 0.16)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--accent)',
+                flexShrink: 0,
+              }}
+            >
+              <HkIcon name="kb" size={24} />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <h1 style={{ margin: 0, fontSize: 23, fontWeight: 700, letterSpacing: '-0.02em' }}>个人知识库</h1>
+                <span className="badge badge-info tabular-nums">已收录 {docs.length} 份文档</span>
+                {docs.length > 0 && (
+                  <span className="badge badge-neutral tabular-nums">
+                    {docs.reduce((acc, d) => acc + (d.chunk_count || 0), 0)} 章节 ·{' '}
+                    {docs.reduce((acc, d) => acc + (d.char_count || 0), 0).toLocaleString('zh-CN')} 字
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 4 }}>
+                集中管理教材、讲义与参考文档，自动切分章节结构并一键流转至课程、教案与课件工坊
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ height: 38, padding: '0 18px' }}
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+          >
+            <IconUploadCloud size={15} />
+            <span>{uploading ? uploadProgressText || '正在解析…' : '上传新资料'}</span>
+          </button>
         </div>
 
-        <button type="button" className="btn btn-primary btn-sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
-          {uploading ? uploadProgressText || '正在解析…' : '+ 上传新资料'}
-        </button>
+        {docs.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+              paddingTop: 14,
+              borderTop: '1px solid var(--border-hairline)',
+            }}
+            data-testid="kb-sort-bar"
+          >
+            <div
+              style={{
+                flex: '1 1 360px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 40,
+                padding: '0 6px 0 14px',
+                borderRadius: 999,
+                border: '1px solid var(--border-strong)',
+                background: 'var(--bg-elevated)',
+                boxShadow: 'inset 0 1px 2px rgba(15, 23, 42, 0.03)',
+              }}
+            >
+              <IconSearchGlass size={15} color="var(--ink-muted)" />
+              <input
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  border: 'none',
+                  outline: 'none',
+                  background: 'transparent',
+                  color: 'var(--ink-primary)',
+                  fontSize: 13.5,
+                  fontFamily: 'inherit',
+                }}
+                placeholder="输入关键词实时检索讲义章节（如：陪集、定义域、德摩根律）…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+                    e.stopPropagation();
+                    setQuery('');
+                  } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    void handleSearch();
+                  }
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ width: 26, height: 26, padding: 0, borderRadius: 999 }}
+                  aria-label="清空搜索词"
+                  onClick={() => setQuery('')}
+                >
+                  <IconCloseX size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                style={{ height: 30, padding: '0 14px', borderRadius: 999 }}
+                disabled={searching}
+                onClick={() => void handleSearch()}
+              >
+                {searching ? '查找中…' : '查找章节'}
+              </button>
+            </div>
+
+            {docs.length >= 2 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {(
+                  [
+                    { id: 'newest', label: '最新上传' },
+                    { id: 'chunks', label: '章节最多' },
+                    { id: 'chars', label: '字数最多' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={docSort === opt.id}
+                    className={`hk-chip-btn ${docSort === opt.id ? 'active' : ''}`}
+                    style={{ height: 32, padding: '0 12px', fontSize: 12 }}
+                    onClick={() => setDocSort(opt.id)}
+                    data-testid={`kb-sort-${opt.id}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {isDragOver && (
@@ -687,7 +848,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                   onClick={() => void handleTransferDoc('lesson', lastUploadedDoc)}
                   data-testid="kb-post-upload-to-lesson"
                 >
-                  {transferringKey === `lesson:${lastUploadedDoc.id}` ? '准备中…' : '📄 转教案'}
+                  <IconLessonDoc size={13} />
+                  <span>{transferringKey === `lesson:${lastUploadedDoc.id}` ? '准备中…' : '转教案'}</span>
                 </button>
                 <button
                   type="button"
@@ -696,7 +858,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                   onClick={() => void handleTransferDoc('ppt', lastUploadedDoc)}
                   data-testid="kb-post-upload-to-ppt"
                 >
-                  {transferringKey === `ppt:${lastUploadedDoc.id}` ? '准备中…' : '🎞️ 转课件'}
+                  <IconSlideDeck size={13} />
+                  <span>{transferringKey === `ppt:${lastUploadedDoc.id}` ? '准备中…' : '转课件'}</span>
                 </button>
               </>
             )}
@@ -713,13 +876,13 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               aria-label="关闭导入提示"
               onClick={() => setLastUploadedDoc(null)}
             >
-              ✕
+              <IconCloseX size={14} />
             </button>
           </div>
         </div>
       )}
 
-      {docs.length === 0 ? (
+      {docs.length === 0 && (
         <div
           className="paper-folio hk-view-enter"
           style={{ padding: '48px 24px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}
@@ -730,40 +893,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
             点击下方按钮或直接把教材、讲义、课件、习题拖入此页面，即可随时检索章节并一键打造专属课程。
           </div>
           <button type="button" className="btn btn-primary" disabled={uploading} onClick={() => fileRef.current?.click()}>
-            {uploading ? '正在解析…' : '+ 上传第一份讲义资料'}
-          </button>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', gap: 10, maxWidth: 640, marginBottom: 24, alignItems: 'center' }}>
-          <div className="hk-input-clear-wrap" style={{ flex: 1 }}>
-            <input
-              className="input"
-              style={{ borderRadius: 999, height: 42, paddingLeft: 18, paddingRight: 34 }}
-              placeholder="输入关键词实时检索讲义章节（如：陪集、定义域、德摩根律）..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
-                  e.stopPropagation();
-                  setQuery('');
-                } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  void handleSearch();
-                }
-              }}
-            />
-            {query && (
-              <button
-                type="button"
-                className="hk-input-clear-btn"
-                aria-label="清空搜索词"
-                onClick={() => setQuery('')}
-              >
-                ×
-              </button>
-            )}
-          </div>
-          <button type="button" className="btn btn-surface" disabled={searching} onClick={() => void handleSearch()}>
-            {searching ? '查找中…' : '查找章节'}
+            <IconUploadCloud size={15} />
+            <span>{uploading ? '正在解析…' : '上传第一份讲义资料'}</span>
           </button>
         </div>
       )}
@@ -824,44 +955,16 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
         </div>
       )}
 
-      {/* Documents Sort Bar + List */}
-      {docs.length >= 2 && (
-        <div
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}
-          data-testid="kb-sort-bar"
-        >
-          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 600 }}>已收录讲义资料</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {(
-              [
-                { id: 'newest', label: '最新上传' },
-                { id: 'chunks', label: '章节最多' },
-                { id: 'chars', label: '字数最多' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={docSort === opt.id}
-                className={`hk-chip-btn ${docSort === opt.id ? 'active' : ''}`}
-                style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
-                onClick={() => setDocSort(opt.id)}
-                data-testid={`kb-sort-${opt.id}`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))', gap: 16 }}>
-        {sortedDocs.map((d) => {
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 330px), 1fr))', gap: 16 }}>
+        {sortedDocs.map((d, docIdx) => {
           const docHitCount = hits.length > 0 ? hits.filter((h) => h.doc_id === d.id).length : 0;
+          const spineColors = ['var(--accent)', 'var(--teal)', '#6366f1'];
+          const spineTone = spineColors[docIdx % spineColors.length];
+          const extTag = ((d.filename || '').split('.').pop() || 'DOC').toUpperCase().slice(0, 4);
           return (
           <div
             key={d.id}
-            className="paper-folio"
+            className="paper-folio hk-market-card"
             role="button"
             tabIndex={0}
             aria-label={`查看《${d.title}》章节`}
@@ -879,42 +982,116 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
               }
             }}
             style={{
-              padding: '18px 20px',
+              padding: 0,
+              overflow: 'hidden',
+              borderRadius: 18,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              gap: 12,
               cursor: 'pointer',
               borderColor: docHitCount > 0 ? 'var(--accent)' : undefined,
-              boxShadow: docHitCount > 0 ? '0 0 0 1px var(--accent-soft)' : undefined,
-              transition: 'border-color 180ms var(--ease-out-expo), box-shadow 180ms var(--ease-out-expo)',
+              boxShadow: docHitCount > 0 ? '0 0 0 2px var(--accent-soft)' : undefined,
             }}
             data-hit-count={docHitCount > 0 ? docHitCount : undefined}
           >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ height: 3.5, width: '100%', background: spineTone, opacity: 0.85 }} />
+            <div style={{ padding: '16px 20px 14px', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span className="badge badge-info">{d.chunk_count} 个章节段落</span>
+                  <span
+                    className="mono-num"
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: 6,
+                      background: 'var(--bg-muted)',
+                      color: 'var(--ink-secondary)',
+                      letterSpacing: '0.03em',
+                    }}
+                  >
+                    {extTag}
+                  </span>
+                  <span className="badge badge-info tabular-nums">{d.chunk_count} 个章节</span>
+                  <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    {(d.char_count || 0).toLocaleString('zh-CN')} 字
+                  </span>
                   {docHitCount > 0 && (
                     <span className="badge badge-verified tabular-nums" data-testid={`kb-doc-hit-badge-${d.id}`}>
                       命中 {docHitCount} 节
                     </span>
                   )}
                 </div>
-                <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{d.char_count} 字</span>
+
+                {/* Subtle top-right document management icons */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                  {confirmDeleteId === d.id ? (
+                    <span className="hk-inline-confirm">
+                      <button
+                        type="button"
+                        className="btn btn-danger-soft btn-sm"
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        disabled={deletingId === d.id}
+                        onClick={() => handleDeleteDoc(d.id)}
+                      >
+                        {deletingId === d.id ? '删除中…' : '确认删除'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 6px', fontSize: 11.5 }}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        取消
+                      </button>
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ width: 28, height: 28, padding: 0, borderRadius: 8, color: 'var(--ink-muted)' }}
+                        title="重命名资料"
+                        aria-label={`重命名《${d.title}》`}
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          setRenameDraft(d.title);
+                          setRenamingDocId(d.id);
+                        }}
+                        data-testid={`kb-rename-doc-${d.id}`}
+                      >
+                        <IconEditPen size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ width: 28, height: 28, padding: 0, borderRadius: 8, color: 'var(--ink-muted)' }}
+                        title="移除资料"
+                        aria-label={`删除《${d.title}》`}
+                        onClick={() => {
+                          setRenamingDocId(null);
+                          setConfirmDeleteId(d.id);
+                        }}
+                      >
+                        <IconTrashClean size={13} />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
+
               {renamingDocId === d.id ? (
                 <div
                   data-kb-rename-root="true"
                   className="hk-stage-swap"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <input
                     className="input"
                     autoFocus
                     value={renameDraft}
-                    style={{ height: 30, fontSize: 13.5, fontWeight: 700, flex: '1 1 150px' }}
+                    style={{ height: 32, fontSize: 13.5, fontWeight: 700, flex: '1 1 150px' }}
                     onChange={(e) => setRenameDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
@@ -949,99 +1126,83 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, margin: '10px 0 4px' }}>
-                  <h3 style={{ margin: 0, fontSize: 16.5, color: 'var(--ink-primary)', minWidth: 0 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, lineHeight: 1.4, color: 'var(--ink-primary)' }}>
                     <MathText inline text={d.title} highlightQuery={query} />
                   </h3>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '2px 6px', fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}
-                    title="重命名资料"
-                    aria-label={`重命名《${d.title}》`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirmDeleteId(null);
-                      setRenameDraft(d.title);
-                      setRenamingDocId(d.id);
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: d.quality_note ? 'var(--success)' : 'var(--ink-muted)',
+                      marginTop: 5,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
-                    data-testid={`kb-rename-doc-${d.id}`}
                   >
-                    ✎
-                  </button>
-                </div>
-              )}
-              {d.quality_note && (
-                <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 6 }}>
-                  {cleanUserFacingText(d.quality_note)}
+                    {d.quality_note ? cleanUserFacingText(d.quality_note) : `来源文档：${d.filename || d.title}`}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => onBuildCourseFromDoc(d)}>
+            <div
+              style={{
+                padding: '10px 16px',
+                background: 'var(--bg-subtle)',
+                borderTop: '1px solid var(--border-hairline)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ height: 30, padding: '0 13px' }}
+                  onClick={() => onBuildCourseFromDoc(d)}
+                >
                   打造课程
                 </button>
-                <button type="button" className="btn btn-surface btn-sm" onClick={() => handleInspectDoc(d)}>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{ height: 30, padding: '0 11px' }}
+                  onClick={() => handleInspectDoc(d)}
+                >
                   查看章节
                 </button>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-                {onTransferDocToTeach ? (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-surface btn-sm"
-                      style={{ padding: '3px 9px', fontSize: 12 }}
-                      disabled={transferringKey !== null}
-                      onClick={() => void handleTransferDoc('lesson', d)}
-                      data-testid={`kb-to-lesson-${d.id}`}
-                    >
-                      {transferringKey === `lesson:${d.id}` ? '准备中…' : '📄 转教案'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-surface btn-sm"
-                      style={{ padding: '3px 9px', fontSize: 12 }}
-                      disabled={transferringKey !== null}
-                      onClick={() => void handleTransferDoc('ppt', d)}
-                      data-testid={`kb-to-ppt-${d.id}`}
-                    >
-                      {transferringKey === `ppt:${d.id}` ? '准备中…' : '🎞️ 转课件'}
-                    </button>
-                  </div>
-                ) : (
-                  <span />
-                )}
-                {confirmDeleteId === d.id ? (
-                  <span className="hk-inline-confirm">
-                    <button
-                      type="button"
-                      className="btn btn-danger-soft btn-sm"
-                      disabled={deletingId === d.id}
-                      onClick={() => handleDeleteDoc(d.id)}
-                    >
-                      {deletingId === d.id ? '删除中…' : '确认删除'}
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeleteId(null)}>
-                      取消
-                    </button>
-                  </span>
-                ) : (
+
+              {onTransferDocToTeach && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    style={{ color: 'var(--seal)' }}
-                    onClick={() => {
-                      setRenamingDocId(null);
-                      setConfirmDeleteId(d.id);
-                    }}
+                    style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                    disabled={transferringKey !== null}
+                    onClick={() => void handleTransferDoc('lesson', d)}
+                    data-testid={`kb-to-lesson-${d.id}`}
                   >
-                    删除
+                    <IconLessonDoc size={13} color="var(--accent)" />
+                    <span>{transferringKey === `lesson:${d.id}` ? '准备中…' : '转教案'}</span>
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                    disabled={transferringKey !== null}
+                    onClick={() => void handleTransferDoc('ppt', d)}
+                    data-testid={`kb-to-ppt-${d.id}`}
+                  >
+                    <IconSlideDeck size={13} color="var(--accent)" />
+                    <span>{transferringKey === `ppt:${d.id}` ? '准备中…' : '转课件'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
           );
@@ -1108,7 +1269,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                       onClick={() => void handleTransferDoc('lesson', cachedDoc, chunks, true)}
                       data-testid="kb-modal-to-lesson"
                     >
-                      📄 转教案
+                      <IconLessonDoc size={13} />
+                      <span>转教案</span>
                     </button>
                     <button
                       type="button"
@@ -1117,7 +1279,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                       onClick={() => void handleTransferDoc('ppt', cachedDoc, chunks, true)}
                       data-testid="kb-modal-to-ppt"
                     >
-                      🎞️ 转课件
+                      <IconSlideDeck size={13} />
+                      <span>转课件</span>
                     </button>
                   </>
                 )}
@@ -1265,7 +1428,8 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                                   onClick={() => handleToggleSpeakChunk(ch.id, cleanedTitle, cleanedBody)}
                                   data-testid={`kb-speak-chunk-${ch.id}`}
                                 >
-                                  {activeKbSpeechChunkId === ch.id ? '⏹ 停止' : '🔊 朗读'}
+                                  {activeKbSpeechChunkId === ch.id ? <IconStopSquare size={12} /> : <IconSpeakerPlay size={13} />}
+                                  <span>{activeKbSpeechChunkId === ch.id ? '停止' : '朗读'}</span>
                                 </button>
                                 <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
                                 {onAskFromChunk && (

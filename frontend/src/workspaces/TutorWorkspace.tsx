@@ -41,13 +41,18 @@ import {
   IconVerifyCheck,
   IconCrossCircle,
   IconBookmarkPlus,
+  IconCameraSnap,
+  IconChatBubble,
   IconTrashClean,
   IconCalendarPlan,
   IconDownloadBox,
   IconBridgeFlow,
   IconSympySigma,
   IconCompassBook,
+  IconSlideDeck,
+  IconSpeakerPlay,
   IconStarBadge,
+  IconStopSquare,
   IconFunctionCurve,
   IconEditPen,
 } from '../components/EduIcons';
@@ -1996,7 +2001,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       onClick={() => draftImgInputRef.current?.click()}
                       data-testid="tutor-upload-image-btn"
                     >
-                      📷 拍题/传草稿图
+                      <IconCameraSnap size={14} color="var(--accent)" />
+                  <span>拍题/传草稿图</span>
                     </button>
                   </div>
                   <input
@@ -2224,7 +2230,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 onClick={() => solveAbortRef.current?.abort()}
                 data-testid="tutor-stop-btn"
               >
-                ⏹ 停止解答（保留原草稿）
+                <IconStopSquare size={12} />
+                <span>停止解答（保留原草稿）</span>
               </button>
             ) : (
               <button
@@ -2364,7 +2371,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                         }
                         data-testid="btn-tutor-to-ppt"
                       >
-                        🎞️ 转为课件
+                        <IconSlideDeck size={13} color="var(--accent)" />
+                      <span>转为课件</span>
                       </button>
                       <button
                         type="button"
@@ -2600,7 +2608,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                                 }}
                                 data-testid={`btn-speak-step-${st.step}`}
                               >
-                                {activeTutorStepIdx === st.step ? '⏹ 停止' : '🔊 精讲'}
+                                {activeTutorStepIdx === st.step ? <IconStopSquare size={11} /> : <IconSpeakerPlay size={12} />}
+                                <span>{activeTutorStepIdx === st.step ? '停止' : '精讲'}</span>
                               </button>
                               <button
                                 type="button"
@@ -2620,7 +2629,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                                 }}
                                 data-testid={`btn-ask-step-${st.step}`}
                               >
-                                💬 追问此步
+                                <IconChatBubble size={12} />
+                                <span>追问此步</span>
                               </button>
                             </div>
                           </div>
@@ -3001,7 +3011,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                               }}
                               data-testid={`tutor-followup-speak-${f.id}`}
                             >
-                              {activeTutorFollowupId === f.id ? '⏹ 停止' : '🔊 朗读'}
+                              {activeTutorFollowupId === f.id ? <IconStopSquare size={11} /> : <IconSpeakerPlay size={12} />}
+                              <span>{activeTutorFollowupId === f.id ? '停止' : '朗读'}</span>
                             </button>
                             <CopyActionBtn text={f.content} compact />
                           </div>

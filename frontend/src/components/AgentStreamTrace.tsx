@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { IconCrossCircle, IconSpinnerOrbit } from './EduIcons';
+import { IconCrossCircle, IconSpinnerOrbit, IconStopSquare } from './EduIcons';
 
 interface AgentStreamTraceProps {
   isStreaming: boolean;
@@ -83,7 +83,8 @@ export const AgentStreamTrace: React.FC<AgentStreamTraceProps> = ({
                 onClick={onStop}
                 data-testid="stream-trace-stop-btn"
               >
-                ⏹ 停止
+                <IconStopSquare size={12} />
+                <span>停止</span>
               </button>
             )}
           </div>

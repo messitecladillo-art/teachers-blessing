@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { BoardBlock } from '../types';
 import { useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
-import { IconCloseX } from './EduIcons';
+import { IconCloseX, IconFunctionCurve } from './EduIcons';
 import { MathText } from './MathText';
 
 export interface BoardEditorPayload {
@@ -520,8 +520,9 @@ export const WhiteboardBlockEditorModal: React.FC<WhiteboardBlockEditorModalProp
                 </div>
               )}
               {visualExpr.trim() && (
-                <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>
-                  📈 关联图像：<span className="mono-num">{visualExpr.trim()}</span>
+                <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600, marginTop: 2, display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <IconFunctionCurve size={13} />
+                  <span>关联图像：<span className="mono-num">{visualExpr.trim()}</span></span>
                 </div>
               )}
             </div>

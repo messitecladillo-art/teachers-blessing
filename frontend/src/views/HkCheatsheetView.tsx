@@ -4,6 +4,15 @@ import { CheatsheetData, CheatsheetSection, CourseRecord } from '../types';
 import { CopyActionBtn } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { HkIcon } from '../components/HkAssets';
+import {
+  IconEditPen,
+  IconLessonDoc,
+  IconSlideDeck,
+  IconSpeakerPlay,
+  IconStopSquare,
+  IconTargetAim,
+} from '../components/EduIcons';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 import { latexToSpokenZh } from '../utils/speechMath';
 import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
@@ -418,219 +427,251 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
 
   return (
     <div className="hk-page-wrap">
-      <div className="no-print" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <button type="button" className="hk-pill-control" onClick={onBack}>
-            <span>←</span>
-            <span>{backLabel || (selectedCourse ? '返回课程空间' : '返回首页')}</span>
-          </button>
-          <HkIcon name="cheatsheet" size={20} />
-          <span style={{ fontSize: 16, fontWeight: 700 }}>可打印学科速查表</span>
+      <div
+        className="no-print paper-folio"
+        style={{
+          padding: '16px 20px',
+          borderRadius: 18,
+          marginBottom: 16,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        {/* Row 1: Navigation, Emblem & Source/Print Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="hk-pill-control" onClick={onBack}>
+              <span>←</span>
+              <span>{backLabel || (selectedCourse ? '返回课程空间' : '返回首页')}</span>
+            </button>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: 'var(--accent-soft)',
+                border: '1px solid rgba(59, 79, 125, 0.16)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <HkIcon name="cheatsheet" size={18} />
+            </div>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.2 }}>可打印学科速查表</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>结构化归纳定理公式与易错陷阱，支持 A4 多栏打印</div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {courses.length > 0 && (
+              <select
+                className="select"
+                aria-label="切换速查表课程"
+                data-testid="cheatsheet-course-select"
+                disabled={generating || savingSec}
+                style={{ width: 210, height: 34, borderRadius: 999, padding: '0 12px', fontSize: 12.5 }}
+                value={selectedCourse?.id || ''}
+                onChange={handleCourseChange}
+              >
+                <option value="">自由主题速查表</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!selectedCourse && (
+              <input
+                className="input"
+                style={{ width: 220, height: 34, borderRadius: 999 }}
+                placeholder="输入任意主题生成速查表..."
+                value={topicInput}
+                onChange={(e) => setTopicInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    void handleRegenerate();
+                  }
+                }}
+              />
+            )}
+            <button type="button" className="btn btn-surface btn-sm" disabled={generating} onClick={handleRegenerate}>
+              {generating ? '生成中…' : selectedCourse ? '刷新本课速查' : '生成主题速查'}
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" disabled={savingSec} onClick={() => void handleSafePrint()} data-testid="cheatsheet-print-btn">
+              打印 / 导出 PDF
+            </button>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {courses.length > 0 && (
-            <select
-              className="select"
-              aria-label="切换速查表课程"
-              data-testid="cheatsheet-course-select"
-              disabled={generating || savingSec}
-              style={{ width: 210, height: 34, borderRadius: 999, padding: '0 12px', fontSize: 12.5 }}
-              value={selectedCourse?.id || ''}
-              onChange={handleCourseChange}
-            >
-              <option value="">自由主题速查表</option>
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title}
-                </option>
-              ))}
-            </select>
-          )}
-          {!selectedCourse && (
-            <input
-              className="input"
-              style={{ width: 220, height: 34, borderRadius: 999 }}
-              placeholder="输入任意主题生成速查表..."
-              value={topicInput}
-              onChange={(e) => setTopicInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  void handleRegenerate();
-                }
-              }}
+        {/* Row 2: Recessed Optical Filter, Column Lens & Workflow Transfer Strip */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '8px 12px',
+            borderRadius: 12,
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div className="hk-input-clear-wrap" style={{ width: 196 }}>
+              <input
+                className="input"
+                style={{ width: '100%', height: 32, borderRadius: 999, padding: '0 28px 0 12px', fontSize: 12.5, background: 'var(--bg-paper)' }}
+                placeholder="页内查找公式/概念…"
+                value={filterQuery}
+                onChange={(e) => setFilterQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && filterQuery && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFilterQuery('');
+                  }
+                }}
+                data-testid="cheatsheet-filter-input"
+              />
+              {filterQuery && (
+                <button
+                  type="button"
+                  className="hk-input-clear-btn"
+                  aria-label="清空页内查找"
+                  onClick={() => setFilterQuery('')}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            {filterQuery.trim() && (
+              <span className="badge badge-neutral tabular-nums" data-testid="cheatsheet-match-count">
+                匹配 {matchedItemCount} 条
+              </span>
+            )}
+            <LiquidSegmentedTabs<'1' | '2' | '3'>
+              ariaLabel="速查表分栏布局"
+              size="sm"
+              value={String(cols) as '1' | '2' | '3'}
+              onChange={(v) => setCols(Number(v) as 1 | 2 | 3)}
+              options={[
+                { value: '1', label: '1 栏' },
+                { value: '2', label: '2 栏' },
+                { value: '3', label: '3 栏' },
+              ]}
             />
-          )}
-          <div className="hk-input-clear-wrap" style={{ width: 176 }}>
-            <input
-              className="input"
-              style={{ width: '100%', height: 34, borderRadius: 999, padding: '0 28px 0 12px', fontSize: 12.5 }}
-              placeholder="页内查找公式/概念…"
-              value={filterQuery}
-              onChange={(e) => setFilterQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && filterQuery && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFilterQuery('');
-                }
-              }}
-              data-testid="cheatsheet-filter-input"
-            />
-            {filterQuery && (
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {onPracticeSheet && (
               <button
                 type="button"
-                className="hk-input-clear-btn"
-                aria-label="清空页内查找"
-                onClick={() => setFilterQuery('')}
+                className="btn btn-surface btn-sm"
+                onClick={() => {
+                  const subj = selectedCourse?.subject || '高中数学';
+                  const grade = selectedCourse?.grade_level || '高二年级';
+                  const terms = (data.sections || [])
+                    .flatMap((s) => (s.items || []).map((it) => it.term))
+                    .filter(Boolean)
+                    .slice(0, 4);
+                  onPracticeSheet(
+                    subj,
+                    grade,
+                    `请围绕《${data.title}》的核心考点（${terms.join('、') || topicInput}）出 1 道典型综合辨析题，并附三级启发提示与变式自测。`
+                  );
+                }}
+                data-testid="btn-cs-practice"
               >
-                ×
+                <IconTargetAim size={13} color="var(--accent)" />
+                <span>自测本页考点</span>
               </button>
             )}
-          </div>
-          {filterQuery.trim() && (
-            <span className="badge badge-neutral tabular-nums" data-testid="cheatsheet-match-count">
-              匹配 {matchedItemCount} 条
-            </span>
-          )}
-          <div
-            className="hk-segmented"
-            role="tablist"
-            aria-label="速查表分栏布局"
-            style={{ '--seg-count': 3, '--seg-index': cols - 1 } as React.CSSProperties}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-              e.preventDefault();
-              const order: (1 | 2 | 3)[] = [1, 2, 3];
-              const idx = order.indexOf(cols);
-              const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
-              setCols(next);
-              const container = e.currentTarget;
-              window.requestAnimationFrame(() => {
-                container.querySelector<HTMLButtonElement>(`[data-cs-cols="${next}"]`)?.focus();
-              });
-            }}
-          >
-            {([1, 2, 3] as const).map((n) => (
+            {onExportToLesson && (
               <button
-                key={n}
                 type="button"
-                role="tab"
-                data-cs-cols={n}
-                aria-selected={cols === n}
-                tabIndex={cols === n ? 0 : -1}
-                className={`hk-segmented-btn ${cols === n ? 'active' : ''}`}
-                onClick={() => setCols(n)}
-              >
-                {n} 栏
-              </button>
-            ))}
-          </div>
-          <button type="button" className="btn btn-surface btn-sm" disabled={generating} onClick={handleRegenerate}>
-            {generating ? '生成中…' : selectedCourse ? '刷新本课速查' : '生成主题速查'}
-          </button>
-          {onPracticeSheet && (
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              onClick={() => {
-                const subj = selectedCourse?.subject || '高中数学';
-                const grade = selectedCourse?.grade_level || '高二年级';
-                const terms = (data.sections || [])
-                  .flatMap((s) => (s.items || []).map((it) => it.term))
-                  .filter(Boolean)
-                  .slice(0, 4);
-                onPracticeSheet(
-                  subj,
-                  grade,
-                  `请围绕《${data.title}》的核心考点（${terms.join('、') || topicInput}）出 1 道典型综合辨析题，并附三级启发提示与变式自测。`
-                );
-              }}
-              data-testid="btn-cs-practice"
-            >
-              🎯 自测本页考点
-            </button>
-          )}
-          {onExportToLesson && (
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              onClick={() => {
-                const cleanTitle = (data.title || topicInput || '重点速查').replace(/\s*·\s*.*$/, '').trim();
-                onExportToLesson(
-                  cleanTitle,
-                  selectedCourse?.subject || '高中数学',
-                  selectedCourse?.grade_level || '高二年级',
-                  formatCheatsheetMarkdown(data)
-                );
-              }}
-              data-testid="btn-cs-to-lesson"
-            >
-              📄 转为教案
-            </button>
-          )}
-          {onExportToPpt && (
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              onClick={() => {
-                const cleanTitle = (data.title || topicInput || '重点速查').replace(/\s*·\s*.*$/, '').trim();
-                onExportToPpt(
-                  cleanTitle,
-                  selectedCourse?.subject || '高中数学',
-                  selectedCourse?.grade_level || '高二年级',
-                  formatCheatsheetMarkdown(data)
-                );
-              }}
-              data-testid="btn-cs-to-ppt"
-            >
-              🎞️ 转为课件
-            </button>
-          )}
-          <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
-          <button
-            type="button"
-            className="btn btn-surface btn-sm"
-            onClick={() => {
-              const md = formatCheatsheetMarkdown(data);
-              const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `${(data.title || '重点速查表').replace(/[\\/:*?"<>|]/g, '_')}.md`;
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
-            data-testid="btn-cs-export-md"
-          >
-            导出 .md
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${speakingSheet ? 'btn-danger-soft' : 'btn-surface'}`}
-            onClick={() => {
-              const parts: string[] = [data.title];
-              for (const sec of data.sections || []) {
-                parts.push(`${sec.title}：`);
-                for (const it of sec.items || []) {
-                  parts.push(
-                    `${it.term}，${it.formula_or_rule}。${it.trap_note ? `注意：${it.trap_note}。` : ''}`
+                className="btn btn-surface btn-sm"
+                onClick={() => {
+                  const cleanTitle = (data.title || topicInput || '重点速查').replace(/\s*·\s*.*$/, '').trim();
+                  onExportToLesson(
+                    cleanTitle,
+                    selectedCourse?.subject || '高中数学',
+                    selectedCourse?.grade_level || '高二年级',
+                    formatCheatsheetMarkdown(data)
                   );
+                }}
+                data-testid="btn-cs-to-lesson"
+              >
+                <IconLessonDoc size={13} color="var(--accent)" />
+                <span>转为教案</span>
+              </button>
+            )}
+            {onExportToPpt && (
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                onClick={() => {
+                  const cleanTitle = (data.title || topicInput || '重点速查').replace(/\s*·\s*.*$/, '').trim();
+                  onExportToPpt(
+                    cleanTitle,
+                    selectedCourse?.subject || '高中数学',
+                    selectedCourse?.grade_level || '高二年级',
+                    formatCheatsheetMarkdown(data)
+                  );
+                }}
+                data-testid="btn-cs-to-ppt"
+              >
+                <IconSlideDeck size={13} color="var(--accent)" />
+                <span>转为课件</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn btn-sm ${speakingSheet ? 'btn-danger-soft' : 'btn-surface'}`}
+              onClick={() => {
+                const parts: string[] = [data.title];
+                for (const sec of data.sections || []) {
+                  parts.push(`${sec.title}：`);
+                  for (const it of sec.items || []) {
+                    parts.push(
+                      `${it.term}，${it.formula_or_rule}。${it.trap_note ? `注意：${it.trap_note}。` : ''}`
+                    );
+                  }
                 }
-              }
-              neuralSpeech.toggle({
-                key: 'cheatsheet:full',
-                title: `${data.title} · 重点串讲`,
-                text: latexToSpokenZh(parts.join(' ')),
-              });
-            }}
-            data-testid="btn-cs-speak"
-          >
-            {speakingSheet ? '⏹ 停止朗读' : '🔊 拟人串讲'}
-          </button>
-          <button type="button" className="btn btn-primary btn-sm" disabled={savingSec} onClick={() => void handleSafePrint()} data-testid="cheatsheet-print-btn">
-            打印 / 导出 PDF
-          </button>
+                neuralSpeech.toggle({
+                  key: 'cheatsheet:full',
+                  title: `${data.title} · 重点串讲`,
+                  text: latexToSpokenZh(parts.join(' ')),
+                });
+              }}
+              data-testid="btn-cs-speak"
+            >
+              {speakingSheet ? <IconStopSquare size={12} /> : <IconSpeakerPlay size={13} />}
+              <span>{speakingSheet ? '停止朗读' : '拟人串讲'}</span>
+            </button>
+            <CopyActionBtn text={formatCheatsheetMarkdown(data)} label="复制全文" />
+            <button
+              type="button"
+              className="btn btn-surface btn-sm"
+              onClick={() => {
+                const md = formatCheatsheetMarkdown(data);
+                const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${(data.title || '重点速查表').replace(/[\\/:*?"<>|]/g, '_')}.md`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              data-testid="btn-cs-export-md"
+            >
+              导出 .md
+            </button>
+          </div>
         </div>
       </div>
 

@@ -1494,27 +1494,71 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
     };
   }, [dimension, phaseModel, phasePlaying, lorenzRho, lotkaAlpha, phaseYaw, isDark, pal]);
 
+  const shortTargetTitle = (t: string) => {
+    const clean = (t || '').trim();
+    return clean.length > 12 ? `${clean.slice(0, 12)}…` : clean;
+  };
+
   return (
-    <div className="paper-folio" style={{ padding: '14px 18px' }} data-testid="function-plot-card">
-      {/* Unified Header + 4-Dimension Switcher */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10, paddingBottom: 10, borderBottom: '1px solid var(--border-hairline)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          {dimension === 'mindmap' ? (
-            <IconMindMap size={17} color="var(--accent)" />
-          ) : dimension === '3d' || dimension === 'phase' ? (
-            <IconDimensionCube size={17} color="var(--accent)" />
-          ) : (
-            <IconFunctionCurve size={17} color="var(--accent)" />
-          )}
-          <span className="serif-heading" style={{ fontSize: 16, fontWeight: 600 }}>
-            函数与几何画板
-          </span>
+    <div
+      className="paper-folio"
+      style={{
+        padding: '18px 22px',
+        borderRadius: 20,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+      }}
+      data-testid="function-plot-card"
+    >
+      {/* Row 1: Clean 2-End Instrument Header */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          paddingBottom: 14,
+          borderBottom: '1px solid var(--border-hairline)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: 'var(--accent-soft)',
+              color: 'var(--accent)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            {dimension === 'mindmap' ? (
+              <IconMindMap size={17} color="var(--accent)" />
+            ) : dimension === '3d' || dimension === 'phase' ? (
+              <IconDimensionCube size={17} color="var(--accent)" />
+            ) : (
+              <IconFunctionCurve size={17} color="var(--accent)" />
+            )}
+          </div>
+          <div>
+            <div style={{ fontSize: 16.5, fontWeight: 700, color: 'var(--ink-primary)', letterSpacing: '-0.01em' }}>
+              函数与几何画板
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              交互式数理曲线、导数切线与三维空间构型实验舱
+            </div>
+          </div>
         </div>
 
         <LiquidSegmentedTabs<WorkbenchDimension>
           ariaLabel="画板维度切换"
           testId="workbench-dimension-switch"
-          size="sm"
+          size="md"
           value={dimension}
           onChange={setDimension}
           options={[
@@ -1524,85 +1568,113 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             { value: 'mindmap', label: '思维导图', testId: 'dim-tab-mindmap' },
           ]}
         />
-
-        {dimension !== 'mindmap' && (
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            {lessonTargets.length > 1 && (
-              <select
-                className="select"
-                aria-label="选择要插入的教案"
-                style={{ width: 126, height: 28, padding: '2px 6px', fontSize: 11.5 }}
-                value={selectedLessonId}
-                onChange={(e) => setSelectedLessonId(e.target.value)}
-                data-testid="plot-lesson-target-select"
-              >
-                {lessonTargets.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    教案：{l.title}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              disabled={insertingTarget !== null}
-              title={
-                lessonTargets.length > 0
-                  ? `插入至教案《${
-                      (lessonTargets.find((x) => x.id === selectedLessonId) || lessonTargets[0]).title
-                    }》`
-                  : '插入当前教案板书与配图'
-              }
-              onClick={() => handleInsertVisual('lesson')}
-              data-testid="btn-insert-plot-lesson"
-            >
-              <IconLessonDoc size={13} color="var(--accent)" />
-              {insertingTarget === 'lesson' ? '插入中…' : '插入教案'}
-            </button>
-            {deckTargets.length > 1 && (
-              <select
-                className="select"
-                aria-label="选择要插入的课件"
-                style={{ width: 126, height: 28, padding: '2px 6px', fontSize: 11.5 }}
-                value={selectedDeckId}
-                onChange={(e) => setSelectedDeckId(e.target.value)}
-                data-testid="plot-ppt-target-select"
-              >
-                {deckTargets.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    课件：{d.title}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              className="btn btn-surface btn-sm"
-              disabled={insertingTarget !== null}
-              title={
-                deckTargets.length > 0
-                  ? `插入至课件《${(deckTargets.find((x) => x.id === selectedDeckId) || deckTargets[0]).title}》`
-                  : '作为图示页插入演示课件'
-              }
-              onClick={() => handleInsertVisual('ppt')}
-              data-testid="btn-insert-plot-ppt"
-            >
-              <IconSlideDeck size={13} color="var(--accent)" />
-              {insertingTarget === 'ppt' ? '插入中…' : '插入课件'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={handleDownloadPlotImage}
-              title={dimension === '2d' ? '导出当前函数矢量图 (.svg)' : '导出当前三维或相场截图 (.png)'}
-              data-testid="btn-download-plot-image"
-            >
-              <IconDownloadBox size={13} /> 下载图像
-            </button>
-          </div>
-        )}
       </div>
+
+      {/* Row 2: Unified Studio Export & Flow Strip (Clean single-line controls, zero wrapping select overflow) */}
+      {dimension !== 'mindmap' && (
+        <div
+          className="no-print"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '8px 12px',
+            borderRadius: 12,
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>流转至备课：</span>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {lessonTargets.length > 1 && (
+                <select
+                  className="select"
+                  aria-label="选择要插入的教案"
+                  style={{ width: 146, height: 30, padding: '0 8px', fontSize: 12, borderRadius: 8 }}
+                  value={selectedLessonId}
+                  onChange={(e) => setSelectedLessonId(e.target.value)}
+                  data-testid="plot-lesson-target-select"
+                >
+                  {lessonTargets.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {shortTargetTitle(l.title)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                style={{ height: 30 }}
+                disabled={insertingTarget !== null}
+                title={
+                  lessonTargets.length > 0
+                    ? `插入至教案《${
+                        (lessonTargets.find((x) => x.id === selectedLessonId) || lessonTargets[0]).title
+                      }》`
+                    : '插入当前教案板书与配图'
+                }
+                onClick={() => handleInsertVisual('lesson')}
+                data-testid="btn-insert-plot-lesson"
+              >
+                <IconLessonDoc size={13} color="var(--accent)" />
+                <span>{insertingTarget === 'lesson' ? '插入中…' : '插入教案'}</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {deckTargets.length > 1 && (
+                <select
+                  className="select"
+                  aria-label="选择要插入的课件"
+                  style={{ width: 146, height: 30, padding: '0 8px', fontSize: 12, borderRadius: 8 }}
+                  value={selectedDeckId}
+                  onChange={(e) => setSelectedDeckId(e.target.value)}
+                  data-testid="plot-ppt-target-select"
+                >
+                  {deckTargets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {shortTargetTitle(d.title)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                className="btn btn-surface btn-sm"
+                style={{ height: 30 }}
+                disabled={insertingTarget !== null}
+                title={
+                  deckTargets.length > 0
+                    ? `插入至课件《${(deckTargets.find((x) => x.id === selectedDeckId) || deckTargets[0]).title}》`
+                    : '作为图示页插入演示课件'
+                }
+                onClick={() => handleInsertVisual('ppt')}
+                data-testid="btn-insert-plot-ppt"
+              >
+                <IconSlideDeck size={13} color="var(--accent)" />
+                <span>{insertingTarget === 'ppt' ? '插入中…' : '插入课件'}</span>
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-surface btn-sm"
+            style={{ height: 30 }}
+            onClick={handleDownloadPlotImage}
+            title={dimension === '2d' ? '导出当前函数矢量图 (.svg)' : '导出当前三维或相场截图 (.png)'}
+            data-testid="btn-download-plot-image"
+          >
+            <IconDownloadBox size={13} color="var(--accent)" />
+            <span>导出图像</span>
+          </button>
+        </div>
+      )}
 
       {insertToast && (
         <div
@@ -1674,51 +1746,67 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           </div>
 
           {sandbox2D === 'sympy' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                  输入一元函数表达式，绘制原函数与导函数图像并支持切线与极值查看
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+                padding: '9px 12px',
+                marginBottom: 12,
+                borderRadius: 12,
+                border: '1px solid var(--border-strong)',
+                background: 'var(--bg-elevated)',
+                boxShadow: 'inset 0 1px 2px rgba(15, 23, 42, 0.03)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 280px', minWidth: 0 }}>
+                <span
+                  className="mono-num"
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: 'var(--accent)',
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                    background: 'var(--accent-soft)',
+                    flexShrink: 0,
+                  }}
+                >
+                  f(x) =
                 </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    className="input mono-num"
-                    style={{ width: 168, padding: '4px 9px', fontSize: 12 }}
-                    value={exprInput}
-                    onChange={(e) => setExprInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void loadPlot(exprInput);
-                      }
-                    }}
-                    placeholder="例如 x^3 - 3*x^2 + 2"
-                    aria-label="函数表达式"
-                  />
-                  {loading2D && (
-                    <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
-                      采样中…
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${exprInput.trim() && exprInput.trim() !== plottedExpr2D ? 'btn-primary' : 'btn-surface'}`}
-                    onClick={() => loadPlot(exprInput)}
-                    disabled={loading2D || !exprInput.trim()}
-                    data-testid="btn-replot-2d"
-                  >
-                    重绘
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${showDeriv ? 'btn-primary' : 'btn-surface'}`}
-                    onClick={() => setShowDeriv((v) => !v)}
-                  >
-                    {showDeriv ? "隐藏 f'(x)" : "叠加 f'(x)"}
-                  </button>
-                </div>
+                <input
+                  className="mono-num"
+                  style={{
+                    flex: 1,
+                    minWidth: 140,
+                    border: 'none',
+                    outline: 'none',
+                    background: 'transparent',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    color: 'var(--ink-primary)',
+                  }}
+                  value={exprInput}
+                  onChange={(e) => setExprInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void loadPlot(exprInput);
+                    }
+                  }}
+                  placeholder="输入一元函数表达式，如 x^3 - 3*x^2 + 2"
+                  aria-label="函数表达式"
+                />
+                {loading2D && (
+                  <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                    采样中…
+                  </span>
+                )}
               </div>
+
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }} data-testid="plot-2d-quick-exprs">
-                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>经典表达式：</span>
                 {[
                   { expr: 'x^3 - 3*x', label: 'x³ - 3x' },
                   { expr: 'sin(x)/x', label: 'sin(x)/x' },
@@ -1731,7 +1819,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     className="preset-chip mono-num"
                     style={
                       plottedExpr2D === qEx.expr
-                        ? { borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: 700 }
+                        ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 700 }
                         : undefined
                     }
                     onClick={() => {
@@ -1742,6 +1830,25 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                     {qEx.label}
                   </button>
                 ))}
+                <div style={{ width: 1, height: 18, background: 'var(--border-hairline)', margin: '0 2px' }} />
+                <button
+                  type="button"
+                  className={`btn btn-sm ${exprInput.trim() && exprInput.trim() !== plottedExpr2D ? 'btn-primary' : 'btn-surface'}`}
+                  style={{ height: 28 }}
+                  onClick={() => loadPlot(exprInput)}
+                  disabled={loading2D || !exprInput.trim()}
+                  data-testid="btn-replot-2d"
+                >
+                  重绘
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showDeriv ? 'btn-primary' : 'btn-surface'}`}
+                  style={{ height: 28 }}
+                  onClick={() => setShowDeriv((v) => !v)}
+                >
+                  {showDeriv ? "隐藏 f'(x)" : "叠加 f'(x)"}
+                </button>
               </div>
             </div>
           ) : (
@@ -2060,70 +2167,90 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
                 </svg>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 210 }}>
-                  <span className="mono-num" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>
-                    点位 x₀ = {activeSample?.x?.toFixed(2) ?? xCursor.toFixed(2)}
-                  </span>
-                  <input
-                    type="range"
-                    aria-label="函数游标横坐标 x₀"
-                    min={xLo}
-                    max={xHi}
-                    step={Math.max(0.01, (xHi - xLo) / 100)}
-                    value={xCursor}
-                    onChange={(e) => setXCursor(Number(e.target.value))}
-                    style={{ flex: 1, accentColor: '#1B4D3E' }}
-                  />
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-hairline)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 210 }}>
+                    <span className="mono-num" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>
+                      点位 x₀ = {activeSample?.x?.toFixed(2) ?? xCursor.toFixed(2)}
+                    </span>
+                    <input
+                      type="range"
+                      aria-label="函数游标横坐标 x₀"
+                      min={xLo}
+                      max={xHi}
+                      step={Math.max(0.01, (xHi - xLo) / 100)}
+                      value={xCursor}
+                      onChange={(e) => setXCursor(Number(e.target.value))}
+                      style={{ flex: 1, accentColor: 'var(--accent)' }}
+                    />
+                  </div>
+                  {activeSample && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className="stamp-badge stamp-neutral mono-num">f(x₀) = {activeSample.y.toFixed(2)}</span>
+                      <span className="stamp-badge stamp-accent mono-num">f'(x₀) = {activeSample.dy.toFixed(2)}</span>
+                      <span className="stamp-badge stamp-verified">{slopeSign}</span>
+                    </div>
+                  )}
                 </div>
-                {activeSample && (
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span className="stamp-badge stamp-neutral mono-num">f(x₀) = {activeSample.y.toFixed(2)}</span>
-                    <span className="stamp-badge stamp-accent mono-num">f'(x₀) = {activeSample.dy.toFixed(2)}</span>
-                    <span className="stamp-badge stamp-verified">{slopeSign}</span>
-                  </div>
-                )}
+                {(() => {
+                  const snapItems = (
+                    dynamic2D
+                      ? dynamic2D.highlights
+                      : (plot?.critical_points || []).map((cp) => ({
+                          x: cp.x,
+                          y: cp.y,
+                          label: `${cp.kind_cn} (${cp.x})`,
+                        }))
+                  ).slice(0, 5);
+                  if (snapItems.length === 0) return null;
+                  return (
+                    <div
+                      className="no-print"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                        paddingTop: 7,
+                        borderTop: '1px dashed var(--border-hairline)',
+                      }}
+                      data-testid="plot-critical-snap-strip"
+                    >
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)' }}>特征点定位：</span>
+                      {snapItems.map((hl, hIdx) => {
+                        const snapped = Math.abs(xCursor - hl.x) <= snapTol;
+                        return (
+                          <button
+                            key={`${hl.x}-${hIdx}`}
+                            type="button"
+                            className={`preset-chip mono-num ${snapped ? 'active' : ''}`}
+                            style={
+                              snapped
+                                ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 700 }
+                                : undefined
+                            }
+                            onClick={() => setXCursor(hl.x)}
+                            data-testid={`plot-snap-chip-${hIdx}`}
+                          >
+                            {hl.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
-              {(() => {
-                const snapItems = (
-                  dynamic2D
-                    ? dynamic2D.highlights
-                    : (plot?.critical_points || []).map((cp) => ({
-                        x: cp.x,
-                        y: cp.y,
-                        label: `${cp.kind_cn} (${cp.x})`,
-                      }))
-                ).slice(0, 5);
-                if (snapItems.length === 0) return null;
-                return (
-                  <div
-                    className="no-print"
-                    style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8 }}
-                    data-testid="plot-critical-snap-strip"
-                  >
-                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>特征点定位：</span>
-                    {snapItems.map((hl, hIdx) => {
-                      const snapped = Math.abs(xCursor - hl.x) <= snapTol;
-                      return (
-                        <button
-                          key={`${hl.x}-${hIdx}`}
-                          type="button"
-                          className={`preset-chip mono-num ${snapped ? 'active' : ''}`}
-                          style={
-                            snapped
-                              ? { borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: 700 }
-                              : undefined
-                          }
-                          onClick={() => setXCursor(hl.x)}
-                          data-testid={`plot-snap-chip-${hIdx}`}
-                        >
-                          {hl.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
             </>
           ) : loading2D ? (
             <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '16px 8px', textAlign: 'center' }}>

@@ -9,6 +9,8 @@ import {
   IconAlertWarn,
   IconCloseX,
   IconCompassBook,
+  IconCompassRuler,
+  IconExamPaper,
   IconLessonDoc,
   IconMindMap,
   IconSlideDeck,
@@ -498,7 +500,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                           onClose();
                         }}
                       >
-                        📐 交互画板
+                        <IconCompassRuler size={14} color="var(--accent)" />
+                        <span>交互画板</span>
                       </button>
                     )}
                     {onCraftCourse && (
@@ -513,7 +516,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                           onClose();
                         }}
                       >
-                        ✨ 打造课程
+                        <IconSparkPulse size={14} color="var(--accent)" />
+                        <span>打造课程</span>
                       </button>
                     )}
                     <button
@@ -552,7 +556,8 @@ export const PedagogyVaultModal: React.FC<PedagogyVaultModalProps> = ({
                         }}
                         data-testid="pedagogy-apply-exam-btn"
                       >
-                        📝 出测验卷
+                        <IconExamPaper size={14} color="var(--accent)" />
+                        <span>出测验卷</span>
                       </button>
                     )}
                     <button

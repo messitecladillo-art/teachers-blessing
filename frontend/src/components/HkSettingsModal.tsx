@@ -11,7 +11,14 @@ import {
   useAnimatedPresence,
   useAutoDismiss,
 } from '../utils/motion';
-import { IconCloseX } from './EduIcons';
+import {
+  IconCloseX,
+  IconDiamondGem,
+  IconGiftCheckin,
+  IconHintBulb,
+  IconSpeakerPlay,
+  IconStopSquare,
+} from './EduIcons';
 import { HkScholarAvatar } from './HkAssets';
 import { LECTURER_PERSONAS, neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 
@@ -390,7 +397,10 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
             onClick={() => setTab('model')}
             data-testid="settings-tab-billing"
           >
-            <span>💎 订阅与积分</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <IconDiamondGem size={14} color="var(--accent)" />
+              <span>订阅与积分</span>
+            </span>
           </button>
           <button
             ref={(el) => {
@@ -700,7 +710,8 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                               }
                             }}
                           >
-                            {auditioning ? '⏹ 停止' : '🔊 试听'}
+                            {auditioning ? <IconStopSquare size={11} /> : <IconSpeakerPlay size={13} />}
+                            <span>{auditioning ? '停止' : '试听'}</span>
                           </button>
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
@@ -766,7 +777,8 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                             }}
                             data-testid={`settings-tutor-weak-${w.id}`}
                           >
-                            💡 去答疑
+                            <IconHintBulb size={13} color="var(--accent)" />
+                            <span>去答疑</span>
                           </button>
                         )}
                         <button
@@ -875,7 +887,14 @@ export const HkSettingsModal: React.FC<HkSettingsModalProps> = ({
                   onClick={handleDailyCheckin}
                   data-testid="btn-billing-checkin"
                 >
-                  {billing?.checked_in_today ? '✓ 今日已签到' : `🎁 每日签到 +${billing?.daily_checkin_reward ?? 30} 积分`}
+                  {billing?.checked_in_today ? (
+                    '✓ 今日已签到'
+                  ) : (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <IconGiftCheckin size={14} />
+                      <span>每日签到 +{billing?.daily_checkin_reward ?? 30} 积分</span>
+                    </span>
+                  )}
                 </button>
               </div>
 

@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
 import { CourseRecord, WeeklyTracker } from '../types';
 import { HkIcon } from '../components/HkAssets';
+import { CourseCoverArt } from '../components/CourseCoverArt';
+import { IconEditPen, IconSearchGlass } from '../components/EduIcons';
+import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { MathText } from '../components/MathText';
 import { useAnimatedNumber, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 
@@ -202,106 +205,144 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
 
   return (
     <div className="hk-page-wrap">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, margin: '6px 0 18px' }}>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: '-0.02em' }}>我的课程</h1>
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          onClick={onGoCreateCourse}
-          data-testid="my-courses-create-btn"
-        >
-          + 打造新课程
-        </button>
-      </div>
-
-      {/* Filter Pills + Search */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 22 }}>
-        <div
-          role="tablist"
-          aria-label="课程进度筛选"
-          style={{ display: 'flex', alignItems: 'center', gap: 8 }}
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-            e.preventDefault();
-            const order: ('all' | 'in_progress' | 'completed')[] = ['all', 'in_progress', 'completed'];
-            const idx = order.indexOf(filter);
-            const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
-            setFilter(next);
-            filterTabRefs.current[next]?.focus();
-          }}
-        >
+      <div
+        className="paper-folio"
+        style={{
+          padding: '20px 24px',
+          borderRadius: 20,
+          marginBottom: 22,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 16,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 13,
+                background: 'linear-gradient(145deg, var(--accent-soft) 0%, rgba(115, 162, 254, 0.14) 100%)',
+                border: '1px solid rgba(59, 79, 125, 0.16)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <HkIcon name="courses" size={23} />
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 23, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2 }}>我的课程</h1>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3 }}>
+                统一管理在学互动板书与自建备课专题，学习进度与讲义速查实时同步
+              </div>
+            </div>
+          </div>
           <button
-            ref={(el) => { filterTabRefs.current.all = el; }}
             type="button"
-            role="tab"
-            aria-selected={filter === 'all'}
-            tabIndex={filter === 'all' ? 0 : -1}
-            className={`hk-chip-btn tabular-nums ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => setFilter('all')}
+            className="btn btn-primary"
+            style={{ padding: '8px 18px' }}
+            onClick={onGoCreateCourse}
+            data-testid="my-courses-create-btn"
           >
-            全部 ({tabCounts.all})
-          </button>
-          <button
-            ref={(el) => { filterTabRefs.current.in_progress = el; }}
-            type="button"
-            role="tab"
-            aria-selected={filter === 'in_progress'}
-            tabIndex={filter === 'in_progress' ? 0 : -1}
-            className={`hk-chip-btn tabular-nums ${filter === 'in_progress' ? 'active' : ''}`}
-            onClick={() => setFilter('in_progress')}
-          >
-            进行中 ({tabCounts.in_progress})
-          </button>
-          <button
-            ref={(el) => { filterTabRefs.current.completed = el; }}
-            type="button"
-            role="tab"
-            aria-selected={filter === 'completed'}
-            tabIndex={filter === 'completed' ? 0 : -1}
-            className={`hk-chip-btn tabular-nums ${filter === 'completed' ? 'active' : ''}`}
-            onClick={() => setFilter('completed')}
-          >
-            已完成 ({tabCounts.completed})
+            + 打造新课程
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '0 1 460px', justifyContent: 'flex-end' }}>
-          <select
-            className="select"
-            aria-label="课程排序方式"
-            data-testid="my-courses-sort"
-            style={{ width: 136, height: 38, borderRadius: 999, padding: '0 12px', fontSize: 12.5, background: 'var(--bg-paper)' }}
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'recent' | 'progress' | 'newest')}
-          >
-            <option value="recent">最近学习</option>
-            <option value="progress">进度从高到低</option>
-            <option value="newest">最新加入</option>
-          </select>
-          <div className="hk-input-clear-wrap" style={{ minWidth: 220, flex: '1 1 240px' }}>
-            <input
-              className="input"
-              style={{ borderRadius: 999, paddingLeft: 16, paddingRight: 32, height: 38, background: 'var(--bg-paper)' }}
-              placeholder="搜索课程..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
-                  e.stopPropagation();
-                  setQuery('');
-                }
+        {/* Filter Pills + Search */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            paddingTop: 12,
+            borderTop: '1px solid var(--border-hairline)',
+          }}
+        >
+          <LiquidSegmentedTabs<'all' | 'in_progress' | 'completed'>
+            ariaLabel="课程进度筛选"
+            size="md"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: `全部 (${tabCounts.all})` },
+              { value: 'in_progress', label: `进行中 (${tabCounts.in_progress})` },
+              { value: 'completed', label: `已完成 (${tabCounts.completed})` },
+            ]}
+          />
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '0 1 460px', justifyContent: 'flex-end' }}>
+            <select
+              className="select"
+              aria-label="课程排序方式"
+              data-testid="my-courses-sort"
+              style={{ width: 138, height: 38, borderRadius: 999, padding: '0 12px', fontSize: 12.5, background: 'var(--bg-subtle)' }}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'recent' | 'progress' | 'newest')}
+            >
+              <option value="recent">最近学习</option>
+              <option value="progress">进度从高到低</option>
+              <option value="newest">最新加入</option>
+            </select>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                minWidth: 210,
+                flex: '1 1 230px',
+                height: 38,
+                padding: '0 12px',
+                borderRadius: 999,
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-strong)',
               }}
-            />
-            {query && (
-              <button
-                type="button"
-                className="hk-input-clear-btn"
-                aria-label="清空搜索词"
-                onClick={() => setQuery('')}
-              >
-                ×
-              </button>
-            )}
+            >
+              <IconSearchGlass size={14} color="var(--ink-muted)" />
+              <input
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  border: 'none',
+                  outline: 'none',
+                  background: 'transparent',
+                  fontSize: 13,
+                  color: 'var(--ink-primary)',
+                  fontFamily: 'inherit',
+                }}
+                placeholder="搜索课程..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+                    e.stopPropagation();
+                    setQuery('');
+                  }
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="清空搜索词"
+                  onClick={() => setQuery('')}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--ink-muted)',
+                    cursor: 'pointer',
+                    fontSize: 15,
+                    padding: '0 2px',
+                    lineHeight: 1,
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -384,9 +425,23 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                       }
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 14 }}>
+                      <div
+                        style={{
+                          width: 64,
+                          height: 64,
+                          borderRadius: 14,
+                          overflow: 'hidden',
+                          flexShrink: 0,
+                          border: '1px solid var(--border-hairline)',
+                        }}
+                      >
+                        <CourseCoverArt coverImage={c.cover_image} title={c.title} subject={c.subject} />
+                      </div>
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginBottom: 4 }}>课程名称</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600, marginBottom: 4 }}>
+                          {c.subject || '专属课程'} · {c.units?.length || 0} 单元
+                        </div>
                         {renamingId === c.id ? (
                           <div
                             data-course-rename-root="true"
@@ -492,7 +547,10 @@ export const HkMyCoursesView: React.FC<HkMyCoursesViewProps> = ({
                               }}
                               data-testid={`course-menu-rename-${c.id}`}
                             >
-                              <span>✎ 重命名课程</span>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <IconEditPen size={13} />
+                                <span>重命名课程</span>
+                              </span>
                             </button>
                             <button
                               type="button"

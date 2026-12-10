@@ -21,6 +21,23 @@ import { neuralSpeech } from '../services/neuralSpeechPlayer';
 import { extractPastedImageFiles, fileToCompressedDataUrl } from '../utils/imageDraft';
 import { cleanUserFacingText, isAbortError, smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
 import type { BoardEditorPayload } from '../components/WhiteboardBlockEditorModal';
+import {
+  IconAlertWarn,
+  IconCalendarPlan,
+  IconCameraSnap,
+  IconChatBubble,
+  IconEditPen,
+  IconExamPaper,
+  IconFunctionCurve,
+  IconGatewaySliders,
+  IconHintBulb,
+  IconLessonDoc,
+  IconSpeakerPlay,
+  IconStopSquare,
+  IconTargetAim,
+  IconVerifyCheck,
+  IconVoiceWave,
+} from '../components/EduIcons';
 
 const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
@@ -1191,7 +1208,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     wbAbortRef.current = controller;
 
     setSending(true);
-    setOptimisticUserMsg(q || '📷 已上传手写草稿请求批改');
+    setOptimisticUserMsg(q || '已上传手写草稿请求批改');
     setStreamingStage(imgsToSend.length > 0 ? '正在识别草稿配图并结合板书批改…' : '正在结合当前板书梳理回答…');
     setStreamingReply('');
     let createdBlockId = '';
@@ -1690,7 +1707,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   }}
                   data-testid={`wb-speak-blk-${blk.id}`}
                 >
-                  {isActiveStep && speaking ? '⏹ 停止朗读' : '▶ 精讲此段'}
+                  {isActiveStep && speaking ? (
+                    <><IconStopSquare size={11} /> 停止朗读</>
+                  ) : (
+                    <><IconSpeakerPlay size={12} /> 精讲此段</>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1698,7 +1719,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   disabled={sending}
                   onClick={() => handleTeachAction('reexplain_analogy', blk, `请为「${blk.heading}」换个通俗类比`)}
                 >
-                  💡 换个比喻
+                  <IconHintBulb size={12} /> 换个比喻
                 </button>
                 <button
                   type="button"
@@ -1706,7 +1727,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   disabled={sending}
                   onClick={() => handleTeachAction('worked_example', blk, `围绕「${blk.heading}」补一道分步例题`)}
                 >
-                  📝 看个例题
+                  <IconExamPaper size={12} /> 看个例题
                 </button>
                 {plotExpr && (
                   <button
@@ -1719,7 +1740,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     }}
                     data-testid={`wb-plot-blk-${blk.id}`}
                   >
-                    📈 画图
+                    <IconFunctionCurve size={12} /> 画图
                   </button>
                 )}
                 <button
@@ -1737,7 +1758,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     }
                   }}
                 >
-                  {focusedBlockId === blk.id ? '✓ 已聚焦此块' : '💬 追问此块'}
+                  {focusedBlockId === blk.id ? (
+                    <><IconVerifyCheck size={12} /> 已聚焦此块</>
+                  ) : (
+                    <><IconChatBubble size={12} /> 追问此块</>
+                  )}
                 </button>
                 <CopyActionBtn
                   compact
@@ -2342,7 +2367,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               }}
               data-testid="wb-mobile-drawer-toggle"
             >
-              💬 互动/大纲
+              <IconChatBubble size={13} /> 互动/大纲
             </button>
 
             <div style={{ position: 'relative' }}>
@@ -2354,7 +2379,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 onMouseLeave={() => setSettingsHovered(false)}
                 onClick={() => setSettingsOpen((v) => !v)}
               >
-                ⚙
+                <IconGatewaySliders size={15} />
               </button>
               {settingsHovered && !settingsOpen && (
                 <div
@@ -2431,7 +2456,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               onClick={() => setAnnotateMode((m) => (m === 'laser' ? 'draw' : 'laser'))}
               data-testid="wb-laser-btn"
             >
-              🔴 激光笔
+              <span style={{ width: 8, height: 8, borderRadius: 999, background: '#ef4444', display: 'inline-block', boxShadow: '0 0 6px rgba(239,68,68,0.65)' }} /> 激光笔
             </button>
             <span style={{ width: 1, height: 14, background: 'var(--border-hairline)' }} />
             <button
@@ -2747,7 +2772,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 onClick={handleToggleLecturePlay}
                 data-testid="wb-play-lecture-btn"
               >
-                {lecturePlaying ? '⏸ 暂停' : '▶ 开始讲课'}
+                {lecturePlaying ? (
+                  <><IconStopSquare size={11} /> 暂停</>
+                ) : (
+                  <><IconSpeakerPlay size={12} /> 开始讲课</>
+                )}
               </button>
 
               <button
@@ -3032,7 +3061,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                           }}
                           data-testid={`wb-outline-play-${st.stepIndex}`}
                         >
-                          {isStepSpeaking ? '⏹' : '▶'}
+                          {isStepSpeaking ? <IconStopSquare size={10} /> : '▶'}
                         </button>
                       </div>
                     </div>
@@ -3086,8 +3115,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         }}
                       >
                         {m.has_image && (
-                          <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700, marginBottom: 3 }}>
-                            📷 附手写草稿/配图
+                          <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700, marginBottom: 3, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <IconCameraSnap size={12} /> 附手写草稿/配图
                           </div>
                         )}
                         <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
@@ -3129,7 +3158,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                               style={{ marginBottom: 0 }}
                               onClick={() => handleAnchorJump(m.board_anchor_id)}
                             >
-                              <span>✎</span>
+                              <IconEditPen size={11} />
                               <span>定位板书</span>
                             </button>
                           )}
@@ -3147,7 +3176,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                             }}
                             title={speaking && speakingMsgId === m.id ? '停止朗读' : '朗读这段回答'}
                           >
-                            <span>{speaking && speakingMsgId === m.id ? '⏹' : '🔊'}</span>
+                            {speaking && speakingMsgId === m.id ? <IconStopSquare size={10} /> : <IconSpeakerPlay size={11} />}
                             <span>{speaking && speakingMsgId === m.id ? '停止' : '朗读'}</span>
                           </button>
                           <CopyActionBtn text={m.content} compact />
@@ -3268,7 +3297,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                         onClick={() => wbAbortRef.current?.abort()}
                         data-testid="wb-agent-stop-btn"
                       >
-                        ⏹ 停止
+                        <IconStopSquare size={10} /> 停止
                       </button>
                     </div>
                     {liveWbTraces.length > 0 && (
@@ -3354,7 +3383,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     disabled={sending}
                     onClick={() => handleTeachAction('reexplain_analogy', currentStep?.block, '换个直观比喻重讲当前要点')}
                   >
-                    💡 换个比喻
+                    <IconHintBulb size={12} /> 换个比喻
                   </button>
                   <button
                     type="button"
@@ -3362,7 +3391,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     disabled={sending}
                     onClick={() => handleTeachAction('worked_example', currentStep?.block, '补一道分步例题')}
                   >
-                    📝 补道例题
+                    <IconExamPaper size={12} /> 补道例题
                   </button>
                   <button
                     type="button"
@@ -3370,7 +3399,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     disabled={sending}
                     onClick={() => handleTeachAction('counterexample', currentStep?.block, '举个反例警示')}
                   >
-                    ⚠ 易错反例
+                    <IconAlertWarn size={12} /> 易错反例
                   </button>
                   <button
                     type="button"
@@ -3378,7 +3407,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     disabled={sending}
                     onClick={() => handleTeachAction('socratic_check', currentStep?.block, '出一道随堂检验')}
                   >
-                    🎯 随堂出一题
+                    <IconTargetAim size={12} /> 随堂出一题
                   </button>
                   {classroomRole === 'teaching' && (
                     <button
@@ -3387,7 +3416,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       disabled={sending}
                       onClick={() => handleTeachAction('teacher_script', currentStep?.block, '生成试讲口播逐字稿')}
                     >
-                      🎤 试讲口播
+                      <IconVoiceWave size={12} /> 试讲口播
                     </button>
                   )}
                 </div>
@@ -3406,7 +3435,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       }
                       data-testid="wb-agent-sync-teach"
                     >
-                      📄 生成配套教案与课件
+                      <IconLessonDoc size={12} /> 生成配套教案与课件
                     </button>
                   )}
                   <button
@@ -3418,7 +3447,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     }
                     data-testid="wb-agent-remediation"
                   >
-                    🎯 出本讲4题巩固卷
+                    <IconTargetAim size={12} /> 出本讲4题巩固卷
                   </button>
                   <button
                     type="button"
@@ -3429,7 +3458,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     }
                     data-testid="wb-agent-calendar"
                   >
-                    📅 排入7日复习计划
+                    <IconCalendarPlan size={12} /> 排入7日复习计划
                   </button>
                 </div>
 
@@ -3560,7 +3589,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     onClick={() => wbImgInputRef.current?.click()}
                     data-testid="wb-upload-image-btn"
                   >
-                    📷
+                    <IconCameraSnap size={15} />
                   </button>
                   <input
                     ref={wbImgInputRef}
@@ -3634,7 +3663,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       title={listeningMic ? '停止语音输入' : '语音提问'}
                       onClick={handleToggleVoiceMic}
                     >
-                      🎤
+                      <IconVoiceWave size={15} />
                     </button>
                   )}
                   <button

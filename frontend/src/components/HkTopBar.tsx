@@ -5,6 +5,18 @@ import { BillingSummary, HkRoute, HomeTab, LLMStatusSummary, WeeklyTracker } fro
 import { UI_LABELS } from '../utils/i18n';
 import { applyThemePreference, getSavedThemePreference, useAnimatedNumber, useAnimatedPresence } from '../utils/motion';
 import { HkScholarAvatar } from './HkAssets';
+import {
+  IconCalendarPlan,
+  IconCompassBook,
+  IconDiamondGem,
+  IconGatewaySliders,
+  IconMoonNight,
+  IconSearchGlass,
+  IconSunDay,
+  IconSurveyChart,
+  IconVaultBox,
+  IconVerifyCheck,
+} from './EduIcons';
 import { LiquidSegmentedTabs } from './LiquidSegmentedTabs';
 import { sweepFrom, sweepPage } from './liquid-glass/glass-sweep';
 
@@ -303,7 +315,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             aria-label="快速跳转 Ctrl+K"
             onClick={onOpenCommandPalette}
           >
-            <span aria-hidden="true">🔍</span>
+            <IconSearchGlass size={14} color="var(--ink-muted)" />
             <span className="hk-cmdk-text">快速跳转</span>
             <kbd
               className="mono-num hk-cmdk-text"
@@ -330,7 +342,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             onClick={() => onOpenSettings('model')}
             style={{ gap: 6 }}
           >
-            <span aria-hidden="true" style={{ fontSize: 13 }}>💎</span>
+            <IconDiamondGem size={14} color="var(--accent)" />
             <span className="mono-num" style={{ fontWeight: 700, color: 'var(--accent)' }}>
               {animatedCredits} 积分
             </span>
@@ -366,6 +378,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
             className="hk-pill-control hk-hide-mobile hk-view-enter"
             onClick={onOpenVault}
           >
+            <IconVaultBox size={14} color="var(--ink-muted)" />
             <span>{t.exportVault}</span>
             <span className="mono-num" style={{ background: 'var(--bg-muted)', padding: '1px 6px', borderRadius: 999, fontSize: 11 }}>
               {artifactCount}
@@ -382,8 +395,8 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           onClick={toggleTheme}
           data-testid="topbar-theme-toggle"
         >
-          <span key={isDark ? 'sun' : 'moon'} className="hk-stage-swap" aria-hidden="true" style={{ fontSize: 14, display: 'inline-flex' }}>
-            {isDark ? '☀️' : '🌙'}
+          <span key={isDark ? 'sun' : 'moon'} className="hk-stage-swap" aria-hidden="true" style={{ display: 'inline-flex', color: isDark ? '#FBBF24' : 'var(--accent)' }}>
+            {isDark ? <IconSunDay size={16} /> : <IconMoonNight size={16} />}
           </span>
         </button>
 
@@ -454,12 +467,15 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                 onClick={() => void handleQuickCheckin()}
                 data-testid="topbar-menu-checkin-btn"
               >
-                <span>
-                  {checkingIn
-                    ? '正在签到…'
-                    : llmStatus?.billing?.checked_in_today
-                    ? '✓ 今日已签到 (+30)'
-                    : '📅 每日签到领 +30 积分'}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  {llmStatus?.billing?.checked_in_today ? <IconVerifyCheck size={14} /> : <IconCalendarPlan size={14} />}
+                  <span>
+                    {checkingIn
+                      ? '正在签到…'
+                      : llmStatus?.billing?.checked_in_today
+                      ? '今日已签到 (+30)'
+                      : '每日签到领 +30 积分'}
+                  </span>
                 </span>
               </button>
               <button
@@ -472,7 +488,10 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
                   onOpenSettings('model');
                 }}
               >
-                <span>💎 会员权益与学习积分</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <IconDiamondGem size={14} />
+                  <span>会员权益与学习积分</span>
+                </span>
               </button>
                 <button
                   type="button"

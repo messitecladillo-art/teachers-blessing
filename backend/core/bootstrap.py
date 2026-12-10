@@ -21,7 +21,7 @@ from engines.ppt_bridge import compile_ppt_project
 from engines.question_bank_engine import assemble_from_bank
 from engines.source_ingestor import convert_uploaded_source_to_markdown
 
-SHOWCASE_VERSION = "v9.2"
+SHOWCASE_VERSION = "v9.4"
 
 
 def ensure_showcase_data() -> None:
@@ -1206,6 +1206,54 @@ def ensure_showcase_data() -> None:
         filename="抽象代数_陪集与商群讲义.md",
         title="抽象代数：陪集分解与商群讲义",
         markdown_text=alg_md,
+    )
+
+    math_ai_md = (
+        "# 人工智能数学基础：凸优化、矩阵分解与信息熵讲义\n\n"
+        "## 第一篇 函数、凸地形与梯度下降\n"
+        "训练智能模型的本质是在参数空间 $\\mathbf{\\theta} \\in \\mathbb{R}^d$ 上极小化损失函数 $L(\\mathbf{\\theta})$。凸函数的几何本质是“没有假谷底的单碗地形”，任何局部极小点必为全局极小点；深度网络整体损失虽非凸（存在鞍点与平坦高原），但平方误差与交叉熵关于输出层仍保持严格凸性。\n\n"
+        "## 第二篇 线性变换、奇异值分解与主成分降维\n"
+        "矩阵乘法代表空间的旋转与伸缩。任意实矩阵均可分解为正交旋转—奇异值拉伸—正交旋转三步，保留前 $k$ 个最大奇异值即得Frobenius范数意义下的最优低秩近似，构成特征降维与表示压缩的几何基石。\n\n"
+        "## 第三篇 极大似然估计、交叉熵与分布散度\n"
+        "极大似然估计等价于极小化经验分布与模型分布之间的交叉熵 $H(p, q) = -\\sum_x p(x)\\ln q(x)$；相对熵（散度）非负且当且仅当两分布完全一致时取零，注意其具有不对称性，决定了生成式建模与变分推断的不同近似偏好。"
+    )
+    index_markdown_document(
+        doc_id="doc_showcase_math_ai_04",
+        filename="人工智能数学基础_凸优化与信息熵讲义.md",
+        title="人工智能数学基础：凸优化、矩阵分解与信息熵",
+        markdown_text=math_ai_md,
+    )
+
+    stoch_md = (
+        "# 应用概率与随机过程：条件期望、马尔可夫链与布朗运动\n\n"
+        "## 第一章 信息流与条件期望几何投影\n"
+        "条件期望 $\\mathbb{E}[X \\mid \\mathcal{G}]$ 可视为随机变量在已知信息子空间上的正交投影，满足重期望法则（塔性质）$\\mathbb{E}[\\mathbb{E}[X \\mid \\mathcal{G}]] = \\mathbb{E}[X]$，是鞅论与序贯决策预测的核心算子。\n\n"
+        "## 第二章 离散与连续时间马尔可夫链\n"
+        "无记忆转移满足查普曼-柯尔莫哥洛夫方程 $P^{(m+n)} = P^{(m)} P^{(n)}$。不可约、非周期有限状态马尔可夫链必收敛至唯一平稳分布 $\\pi P = \\pi$；连续时间链由无穷小生成元矩阵 $Q$（行和为零）刻画离开速率。\n\n"
+        "## 第三章 布朗运动、二次变差与蒙特卡洛方法\n"
+        "标准布朗运动轨道处处连续但处处不可微，其在区间 $[0,t]$ 上的二次变差恒等于时间跨度 $(\\mathrm{d}W_t)^2 = \\mathrm{d}t$，由此导出随机微积分链式修正项；高维期望积分可通过大数定律与方差缩减蒙特卡洛采样高效逼近。"
+    )
+    index_markdown_document(
+        doc_id="doc_showcase_stoch_05",
+        filename="应用概率与随机过程_马尔可夫与布朗运动.md",
+        title="应用概率与随机过程：马尔可夫链与布朗运动",
+        markdown_text=stoch_md,
+    )
+
+    open_books_md = (
+        "# 十三门核心数学开放教材导读与进阶路线\n\n"
+        "## 一、微积分、实分析与线性代数基石\n"
+        "微积分学习宜先由切线速度与面积累积建立几何直觉，再过渡到 $\\varepsilon-\\delta$ 极限严密化与多元向量场斯托克斯公式；线性代数宜尽早从“行列式计算”转向“线性映射、特征不变子空间与内积正交投影”的现代公理视角。\n\n"
+        "## 二、抽象代数、微分方程与复分析脉络\n"
+        "抽象代数以对称群、陪集商结构与环域扩张统摄代数方程可解性；常微分与偏微分方程连接动力系统相图稳定性与物理守恒律；复分析通过解析函数保角映照与留数定理打通实积分计算捷径。\n\n"
+        "## 三、概率统计、随机过程与凸优化应用主线\n"
+        "从离散组合概率、极限定理与贝叶斯推断起步，向上衔接马尔可夫过程与随机控制，横向融合凸集分离定理、拉格朗日对偶与一阶梯度算法，构成现代数据科学与工程建模的完整数理底座。"
+    )
+    index_markdown_document(
+        doc_id="doc_showcase_open_books_06",
+        filename="十三门核心数学经典教材导读与进阶路线.md",
+        title="十三门核心数学经典教材导读与进阶路线",
+        markdown_text=open_books_md,
     )
 
     sync_error_book_to_memory()

@@ -412,6 +412,10 @@ export interface PptSlide {
   cards?: Record<string, unknown>[];
   speaker_notes: string;
   svg_code: string;
+  art_plate_id?: string;
+  art_label?: string;
+  art_public_path?: string;
+  art_variant?: number;
   editable_texts: EditableTextItem[];
 }
 
