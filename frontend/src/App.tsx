@@ -28,6 +28,7 @@ import { SurveyInsightsModal } from './components/SurveyInsightsModal';
 import { PedagogyVaultModal } from './components/PedagogyVaultModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { NeuralVoiceDock } from './components/NeuralVoiceDock';
+import { RoadshowDirectorDock } from './components/RoadshowDirectorDock';
 
 import { HkHomeView } from './views/HkHomeView';
 import { HkMyCoursesView } from './views/HkMyCoursesView';
@@ -146,6 +147,9 @@ export const App: React.FC = () => {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [roadshowOpen, setRoadshowOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' && /[?&](demo|roadshow)=1/i.test(`${window.location.search}${window.location.hash}`)
+  );
 
   const [llmStatus, setLlmStatus] = useState<LLMStatusSummary | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>([]);
@@ -346,6 +350,11 @@ export const App: React.FC = () => {
           setCmdkShortcutsNonce((n) => n + 1);
           setCmdkOpen(true);
         }
+        return;
+      }
+      if (e.altKey && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        setRoadshowOpen((v) => !v);
         return;
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
@@ -823,6 +832,8 @@ export const App: React.FC = () => {
               setCmdkOpen(true);
             }}
             onLlmUpdated={setLlmStatus}
+            roadshowActive={roadshowOpen}
+            onToggleRoadshow={() => setRoadshowOpen((v) => !v)}
           />
         )}
 
@@ -1749,6 +1760,28 @@ export const App: React.FC = () => {
         }}
       />
       <NeuralVoiceDock />
+      <RoadshowDirectorDock
+        open={roadshowOpen}
+        onClose={() => setRoadshowOpen(false)}
+        courses={courses}
+        onNavigateHome={(tab, draftPrompt) => {
+          setHomeTab(tab);
+          if (draftPrompt) {
+            setExternalCraftDraft(draftPrompt);
+          }
+          navigateTo('home');
+        }}
+        onOpenWhiteboard={(cid, lid) => {
+          void openWhiteboard(cid, lid);
+        }}
+        onNavigateTutor={(tab) => {
+          setTutorTab(tab);
+          navigateTo('tool_tutor');
+        }}
+        onNavigateRoute={(r) => {
+          navigateTo(r);
+        }}
+      />
     </div>
   );
 };

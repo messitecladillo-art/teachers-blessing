@@ -3774,6 +3774,150 @@ mark.hk-search-mark {
   animation: hk-optical-rise 150ms var(--ease-kowalski) both;
 }
 
+/* Roadshow Defense Director Dock & Stage Spotlight */
+.hk-roadshow-dock {
+  position: fixed;
+  left: 262px;
+  right: 16px;
+  bottom: 14px;
+  margin-inline: auto;
+  z-index: 1090;
+  width: auto;
+  max-width: 840px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(59, 79, 125, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 22px 54px -12px rgba(15, 23, 42, 0.22),
+    0 4px 12px rgba(59, 79, 125, 0.08);
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  animation: hk-optical-rise 180ms var(--ease-kowalski) both;
+}
+@media (max-width: 900px) {
+  .hk-roadshow-dock {
+    left: 12px;
+    right: 12px;
+  }
+}
+:root[data-theme="dark"] .hk-roadshow-dock {
+  background: rgba(22, 27, 38, 0.9);
+  border-color: rgba(110, 155, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 24px 60px -12px rgba(0, 0, 0, 0.65);
+}
+
+.hk-roadshow-progress-track {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: rgba(59, 79, 125, 0.08);
+}
+.hk-roadshow-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b4f7d 0%, #6366f1 55%, #b3002d 100%);
+  transition: width 120ms linear;
+}
+
+.hk-roadshow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hk-roadshow-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: linear-gradient(135deg, #3b4f7d 0%, #2a3a5e 100%);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.hk-roadshow-acts-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hk-roadshow-act-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out-expo), color 140ms var(--ease-out-expo), border-color 140ms var(--ease-out-expo);
+}
+.hk-roadshow-act-pill:hover {
+  border-color: var(--accent);
+  color: var(--ink-primary);
+}
+.hk-roadshow-act-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.hk-roadshow-script-box {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(59, 79, 125, 0.05);
+  border: 1px solid rgba(59, 79, 125, 0.12);
+}
+:root[data-theme="dark"] .hk-roadshow-script-box {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.hk-roadshow-metric-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-paper);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-secondary);
+}
+
+@keyframes hk-spotlight-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(59, 79, 125, 0.34), 0 0 28px rgba(99, 102, 241, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(179, 0, 45, 0.30), 0 0 36px rgba(59, 79, 125, 0.26);
+  }
+}
+.hk-roadshow-spotlight {
+  animation: hk-spotlight-ring 1.8s ease-in-out 3;
+  border-radius: 16px;
+}
+
 /* Floating Liquid Glass Neural Voice Capsule */
 .hk-neural-voice-rail {
   position: fixed;
@@ -4021,6 +4165,7 @@ mark.hk-search-mark {
   .hk-sidebar,
   .hk-topbar,
   .hk-neural-voice-rail,
+  .hk-roadshow-dock,
   .hk-optical-backdrop,
   .no-print,
   .pane-intent,

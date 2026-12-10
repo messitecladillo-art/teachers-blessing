@@ -12,6 +12,7 @@ import {
   IconGatewaySliders,
   IconMoonNight,
   IconSearchGlass,
+  IconSparkPulse,
   IconSunDay,
   IconSurveyChart,
   IconVaultBox,
@@ -41,6 +42,8 @@ interface HkTopBarProps {
   onBackFromTool?: () => void;
   onOpenCommandPalette?: () => void;
   onLlmUpdated?: (next: LLMStatusSummary) => void;
+  roadshowActive?: boolean;
+  onToggleRoadshow?: () => void;
 }
 
 const TOPBAR_ROUTE_TITLES: Partial<Record<HkRoute, string>> = {
@@ -80,6 +83,8 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
   onBackFromTool,
   onOpenCommandPalette,
   onLlmUpdated,
+  roadshowActive = false,
+  onToggleRoadshow,
 }) => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
@@ -278,6 +283,28 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           <button type="button" className="hk-pill-control" onClick={onBackFromTool}>
             <span>←</span>
             <span>{backLabel}</span>
+          </button>
+        )}
+
+        {onToggleRoadshow && (
+          <button
+            type="button"
+            className="hk-pill-control"
+            data-testid="topbar-roadshow-btn"
+            title="开启或关闭四分钟路演答辩自动演示台 (Alt+D)"
+            onClick={onToggleRoadshow}
+            style={
+              roadshowActive
+                ? {
+                    backgroundColor: '#3b4f7d',
+                    color: '#ffffff',
+                    borderColor: '#3b4f7d',
+                  }
+                : undefined
+            }
+          >
+            <IconSparkPulse size={14} color={roadshowActive ? '#ffffff' : 'var(--accent)'} />
+            <span>{roadshowActive ? '路演进行中' : '路演演示'}</span>
           </button>
         )}
       </div>
