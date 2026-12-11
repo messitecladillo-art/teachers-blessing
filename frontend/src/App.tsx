@@ -21,23 +21,52 @@ import {
 import { HkSidebar } from './components/HkSidebar';
 import { applyThemePreference, getSavedThemePreference } from './utils/motion';
 import { HkTopBar } from './components/HkTopBar';
-import { HkSettingsModal } from './components/HkSettingsModal';
-import { HkChangelogModal } from './components/HkChangelogModal';
-import { ArtifactVaultDrawer } from './components/ArtifactVaultDrawer';
-import { SurveyInsightsModal } from './components/SurveyInsightsModal';
-import { PedagogyVaultModal } from './components/PedagogyVaultModal';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { NeuralVoiceDock } from './components/NeuralVoiceDock';
-import { RoadshowDirectorDock } from './components/RoadshowDirectorDock';
-
 import { HkHomeView } from './views/HkHomeView';
-import { HkMyCoursesView } from './views/HkMyCoursesView';
-import { HkCourseSpaceView } from './views/HkCourseSpaceView';
-import { HkCheatsheetView } from './views/HkCheatsheetView';
-import { HkLearningFeedView } from './views/HkLearningFeedView';
-import { HkMarketplaceView } from './views/HkMarketplaceView';
-import { HkHistoryView } from './views/HkHistoryView';
-import { HkKnowledgeBaseView } from './views/HkKnowledgeBaseView';
+
+const HkSettingsModal = lazy(() =>
+  import('./components/HkSettingsModal').then((m) => ({ default: m.HkSettingsModal }))
+);
+const HkChangelogModal = lazy(() =>
+  import('./components/HkChangelogModal').then((m) => ({ default: m.HkChangelogModal }))
+);
+const ArtifactVaultDrawer = lazy(() =>
+  import('./components/ArtifactVaultDrawer').then((m) => ({ default: m.ArtifactVaultDrawer }))
+);
+const SurveyInsightsModal = lazy(() =>
+  import('./components/SurveyInsightsModal').then((m) => ({ default: m.SurveyInsightsModal }))
+);
+const PedagogyVaultModal = lazy(() =>
+  import('./components/PedagogyVaultModal').then((m) => ({ default: m.PedagogyVaultModal }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
+const RoadshowDirectorDock = lazy(() =>
+  import('./components/RoadshowDirectorDock').then((m) => ({ default: m.RoadshowDirectorDock }))
+);
+
+const HkMyCoursesView = lazy(() =>
+  import('./views/HkMyCoursesView').then((m) => ({ default: m.HkMyCoursesView }))
+);
+const HkCourseSpaceView = lazy(() =>
+  import('./views/HkCourseSpaceView').then((m) => ({ default: m.HkCourseSpaceView }))
+);
+const HkCheatsheetView = lazy(() =>
+  import('./views/HkCheatsheetView').then((m) => ({ default: m.HkCheatsheetView }))
+);
+const HkLearningFeedView = lazy(() =>
+  import('./views/HkLearningFeedView').then((m) => ({ default: m.HkLearningFeedView }))
+);
+const HkMarketplaceView = lazy(() =>
+  import('./views/HkMarketplaceView').then((m) => ({ default: m.HkMarketplaceView }))
+);
+const HkHistoryView = lazy(() =>
+  import('./views/HkHistoryView').then((m) => ({ default: m.HkHistoryView }))
+);
+const HkKnowledgeBaseView = lazy(() =>
+  import('./views/HkKnowledgeBaseView').then((m) => ({ default: m.HkKnowledgeBaseView }))
+);
 
 type LinkedItemOpener = (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
 
@@ -192,6 +221,27 @@ export const App: React.FC = () => {
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [cmdkShortcutsNonce, setCmdkShortcutsNonce] = useState(0);
+  const [idleModalsWarm, setIdleModalsWarm] = useState(false);
+
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const warmup = () => {
+      setIdleModalsWarm(true);
+      void import('./components/CommandPaletteModal');
+      void import('./components/ArtifactVaultDrawer');
+      void import('./components/RoadshowDirectorDock');
+      void import('./views/HkMyCoursesView');
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(warmup, { timeout: 1400 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warmup, 900);
+    return () => window.clearTimeout(timer);
+  }, []);
   const cheatsheetCourseSeqRef = useRef(0);
   const routeRef = useRef<HkRoute>(route);
   routeRef.current = route;
@@ -888,6 +938,15 @@ export const App: React.FC = () => {
             />
           )}
 
+          <Suspense
+            fallback={
+              <div className="hk-page-wrap">
+                <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
+                  正在载入页面内容…
+                </div>
+              </div>
+            }
+          >
           {route === 'courses' && (
             <HkMyCoursesView
               courses={courses}
@@ -997,15 +1056,6 @@ export const App: React.FC = () => {
           )}
 
           {route === 'whiteboard' && activeCourse && (
-            <Suspense
-              fallback={
-                <div className="hk-page-wrap">
-                  <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
-                    正在载入互动白板课堂…
-                  </div>
-                </div>
-              }
-            >
               <HkWhiteboardView
                 key={activeCourse.id}
                 course={activeCourse}
@@ -1032,7 +1082,6 @@ export const App: React.FC = () => {
                 }}
                 onArtifactsChanged={refreshSystemAndArtifacts}
               />
-            </Suspense>
           )}
 
           {route === 'cheatsheet' && (
@@ -1273,15 +1322,6 @@ export const App: React.FC = () => {
           )}
 
           {/* Embedded Specialist Workspaces (code-split lazy loaded) */}
-          <Suspense
-            fallback={
-              <div className="hk-page-wrap">
-                <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
-                  正在载入专项工作台…
-                </div>
-              </div>
-            }
-          >
             {route === 'tool_tutor' && (
               <TutorWorkspace
                 activeSubTab={tutorTab}
@@ -1522,266 +1562,283 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Global Drawers & Modals */}
-      <HkSettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        llmStatus={llmStatus}
-        onClose={() => setSettingsOpen(false)}
-        onLlmUpdated={setLlmStatus}
-        onStartRemediationExam={(examId) => {
-          setExternalExamId(examId);
-          setExternalExamView('take');
-          setPrevRoute(route);
-          setRoute('tool_exam');
-        }}
-        onStartWeakTutor={(topicTag, subj, gradeLevel) => {
-          setExternalTutorPrompt({
-            subject: subj || '高中数学',
-            grade: gradeLevel || '高二年级',
-            question: `请针对我的薄弱知识点「${topicTag}」用直观模型梳理核心概念，分步精讲一道典型例题并总结高频易错边界。`,
-          });
-          setTutorTab('solve');
-          setPrevRoute(route);
-          setRoute('tool_tutor');
-        }}
-      />
+      {/* Global Drawers & Modals (lazy code-split + idle warmed) */}
+      <Suspense fallback={null}>
+        {(settingsOpen || idleModalsWarm) && (
+          <HkSettingsModal
+            open={settingsOpen}
+            initialTab={settingsTab}
+            llmStatus={llmStatus}
+            onClose={() => setSettingsOpen(false)}
+            onLlmUpdated={setLlmStatus}
+            onStartRemediationExam={(examId) => {
+              setExternalExamId(examId);
+              setExternalExamView('take');
+              setPrevRoute(route);
+              setRoute('tool_exam');
+            }}
+            onStartWeakTutor={(topicTag, subj, gradeLevel) => {
+              setExternalTutorPrompt({
+                subject: subj || '高中数学',
+                grade: gradeLevel || '高二年级',
+                question: `请针对我的薄弱知识点「${topicTag}」用直观模型梳理核心概念，分步精讲一道典型例题并总结高频易错边界。`,
+              });
+              setTutorTab('solve');
+              setPrevRoute(route);
+              setRoute('tool_tutor');
+            }}
+          />
+        )}
 
-      <HkChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
+        {(changelogOpen || idleModalsWarm) && (
+          <HkChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
+        )}
 
-      <ArtifactVaultDrawer
-        open={vaultOpen}
-        onClose={() => setVaultOpen(false)}
-        artifacts={artifacts}
-        onOpenArtifact={(art) => {
-          void handleOpenArtifact(art);
-        }}
-        onDelete={async (id) => {
-          try {
-            await apiJson(`/api/artifacts/${id}`, { method: 'DELETE' });
-          } catch {
-            // ignore transient delete errors and sync latest state
-          }
-          refreshSystemAndArtifacts();
-        }}
-      />
+        {(vaultOpen || idleModalsWarm) && (
+          <ArtifactVaultDrawer
+            open={vaultOpen}
+            onClose={() => setVaultOpen(false)}
+            artifacts={artifacts}
+            onOpenArtifact={(art) => {
+              void handleOpenArtifact(art);
+            }}
+            onDelete={async (id) => {
+              try {
+                await apiJson(`/api/artifacts/${id}`, { method: 'DELETE' });
+              } catch {
+                // ignore transient delete errors and sync latest state
+              }
+              refreshSystemAndArtifacts();
+            }}
+          />
+        )}
 
-      <SurveyInsightsModal
-        open={insightsOpen}
-        onClose={() => setInsightsOpen(false)}
-        onOpenVault={() => setVaultOpen(true)}
-        onPurged={() => {
-          refreshSystemAndArtifacts();
-          refreshCourses();
-          refreshThreads();
-        }}
-      />
+        {(insightsOpen || idleModalsWarm) && (
+          <SurveyInsightsModal
+            open={insightsOpen}
+            onClose={() => setInsightsOpen(false)}
+            onOpenVault={() => setVaultOpen(true)}
+            onPurged={() => {
+              refreshSystemAndArtifacts();
+              refreshCourses();
+              refreshThreads();
+            }}
+          />
+        )}
 
-      <PedagogyVaultModal
-        open={pedagogyOpen}
-        onClose={() => setPedagogyOpen(false)}
-        onCreateMindmap={async (topic) => {
-          const res = await apiJson<{ mindmap: MindMapRecord }>('/api/mindmap/from-topic', {
-            method: 'POST',
-            body: JSON.stringify({ topic_id: topic.id }),
-          });
-          setExternalMindmap(res.mindmap);
-          navigateTo('tool_mindmap');
-          refreshSystemAndArtifacts();
-        }}
-        onCraftCourse={(topic) => {
-          setHomeTab('craft');
-          setActiveThreadId(null);
-          setExternalCraftDraft(
-            `请围绕《${topic.title.split('：')[0]}》（${topic.subject} · ${topic.grade_level}）打造一门结构化互动白板课程，融合直观视角“${topic.intuition_models[0]?.name || '几何与生活类比'}”与典型易错反例`
-          );
-          setPedagogyOpen(false);
-          navigateTo('home');
-        }}
-        onOpenSandbox={(topic) => {
-          if (!topic.sandbox_preset) return;
-          setHomeTab('instant');
-          setActiveThreadId(null);
-          setExternalSandboxPreset(topic.sandbox_preset);
-          setPedagogyOpen(false);
-          navigateTo('home');
-        }}
-        onApplyToTutor={(topic) => {
-          setExternalTutorPrompt({
-            subject: topic.subject,
-            grade: topic.grade_level,
-            question: `请运用“${topic.intuition_models[0]?.name}”等直观视角，系统讲解《${topic.title}》，并剖析以下高频易错点：${topic.pitfalls_and_counterexamples[0]}`,
-          });
-          setTutorTab('solve');
-          setPedagogyOpen(false);
-          navigateTo('tool_tutor');
-        }}
-        onApplyToLesson={(topic) => {
-          handleTransferToTeach({
-            title: topic.title.split('：')[0],
-            subject: topic.subject,
-            grade_level: topic.grade_level,
-            domain: topic.domain_id,
-            branch: topic.branch,
-            context_summary: formatPedagogyContext(topic),
-            target_tab: 'lesson',
-          });
-          setPedagogyOpen(false);
-        }}
-        onApplyToExam={(topic) => {
-          handleTransferToTeach({
-            title: topic.title.split('：')[0],
-            subject: topic.subject,
-            grade_level: topic.grade_level,
-            domain: topic.domain_id,
-            branch: topic.branch,
-            context_summary: formatPedagogyContext(topic),
-            target_tab: 'exam',
-          });
-          setPedagogyOpen(false);
-        }}
-        onApplyToPpt={(topic) => {
-          handleTransferToTeach({
-            title: topic.title.split('：')[0],
-            subject: topic.subject,
-            grade_level: topic.grade_level,
-            context_summary: formatPedagogyContext(topic),
-            target_tab: 'ppt',
-          });
-          setPedagogyOpen(false);
-        }}
-      />
+        {(pedagogyOpen || idleModalsWarm) && (
+          <PedagogyVaultModal
+            open={pedagogyOpen}
+            onClose={() => setPedagogyOpen(false)}
+            onCreateMindmap={async (topic) => {
+              const res = await apiJson<{ mindmap: MindMapRecord }>('/api/mindmap/from-topic', {
+                method: 'POST',
+                body: JSON.stringify({ topic_id: topic.id }),
+              });
+              setExternalMindmap(res.mindmap);
+              navigateTo('tool_mindmap');
+              refreshSystemAndArtifacts();
+            }}
+            onCraftCourse={(topic) => {
+              setHomeTab('craft');
+              setActiveThreadId(null);
+              setExternalCraftDraft(
+                `请围绕《${topic.title.split('：')[0]}》（${topic.subject} · ${topic.grade_level}）打造一门结构化互动白板课程，融合直观视角“${topic.intuition_models[0]?.name || '几何与生活类比'}”与典型易错反例`
+              );
+              setPedagogyOpen(false);
+              navigateTo('home');
+            }}
+            onOpenSandbox={(topic) => {
+              if (!topic.sandbox_preset) return;
+              setHomeTab('instant');
+              setActiveThreadId(null);
+              setExternalSandboxPreset(topic.sandbox_preset);
+              setPedagogyOpen(false);
+              navigateTo('home');
+            }}
+            onApplyToTutor={(topic) => {
+              setExternalTutorPrompt({
+                subject: topic.subject,
+                grade: topic.grade_level,
+                question: `请运用“${topic.intuition_models[0]?.name}”等直观视角，系统讲解《${topic.title}》，并剖析以下高频易错点：${topic.pitfalls_and_counterexamples[0]}`,
+              });
+              setTutorTab('solve');
+              setPedagogyOpen(false);
+              navigateTo('tool_tutor');
+            }}
+            onApplyToLesson={(topic) => {
+              handleTransferToTeach({
+                title: topic.title.split('：')[0],
+                subject: topic.subject,
+                grade_level: topic.grade_level,
+                domain: topic.domain_id,
+                branch: topic.branch,
+                context_summary: formatPedagogyContext(topic),
+                target_tab: 'lesson',
+              });
+              setPedagogyOpen(false);
+            }}
+            onApplyToExam={(topic) => {
+              handleTransferToTeach({
+                title: topic.title.split('：')[0],
+                subject: topic.subject,
+                grade_level: topic.grade_level,
+                domain: topic.domain_id,
+                branch: topic.branch,
+                context_summary: formatPedagogyContext(topic),
+                target_tab: 'exam',
+              });
+              setPedagogyOpen(false);
+            }}
+            onApplyToPpt={(topic) => {
+              handleTransferToTeach({
+                title: topic.title.split('：')[0],
+                subject: topic.subject,
+                grade_level: topic.grade_level,
+                context_summary: formatPedagogyContext(topic),
+                target_tab: 'ppt',
+              });
+              setPedagogyOpen(false);
+            }}
+          />
+        )}
 
-      <CommandPaletteModal
-        open={cmdkOpen}
-        initialShowShortcuts={cmdkShortcutsNonce > 0}
-        shortcutsNonce={cmdkShortcutsNonce}
-        onClose={() => {
-          setCmdkOpen(false);
-          setCmdkShortcutsNonce(0);
-        }}
-        artifacts={artifacts}
-        courses={courses}
-        threads={threads}
-        onOpenArtifact={(art) => {
-          void handleOpenArtifact(art);
-        }}
-        onOpenDoc={(docId) => {
-          setExternalKbDocId(docId);
-          navigateTo('kb');
-        }}
-        onOpenThread={(tid) => {
-          setActiveThreadId(tid);
-          setHomeTab('instant');
-          navigateTo('home');
-        }}
-        onAskInstant={(prompt) => {
-          setHomeTab('instant');
-          setActiveThreadId(null);
-          setExternalInstantAutoRun(true);
-          setExternalInstantPrompt(prompt);
-          navigateTo('home');
-        }}
-        onNavigateRoute={(r, tab) => {
-          if (r === 'whiteboard') {
-            handleOpenContinueWhiteboard();
-            return;
-          }
-          if (r === 'home') {
-            if (tab) setHomeTab(tab);
-            setActiveThreadId(null);
-          }
-          if (r === 'cheatsheet') {
-            setExternalCheatsheetData(null);
-          }
-          navigateTo(r);
-        }}
-        onOpenCourseSpace={(cid) => {
-          void openCourseSpace(cid);
-        }}
-        onOpenWhiteboard={(cid, lid) => {
-          void openWhiteboard(cid, lid);
-        }}
-        onNavigateAgent={() => {
-          setHomeTab('instant');
-          navigateTo('home');
-        }}
-        onNavigateTutor={(tab) => {
-          setTutorTab(tab);
-          navigateTo('tool_tutor');
-        }}
-        onNavigateTeach={(tab) => {
-          const mapTab: Record<TeachTab, HkRoute> = {
-            lesson: 'tool_lesson',
-            ppt: 'tool_ppt',
-            exam: 'tool_exam',
-            analytics: 'tool_analytics',
-          };
-          navigateTo(mapTab[tab]);
-        }}
-        onApplyPedagogyToTutor={(topic) => {
-          setExternalTutorPrompt({
-            subject: topic.subject,
-            grade: topic.grade_level,
-            question: `请系统讲解《${topic.title}》的直观理解与易错反例。`,
-          });
-          setTutorTab('solve');
-          navigateTo('tool_tutor');
-        }}
-        onApplyPedagogyToLesson={(topic) =>
-          handleTransferToTeach({
-            title: topic.title.split('：')[0],
-            subject: topic.subject,
-            grade_level: topic.grade_level,
-            context_summary: formatPedagogyContext(topic),
-            target_tab: 'lesson',
-          })
-        }
-        onApplyPedagogyToPpt={(topic) =>
-          handleTransferToTeach({
-            title: topic.title.split('：')[0],
-            subject: topic.subject,
-            grade_level: topic.grade_level,
-            context_summary: formatPedagogyContext(topic),
-            target_tab: 'ppt',
-          })
-        }
-        onOpenErrorItem={(errorId) => {
-          setTutorTab('errorbook');
-          setExternalErrorId(errorId);
-          navigateTo('tool_tutor');
-        }}
-        onOpenSettings={(tab) => {
-          setSettingsTab(tab || 'model');
-          setSettingsOpen(true);
-        }}
-        onOpenInsights={() => {
-          setInsightsOpen(true);
-        }}
-      />
+        {(cmdkOpen || idleModalsWarm) && (
+          <CommandPaletteModal
+            open={cmdkOpen}
+            initialShowShortcuts={cmdkShortcutsNonce > 0}
+            shortcutsNonce={cmdkShortcutsNonce}
+            onClose={() => {
+              setCmdkOpen(false);
+              setCmdkShortcutsNonce(0);
+            }}
+            artifacts={artifacts}
+            courses={courses}
+            threads={threads}
+            onOpenArtifact={(art) => {
+              void handleOpenArtifact(art);
+            }}
+            onOpenDoc={(docId) => {
+              setExternalKbDocId(docId);
+              navigateTo('kb');
+            }}
+            onOpenThread={(tid) => {
+              setActiveThreadId(tid);
+              setHomeTab('instant');
+              navigateTo('home');
+            }}
+            onAskInstant={(prompt) => {
+              setHomeTab('instant');
+              setActiveThreadId(null);
+              setExternalInstantAutoRun(true);
+              setExternalInstantPrompt(prompt);
+              navigateTo('home');
+            }}
+            onNavigateRoute={(r, tab) => {
+              if (r === 'whiteboard') {
+                handleOpenContinueWhiteboard();
+                return;
+              }
+              if (r === 'home') {
+                if (tab) setHomeTab(tab);
+                setActiveThreadId(null);
+              }
+              if (r === 'cheatsheet') {
+                setExternalCheatsheetData(null);
+              }
+              navigateTo(r);
+            }}
+            onOpenCourseSpace={(cid) => {
+              void openCourseSpace(cid);
+            }}
+            onOpenWhiteboard={(cid, lid) => {
+              void openWhiteboard(cid, lid);
+            }}
+            onNavigateAgent={() => {
+              setHomeTab('instant');
+              navigateTo('home');
+            }}
+            onNavigateTutor={(tab) => {
+              setTutorTab(tab);
+              navigateTo('tool_tutor');
+            }}
+            onNavigateTeach={(tab) => {
+              const mapTab: Record<TeachTab, HkRoute> = {
+                lesson: 'tool_lesson',
+                ppt: 'tool_ppt',
+                exam: 'tool_exam',
+                analytics: 'tool_analytics',
+              };
+              navigateTo(mapTab[tab]);
+            }}
+            onApplyPedagogyToTutor={(topic) => {
+              setExternalTutorPrompt({
+                subject: topic.subject,
+                grade: topic.grade_level,
+                question: `请系统讲解《${topic.title}》的直观理解与易错反例。`,
+              });
+              setTutorTab('solve');
+              navigateTo('tool_tutor');
+            }}
+            onApplyPedagogyToLesson={(topic) =>
+              handleTransferToTeach({
+                title: topic.title.split('：')[0],
+                subject: topic.subject,
+                grade_level: topic.grade_level,
+                context_summary: formatPedagogyContext(topic),
+                target_tab: 'lesson',
+              })
+            }
+            onApplyPedagogyToPpt={(topic) =>
+              handleTransferToTeach({
+                title: topic.title.split('：')[0],
+                subject: topic.subject,
+                grade_level: topic.grade_level,
+                context_summary: formatPedagogyContext(topic),
+                target_tab: 'ppt',
+              })
+            }
+            onOpenErrorItem={(errorId) => {
+              setTutorTab('errorbook');
+              setExternalErrorId(errorId);
+              navigateTo('tool_tutor');
+            }}
+            onOpenSettings={(tab) => {
+              setSettingsTab(tab || 'model');
+              setSettingsOpen(true);
+            }}
+            onOpenInsights={() => {
+              setInsightsOpen(true);
+            }}
+          />
+        )}
+
+        {(roadshowOpen || idleModalsWarm) && (
+          <RoadshowDirectorDock
+            open={roadshowOpen}
+            onClose={() => setRoadshowOpen(false)}
+            courses={courses}
+            onNavigateHome={(tab, draftPrompt) => {
+              setHomeTab(tab);
+              if (draftPrompt) {
+                setExternalCraftDraft(draftPrompt);
+              }
+              navigateTo('home');
+            }}
+            onOpenWhiteboard={(cid, lid) => {
+              void openWhiteboard(cid, lid);
+            }}
+            onNavigateTutor={(tab) => {
+              setTutorTab(tab);
+              navigateTo('tool_tutor');
+            }}
+            onNavigateRoute={(r) => {
+              navigateTo(r);
+            }}
+          />
+        )}
+      </Suspense>
       <NeuralVoiceDock />
-      <RoadshowDirectorDock
-        open={roadshowOpen}
-        onClose={() => setRoadshowOpen(false)}
-        courses={courses}
-        onNavigateHome={(tab, draftPrompt) => {
-          setHomeTab(tab);
-          if (draftPrompt) {
-            setExternalCraftDraft(draftPrompt);
-          }
-          navigateTo('home');
-        }}
-        onOpenWhiteboard={(cid, lid) => {
-          void openWhiteboard(cid, lid);
-        }}
-        onNavigateTutor={(tab) => {
-          setTutorTab(tab);
-          navigateTo('tool_tutor');
-        }}
-        onNavigateRoute={(r) => {
-          navigateTo(r);
-        }}
-      />
     </div>
   );
 };

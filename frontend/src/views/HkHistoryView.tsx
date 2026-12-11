@@ -5,7 +5,7 @@ import { MathText } from '../components/MathText';
 import { useAutoDismiss } from '../utils/motion';
 import { HkIcon } from '../components/HkAssets';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
-import { IconEditPen, IconSearchGlass } from '../components/EduIcons';
+import { IconDownloadBox, IconEditPen, IconSearchGlass } from '../components/EduIcons';
 
 interface HkHistoryViewProps {
   threads: AgentThread[];
@@ -897,7 +897,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                               }}
                               data-testid={`history-download-${delKey}`}
                             >
-                              ⬇ 下载 PDF
+                              <IconDownloadBox size={13} /> 下载 PDF
                             </a>
                           )}
                         </div>
@@ -991,7 +991,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                               }}
                               data-testid={`history-download-${delKey}`}
                             >
-                              ⬇ 下载 PDF
+                              <IconDownloadBox size={13} /> 下载 PDF
                             </a>
                           )}
                         </div>
@@ -1174,7 +1174,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                             }}
                             data-testid={`history-download-${delKey}`}
                           >
-                            ⬇ 下载 PDF
+                            <IconDownloadBox size={13} /> 下载 PDF
                           </a>
                         )}
                       </div>
@@ -1267,7 +1267,7 @@ export const HkHistoryView: React.FC<HkHistoryViewProps> = ({
                             }}
                             data-testid={`history-download-${delKey}`}
                           >
-                            ⬇ 下载 PDF
+                            <IconDownloadBox size={13} /> 下载 PDF
                           </a>
                         )}
                       </div>

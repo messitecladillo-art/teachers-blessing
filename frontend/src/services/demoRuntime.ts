@@ -13,7 +13,7 @@ export interface StreamHandlers {
   onError?: (message: string) => void;
 }
 
-const DEMO_STORAGE_KEY = 'eduforge_demo_state_v94';
+const DEMO_STORAGE_KEY = 'eduforge_demo_state_v95';
 
 function unlinkDemoCourseCompanion(state: DemoMutableState, fieldKey: string, targetId: string): void {
   if (!fieldKey || !targetId) return;
@@ -6854,11 +6854,13 @@ export async function downloadStaticDemoFile(url: string, fallbackName = '知学
     buildGaokaoExamPdfBlob,
     buildLessonPdfBlob,
     buildMarkdownDocumentPdfBlob,
+    buildMindMapPdfBlob,
     buildPptSlidesPdfBlob,
     buildReviewPlanPdfBlob,
     triggerPdfBlobDownload,
   } = await import('../utils/pdfExporter');
 
+  const wantPdf = /[?&]format=pdf\b/i.test(url);
   const cleanUrl = url.split('?')[0];
 
   const zipMatch = cleanUrl.match(/\/api\/courses\/([^/]+)\/export-zip/);
@@ -6898,7 +6900,20 @@ export async function downloadStaticDemoFile(url: string, fallbackName = '知学
       | undefined;
 
     if (art?.category === 'drawio') {
-      const mm = state.mindmaps.find((m) => m.artifact_id === aid) || snap.mindmaps.find((m) => m.artifact_id === aid);
+      const mm = (state.mindmaps.find((m) => m.artifact_id === aid) ||
+        snap.mindmaps.find((m) => m.artifact_id === aid)) as
+        | { title?: string; subject?: string; drawio_xml?: string; graph?: import('../types').MindMapGraph }
+        | undefined;
+      if (mm && wantPdf && mm.graph) {
+        const baseStem = String(art.filename || art.title || mm.title || '知识结构导图').replace(/\.[^.]+$/, '');
+        const pdfBlob = await buildMindMapPdfBlob(
+          String(mm.title || baseStem),
+          String(mm.subject || '综合学科'),
+          mm.graph
+        );
+        triggerPdfBlobDownload(pdfBlob, `${baseStem}.pdf`);
+        return;
+      }
       if (mm && typeof mm.drawio_xml === 'string') {
         const fname = String(art.filename || `${mm.title || 'mindmap'}.drawio`);
         const blob = new Blob([mm.drawio_xml], { type: 'application/xml;charset=utf-8' });

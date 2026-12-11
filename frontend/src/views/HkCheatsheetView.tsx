@@ -856,7 +856,7 @@ export const HkCheatsheetView: React.FC<HkCheatsheetViewProps> = ({
                       onClick={() => beginEditSection(origIdx, data.sections[origIdx] || sec)}
                       data-testid={`btn-edit-cs-sec-${origIdx}`}
                     >
-                      ✎ 编辑
+                      <IconEditPen size={11} /> 编辑
                     </button>
                   )}
                   <span className="no-print">

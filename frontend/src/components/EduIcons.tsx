@@ -568,6 +568,22 @@ export const IconCompassRuler: React.FC<IconProps> = ({ size = 15, color = 'curr
   </svg>
 );
 
+/** 50. 撤销回退弧线 */
+export const IconUndoArc: React.FC<IconProps> = ({ size = 14, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path d="M4.5 9.5H13.8C16.8 9.5 19 11.7 19 14.6C19 17.4 16.8 19.5 13.8 19.5H9.5" />
+    <path d="M8.2 5.8L4.5 9.5L8.2 13.2" />
+  </svg>
+);
+
+/** 51. 重做前进弧线 */
+export const IconRedoArc: React.FC<IconProps> = ({ size = 14, color = 'currentColor', className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path d="M19.5 9.5H10.2C7.2 9.5 5 11.7 5 14.6C5 17.4 7.2 19.5 10.2 19.5H14.5" />
+    <path d="M15.8 5.8L19.5 9.5L15.8 13.2" />
+  </svg>
+);
+
 export const ThemeMiniSwatch: React.FC<{
   bg: string;
   surface: string;

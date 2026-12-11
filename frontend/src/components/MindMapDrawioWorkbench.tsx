@@ -15,10 +15,12 @@ import {
   IconExamPaper,
   IconLessonDoc,
   IconMindMap,
+  IconRedoArc,
   IconSaveDisc,
   IconSlideDeck,
   IconStageExpand,
   IconStopSquare,
+  IconUndoArc,
   IconUploadCloud,
   IconVerifyCheck,
 } from './EduIcons';
@@ -601,6 +603,27 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadPdf = async () => {
+    const graphToExport = draftGraphRef.current || draftGraph || activeMap?.graph;
+    if (!graphToExport) return;
+    const mapTitle = (activeMap?.title || graphToExport.title || genTopic || '知识结构导图').trim();
+    const mapSubject = activeMap?.subject || subject || '综合学科';
+    let liveXml: string | undefined;
+    if (svgRef.current) {
+      const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
+      clone.setAttribute('style', 'background:#FDFCF9;');
+      liveXml = new XMLSerializer().serializeToString(clone);
+    }
+    try {
+      const { buildMindMapPdfBlob, triggerPdfBlobDownload } = await import('../utils/pdfExporter');
+      const blob = await buildMindMapPdfBlob(mapTitle, mapSubject, graphToExport, liveXml);
+      triggerPdfBlobDownload(blob, `${mapTitle}_知识结构导图.pdf`);
+      setToast(`已导出 PDF《${mapTitle}_知识结构导图.pdf》`);
+    } catch (e) {
+      setErrMsg(e instanceof Error ? e.message : '导出 PDF 失败');
+    }
+  };
+
   const pushUndo = (prevGraph: MindMapGraph) => {
     const nextUndo = [...undoStackRef.current.slice(-14), prevGraph];
     undoStackRef.current = nextUndo;
@@ -963,7 +986,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               onClick={handleUndo}
               data-testid="btn-mindmap-undo"
             >
-              ↶ 撤销
+              <IconUndoArc size={13} /> 撤销
             </button>
           )}
           {redoStack.length > 0 && (
@@ -974,7 +997,7 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               onClick={handleRedo}
               data-testid="btn-mindmap-redo"
             >
-              ↷ 重做
+              <IconRedoArc size={13} /> 重做
             </button>
           )}
           {draftGraph && (
@@ -1030,6 +1053,16 @@ export const MindMapDrawioWorkbench: React.FC<MindMapDrawioWorkbenchProps> = ({
               >
                 <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存'}
               </button>
+              {draftGraph && (
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  onClick={() => void handleDownloadPdf()}
+                  data-testid="btn-export-mindmap-pdf"
+                >
+                  <IconDownloadBox size={13} color="var(--accent)" /> 导出 PDF
+                </button>
+              )}
               {draftGraph && (
                 <button type="button" className="btn btn-surface btn-sm" onClick={handleDownloadSvg}>
                   <IconDownloadBox size={13} /> 导出图片

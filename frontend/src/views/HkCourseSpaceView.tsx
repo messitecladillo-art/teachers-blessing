@@ -6,7 +6,7 @@ import { CopyActionBtn } from '../components/CopyActionBtn';
 import { HkIcon, HkUploadBadge } from '../components/HkAssets';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { CourseCoverArt } from '../components/CourseCoverArt';
-import { IconChatBubble, IconCloseX, IconEditPen, IconSparkPulse, IconStarBadge } from '../components/EduIcons';
+import { IconChatBubble, IconCloseX, IconDownloadBox, IconEditPen, IconSparkPulse, IconStarBadge, IconUndoArc } from '../components/EduIcons';
 import { MathText } from '../components/MathText';
 import { assetUrl } from '../utils/assets';
 import { smoothScrollBehavior, useAnimatedPresence, useAutoDismiss } from '../utils/motion';
@@ -680,7 +680,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
               onClick={(e) => handleSafeDownload(e, `/api/courses/${course.id}/export-zip`, `${course.title}.zip`)}
               style={{ textDecoration: 'none' }}
             >
-              ⬇
+              <IconDownloadBox size={15} />
             </a>
           </div>
         </div>
@@ -1067,7 +1067,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                   onClick={() => void handleUndoMastery()}
                   data-testid="course-mastery-undo-btn"
                 >
-                  ↶ 撤回
+                  <IconUndoArc size={12} /> 撤回
                 </button>
               )}
               {noticeLink && (
@@ -1282,7 +1282,7 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
                         className="btn btn-surface btn-sm"
                         onClick={() => handleOpenQuiz(lec)}
                       >
-                        ✎ 练习
+                        <IconEditPen size={12} /> 练习
                       </button>
 
                       <button

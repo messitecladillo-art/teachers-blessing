@@ -1064,7 +1064,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 data-testid="instant-thread-title-btn"
               >
                 <span>{thread.title}</span>
-                <span style={{ fontSize: 11.5, opacity: 0.65, marginLeft: 5 }}>✎</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', opacity: 0.65, marginLeft: 5 }}>
+                  <IconEditPen size={12} />
+                </span>
               </button>
             ) : (
               <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
@@ -1187,7 +1189,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                           }}
                           data-testid="instant-refine-plan-btn"
                         >
-                          ✎ 补充调整要求
+                          <IconEditPen size={12} /> 补充调整要求
                         </button>
                       </div>
                     )}

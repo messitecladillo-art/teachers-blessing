@@ -29,6 +29,7 @@ import {
   IconExamPaper,
   IconLessonDoc,
   IconPaletteSwatch,
+  IconRefreshSwap,
   IconShieldLock,
   IconSlideDeck,
   IconSpeakerPlay,
@@ -175,6 +176,9 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [narrating, setNarrating] = useState(false);
   const [audioArtifact, setAudioArtifact] = useState<ArtifactItem | null>(null);
   const [presenterMode, setPresenterMode] = useState(false);
+  const [pureFullStage, setPureFullStage] = useState(false);
+  const [laserActive, setLaserActive] = useState(false);
+  const laserDotRef = useRef<HTMLSpanElement | null>(null);
   const { mounted: presenterMounted, phase: presenterPhase } = useAnimatedPresence(presenterMode);
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [timerPaused, setTimerPaused] = useState(false);
@@ -473,6 +477,12 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         setTimerPaused((p) => !p);
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        setLaserActive((v) => !v);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setPureFullStage((v) => !v);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         setPresenterMode(false);
@@ -510,6 +520,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
         }
       }
       if (e.ctrlKey || e.metaKey || e.altKey || isField) {
+        return;
+      }
+      if (e.key === 'F5') {
+        e.preventDefault();
+        setPureFullStage(true);
+        setLaserActive(true);
+        setPresenterMode(true);
         return;
       }
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
@@ -1326,6 +1343,25 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       <IconStageExpand size={14} /> {focusStage ? '展开左侧设置' : '收起侧栏'}
                     </button>
                     <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingSlide}
+                      title="全屏课堂放映并开启激光教鞭 (F5)"
+                      onClick={async () => {
+                        if (isSlideDirty) {
+                          if (savingSlide) return;
+                          const ok = await handleSaveInlineEdit();
+                          if (!ok) return;
+                        }
+                        setPureFullStage(true);
+                        setLaserActive(true);
+                        setPresenterMode(true);
+                      }}
+                      data-testid="btn-ppt-fullscreen"
+                    >
+                      <IconSpeakerPlay size={12} /> 全屏放映
+                    </button>
+                    <button
                       ref={presenterBtnRef}
                       type="button"
                       className="btn btn-surface btn-sm"
@@ -1340,11 +1376,12 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                         setTargetSec(slideLen <= 5 ? 600 : slideLen <= 7 ? 900 : 2700);
                         setElapsedSec(0);
                         setTimerPaused(false);
+                        setPureFullStage(false);
                         setPresenterMode(true);
                       }}
                       data-testid="btn-presenter-mode"
                     >
-                      <IconStageExpand size={14} /> 试讲计时
+                      <IconClockTimer size={14} /> 试讲计时
                     </button>
                     {onExportDeckToLesson && (
                       <button
@@ -2154,11 +2191,49 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     }}
                     data-testid="btn-presenter-undo-reset"
                   >
-                    ↶ 恢复计时 ({String(Math.floor(undoElapsedSec / 60)).padStart(2, '0')}:{String(undoElapsedSec % 60).padStart(2, '0')})
+                    <IconRefreshSwap size={12} /> 恢复计时 ({String(Math.floor(undoElapsedSec / 60)).padStart(2, '0')}:{String(undoElapsedSec % 60).padStart(2, '0')})
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{
+                    background: laserActive ? 'rgba(244, 63, 94, 0.24)' : 'rgba(255,255,255,0.08)',
+                    borderColor: laserActive ? '#FB7185' : '#2A3F38',
+                    color: laserActive ? '#FECDD3' : '#F4F1EA',
+                  }}
+                  onClick={() => setLaserActive((v) => !v)}
+                  title="开启或关闭激光教鞭 (快捷键 L)"
+                  data-testid="btn-presenter-laser"
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 999,
+                      background: laserActive ? '#FF2A4B' : '#94A3B8',
+                      boxShadow: laserActive ? '0 0 8px #FF2A4B' : 'none',
+                    }}
+                  />
+                  激光教鞭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-surface btn-sm"
+                  style={{
+                    background: pureFullStage ? 'rgba(143, 211, 184, 0.2)' : 'rgba(255,255,255,0.08)',
+                    borderColor: pureFullStage ? '#8FD3B8' : '#2A3F38',
+                    color: pureFullStage ? '#8FD3B8' : '#F4F1EA',
+                  }}
+                  onClick={() => setPureFullStage((v) => !v)}
+                  title="切换纯大屏放映或分栏提词器 (快捷键 N)"
+                  data-testid="btn-presenter-toggle-layout"
+                >
+                  {pureFullStage ? '显示提词 (N)' : '纯大屏放映 (N)'}
+                </button>
                 <span className="mono-num" style={{ fontSize: 12.5, opacity: 0.78 }}>
-                  {activeSlideIdx + 1} / {activeDeck.slides.length} · ← / → 键翻页
+                  {activeSlideIdx + 1} / {activeDeck.slides.length} · ← / → 翻页
                 </span>
                 {targetSec > 0 && (
                   <span
@@ -2236,20 +2311,66 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
               </div>
             )}
 
-            <div className="presenter-grid">
+            <div
+              className="presenter-grid"
+              style={pureFullStage ? { gridTemplateColumns: 'minmax(0, 1fr)', maxWidth: 1180, margin: '0 auto' } : undefined}
+            >
               <div
-                key={`pres-slide-${activeSlideIdx}`}
-                className="slide-stage-frame hk-stage-swap"
-                title={activeSlideIdx < activeDeck.slides.length - 1 ? '点击画面翻至下一页' : '已是最后一页'}
-                style={{ cursor: activeSlideIdx < activeDeck.slides.length - 1 ? 'pointer' : 'default' }}
-                onClick={() => {
-                  if (activeSlideIdx < activeDeck.slides.length - 1) {
-                    setActiveSlideIdx((i) => Math.min(activeDeck.slides.length - 1, i + 1));
-                  }
+                style={{ position: 'relative' }}
+                onPointerMove={(e) => {
+                  if (!laserActive || !laserDotRef.current) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const x = e.clientX - rect.left;
+                  const y = e.clientY - rect.top;
+                  laserDotRef.current.style.opacity = '1';
+                  laserDotRef.current.style.transform = `translate3d(${x - 9}px, ${y - 9}px, 0)`;
                 }}
-                data-testid="presenter-slide-stage"
-                dangerouslySetInnerHTML={{ __html: livePreviewSvgCode || currentSlide.svg_code }}
-              />
+                onPointerLeave={() => {
+                  if (laserDotRef.current) laserDotRef.current.style.opacity = '0';
+                }}
+              >
+                <div
+                  key={`pres-slide-${activeSlideIdx}`}
+                  className="slide-stage-frame hk-stage-swap"
+                  title={activeSlideIdx < activeDeck.slides.length - 1 ? '点击画面翻至下一页' : '已是最后一页'}
+                  style={{
+                    cursor: laserActive
+                      ? 'crosshair'
+                      : activeSlideIdx < activeDeck.slides.length - 1
+                      ? 'pointer'
+                      : 'default',
+                  }}
+                  onClick={() => {
+                    if (activeSlideIdx < activeDeck.slides.length - 1) {
+                      setActiveSlideIdx((i) => Math.min(activeDeck.slides.length - 1, i + 1));
+                    }
+                  }}
+                  data-testid="presenter-slide-stage"
+                  dangerouslySetInnerHTML={{ __html: livePreviewSvgCode || currentSlide.svg_code }}
+                />
+                {laserActive && (
+                  <span
+                    ref={laserDotRef}
+                    aria-hidden="true"
+                    data-testid="presenter-laser-dot"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: 18,
+                      height: 18,
+                      borderRadius: 999,
+                      pointerEvents: 'none',
+                      opacity: 0,
+                      background: 'radial-gradient(circle, #ffffff 0%, #ff2a4b 42%, rgba(255, 42, 75, 0) 75%)',
+                      boxShadow: '0 0 18px 5px rgba(255, 42, 75, 0.72)',
+                      transition: 'opacity 120ms ease',
+                      willChange: 'transform',
+                    }}
+                  />
+                )}
+              </div>
+              {!pureFullStage && (
               <div style={{ background: '#192622', padding: 20, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14, border: '1px solid #2A3F38' }}>
                 <div key={`pres-notes-${activeSlideIdx}`} className="hk-stage-swap">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
@@ -2328,6 +2449,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   </button>
                 </div>
               </div>
+              )}
             </div>
           </div>
         </div>

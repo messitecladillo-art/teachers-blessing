@@ -36,6 +36,7 @@ import {
   IconSpeakerPlay,
   IconStopSquare,
   IconTargetAim,
+  IconUndoArc,
   IconVerifyCheck,
   IconVoiceWave,
 } from '../components/EduIcons';
@@ -1775,7 +1776,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       disabled={mutatingBoard}
                       onClick={() => setBoardEditorState({ open: true, mode: 'edit_block', initialBlock: blk })}
                     >
-                      ✎ 编辑
+                      <IconEditPen size={12} /> 编辑
                     </button>
                     {blkIdxInPage > 0 && (
                       <button
@@ -2315,7 +2316,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                   onClick={() => setAnnotateMode((v) => (v === 'off' ? 'draw' : 'off'))}
                   data-testid="wb-annotate-toggle"
                 >
-                  ✎ 批注
+                  <IconEditPen size={12} /> 批注
                 </button>
                 <button
                   type="button"
@@ -2476,7 +2477,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 onClick={() => handleUndoStroke(pageStrokeKey)}
                 data-testid="wb-undo-clear-strokes-btn"
               >
-                ↶ 撤回清空
+                <IconUndoArc size={12} /> 撤回清空
               </button>
             ) : confirmClearStrokes ? (
               <span className="hk-inline-confirm">

@@ -13,7 +13,10 @@ import type {
   ExamQuestion,
   ExamRecord,
   LessonRecord,
+  MindMapGraph,
+  MindMapNode,
   StudyPlanRecord,
+  TutorSolution,
 } from '../types';
 
 const SUPERSCRIPT_MAP: Record<string, string> = {
@@ -532,11 +535,11 @@ class A4CanvasComposer {
     this.y += this.px(8);
   }
 
-  finalizeToBlob(footerPrefix: string): Blob {
-    const total = this.canvases.length;
-    const pages: PdfJpegPage[] = this.canvases.map((canvas, idx) => {
+  finalizeToPages(footerPrefix: string, pageOffset = 0, totalOverride?: number): PdfJpegPage[] {
+    const total = totalOverride ?? this.canvases.length + pageOffset;
+    return this.canvases.map((canvas, idx) => {
       const ctx = canvas.getContext('2d')!;
-      const footerTxt = `${cleanMathForPdf(footerPrefix)}    第 ${idx + 1} 页（共 ${total} 页）`;
+      const footerTxt = `${cleanMathForPdf(footerPrefix)}    第 ${idx + 1 + pageOffset} 页（共 ${total} 页）`;
       ctx.font = `400 ${this.px(8.8)}px ${FONT_KAI}`;
       ctx.fillStyle = '#64748b';
       const fw = ctx.measureText(footerTxt).width;
@@ -551,7 +554,10 @@ class A4CanvasComposer {
         pageHeightPt: A4_H_PT,
       };
     });
-    return assembleJpegPagesToPdf(pages);
+  }
+
+  finalizeToBlob(footerPrefix: string): Blob {
+    return assembleJpegPagesToPdf(this.finalizeToPages(footerPrefix));
   }
 }
 
@@ -1201,4 +1207,445 @@ export function buildMarkdownDocumentPdfBlob(title: string, subtitle: string, ma
   }
 
   return composer.finalizeToBlob(title);
+}
+
+/* ============================================================================
+   4. KNOWLEDGE MINDMAP DIAGRAM + STRUCTURED OUTLINE PDF & TUTOR SOLUTION PDF
+   ============================================================================ */
+
+const MINDMAP_PDF_PALETTE: Record<string, { fill: string; stroke: string; text: string; label: string }> = {
+  root: { fill: '#3B4F7D', stroke: '#2E3F66', text: '#FFFFFF', label: '中心命题' },
+  principle: { fill: '#E8EEF9', stroke: '#3B4F7D', text: '#181A1F', label: '核心原理' },
+  intuition: { fill: '#FFFFFF', stroke: '#3B4F7D', text: '#181A1F', label: '直观模型' },
+  socratic: { fill: '#F1F3F6', stroke: '#4B5563', text: '#181A1F', label: '推演阶梯' },
+  pitfall: { fill: '#FAECE9', stroke: '#B43B2A', text: '#7F1D1D', label: '反例警示' },
+  interdisciplinary: { fill: '#FEF5E7', stroke: '#9A5B13', text: '#7C2D12', label: '跨学科关联' },
+};
+
+function drawFallbackMindMapCanvas(
+  ctx: CanvasRenderingContext2D,
+  wPx: number,
+  hPx: number,
+  title: string,
+  subject: string,
+  graph: MindMapGraph
+): void {
+  ctx.fillStyle = '#FDFCF9';
+  ctx.fillRect(0, 0, wPx, hPx);
+
+  // Header strip
+  ctx.fillStyle = '#3B4F7D';
+  ctx.fillRect(0, 0, wPx, 10);
+  ctx.font = `700 24px ${FONT_SANS}`;
+  ctx.fillStyle = '#3B4F7D';
+  ctx.fillText(`${cleanMathForPdf(subject || '学科专题')} · 知识结构与跨分支导图`, 72, 62);
+  ctx.font = `700 38px ${FONT_SERIF}`;
+  ctx.fillStyle = '#181A1F';
+  ctx.fillText(cleanMathForPdf(title || graph.title || '知识结构导图'), 72, 112);
+
+  const nodes = (graph.nodes || []).map((n) => ({ ...n }));
+  if (nodes.length === 0) return;
+
+  const byId = new Map<string, MindMapNode>();
+  nodes.forEach((n) => byId.set(n.id, n));
+  const root = nodes.find((n) => !n.parent_id || !byId.has(n.parent_id)) || nodes[0];
+  const children = new Map<string, MindMapNode[]>();
+  nodes.forEach((n) => children.set(n.id, []));
+  nodes.forEach((n) => {
+    if (n.parent_id && n.id !== root.id) children.get(n.parent_id)?.push(n);
+  });
+
+  const weight = (nid: string, d = 0): number => {
+    if (d > 5) return 1;
+    const ch = children.get(nid) || [];
+    return ch.length ? ch.reduce((a, c) => a + weight(c.id, d + 1), 0) : 1;
+  };
+
+  const hasCoords = nodes.every((n) => typeof n.x === 'number' && typeof n.y === 'number');
+  if (!hasCoords) {
+    const topCh = children.get(root.id) || [];
+    const leftBr = topCh.filter((_, i) => i % 2 === 1);
+    const rightBr = topCh.filter((_, i) => i % 2 === 0);
+    const rowGap = 74;
+    const xStep = 250;
+    const centerY = 520;
+    root.x = 960;
+    root.y = centerY;
+    const place = (brs: MindMapNode[], dir: number) => {
+      const sumW = Math.max(1, brs.reduce((a, b) => a + weight(b.id), 0));
+      let cur = centerY - (sumW * rowGap) / 2 + rowGap / 2;
+      const walk = (nd: MindMapNode, lvl: number, topY: number): number => {
+        const sp = weight(nd.id) * rowGap;
+        nd.x = 960 + dir * lvl * xStep;
+        nd.y = topY + sp / 2 - rowGap / 2;
+        let cy = topY;
+        for (const c of children.get(nd.id) || []) cy = walk(c, lvl + 1, cy);
+        return topY + sp;
+      };
+      for (const b of brs) cur = walk(b, 1, cur);
+    };
+    place(rightBr, 1);
+    place(leftBr, -1);
+  }
+
+  // Fit bounding box into [80..1840] x [150..1010]
+  const xs = nodes.map((n) => n.x ?? 540);
+  const ys = nodes.map((n) => n.y ?? 300);
+  const minX = Math.min(...xs) - 130;
+  const maxX = Math.max(...xs) + 130;
+  const minY = Math.min(...ys) - 60;
+  const maxY = Math.max(...ys) + 60;
+  const spanX = Math.max(400, maxX - minX);
+  const spanY = Math.max(300, maxY - minY);
+  const scale = Math.min(1720 / spanX, 830 / spanY, 1.35);
+  const tx = (x: number) => 960 + (x - (minX + maxX) / 2) * scale;
+  const ty = (y: number) => 585 + (y - (minY + maxY) / 2) * scale;
+
+  // Draw parent-child Bezier edges
+  ctx.lineWidth = 2.4;
+  for (const n of nodes) {
+    if (!n.parent_id) continue;
+    const p = byId.get(n.parent_id);
+    if (!p) continue;
+    const x1 = tx(p.x ?? 540);
+    const y1 = ty(p.y ?? 300);
+    const x2 = tx(n.x ?? 540);
+    const y2 = ty(n.y ?? 300);
+    const mx = (x1 + x2) / 2;
+    const pal = MINDMAP_PDF_PALETTE[n.category] || MINDMAP_PDF_PALETTE.principle;
+    ctx.strokeStyle = pal.stroke;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.bezierCurveTo(mx, y1, mx, y2, x2, y2);
+    ctx.stroke();
+  }
+
+  // Draw cross-links
+  if (graph.cross_links?.length) {
+    ctx.save();
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = '#B43B2A';
+    ctx.lineWidth = 2;
+    for (const lk of graph.cross_links) {
+      const s = byId.get(lk.source);
+      const t = byId.get(lk.target);
+      if (!s || !t) continue;
+      const x1 = tx(s.x ?? 540);
+      const y1 = ty(s.y ?? 300);
+      const x2 = tx(t.x ?? 540);
+      const y2 = ty(t.y ?? 300);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo((x1 + x2) / 2, Math.min(y1, y2) - 48, x2, y2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Draw node cards
+  for (const n of nodes) {
+    const cx = tx(n.x ?? 540);
+    const cy = ty(n.y ?? 300);
+    const pal = MINDMAP_PDF_PALETTE[n.category] || MINDMAP_PDF_PALETTE.principle;
+    const label = cleanMathForPdf(n.label || '').slice(0, 22);
+    const isRoot = n.id === root.id || n.category === 'root';
+    ctx.font = `${isRoot ? 700 : 600} ${isRoot ? 21 : 17}px ${FONT_SANS}`;
+    const boxW = Math.max(isRoot ? 180 : 140, Math.min(310, ctx.measureText(label).width + 36));
+    const boxH = isRoot ? 54 : 42;
+    const rx = cx - boxW / 2;
+    const ry = cy - boxH / 2;
+
+    ctx.fillStyle = pal.fill;
+    ctx.strokeStyle = pal.stroke;
+    ctx.lineWidth = isRoot ? 2.6 : 1.8;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, boxW, boxH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = pal.text;
+    const tw = ctx.measureText(label).width;
+    ctx.fillText(label, cx - tw / 2, cy + (isRoot ? 7 : 6));
+  }
+}
+
+export async function buildMindMapPdfBlob(
+  mapTitle: string,
+  subject: string,
+  graph: MindMapGraph,
+  liveSvgXml?: string
+): Promise<Blob> {
+  const cleanTitle = mapTitle || graph.title || '知识结构导图';
+  const W_PX = 1920;
+  const H_PX = 1080;
+  const diagCanvas = document.createElement('canvas');
+  diagCanvas.width = W_PX;
+  diagCanvas.height = H_PX;
+  const dctx = diagCanvas.getContext('2d')!;
+  dctx.fillStyle = '#FDFCF9';
+  dctx.fillRect(0, 0, W_PX, H_PX);
+
+  let renderedLive = false;
+  if (liveSvgXml && liveSvgXml.includes('<svg')) {
+    try {
+      let normalizedSvg = liveSvgXml
+        .replace(/var\(--border-strong\)/g, '#D5CEC0')
+        .replace(/var\(--border-hairline\)/g, '#E5E0D5')
+        .replace(/var\(--bg-elevated\)/g, '#FDFCF9')
+        .replace(/var\(--bg-paper\)/g, '#FFFFFF')
+        .replace(/var\(--ink-primary\)/g, '#181A1F')
+        .replace(/var\(--ink-secondary\)/g, '#475569');
+      if (!normalizedSvg.includes('xmlns=')) {
+        normalizedSvg = normalizedSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+      const img = await loadSvgImage(normalizedSvg);
+      dctx.fillStyle = '#3B4F7D';
+      dctx.fillRect(0, 0, W_PX, 10);
+      dctx.font = `700 22px ${FONT_SANS}`;
+      dctx.fillStyle = '#3B4F7D';
+      dctx.fillText(`${cleanMathForPdf(subject || '学科专题')} · 知识结构全景导图`, 64, 52);
+      dctx.font = `700 34px ${FONT_SERIF}`;
+      dctx.fillStyle = '#181A1F';
+      dctx.fillText(cleanMathForPdf(cleanTitle), 64, 96);
+      dctx.drawImage(img, 48, 118, W_PX - 96, H_PX - 156);
+      renderedLive = true;
+    } catch {
+      renderedLive = false;
+    }
+  }
+
+  if (!renderedLive) {
+    drawFallbackMindMapCanvas(dctx, W_PX, H_PX, cleanTitle, subject, graph);
+  }
+
+  // Page 2+: A4 structured academic outline & cross-branch connections
+  const composer = new A4CanvasComposer();
+  composer.drawParagraph(`${subject || '综合学科'} · 知识结构导图与分层脉络大纲`, {
+    fontPt: 9.2,
+    bold: true,
+    color: '#3b4f7d',
+    gapAfterPt: 2,
+  });
+  composer.drawParagraph(cleanTitle, { fontPt: 18, bold: true, serif: true, gapAfterPt: 2 });
+  composer.drawRule('#3b4f7d', 1.5, 2, 10);
+
+  const nodes = graph.nodes || [];
+  const root = nodes.find((n) => n.level === 0 || !n.parent_id) || nodes[0];
+  const byParent = new Map<string, MindMapNode[]>();
+  const byId = new Map<string, MindMapNode>();
+  for (const n of nodes) {
+    byId.set(n.id, n);
+    if (!n.parent_id || (root && n.id === root.id)) continue;
+    const arr = byParent.get(n.parent_id) || [];
+    arr.push(n);
+    byParent.set(n.parent_id, arr);
+  }
+
+  if (root) {
+    composer.drawCallout(
+      [
+        { prefix: '中心命题：', text: root.label },
+        ...(root.note ? [{ prefix: '核心主旨：', text: root.note }] : []),
+      ],
+      { bg: '#f8fafc', border: '#cbd5e1', accent: '#3b4f7d' }
+    );
+
+    const topBranches = byParent.get(root.id) || [];
+    if (topBranches.length > 0) {
+      composer.drawSectionTitle('一、核心分支脉络总览');
+      composer.drawTable(
+        ['序号', '维度类别', '一级分支主题', '下辖细分节点数'],
+        topBranches.map((br, idx) => [
+          `分支 ${idx + 1}`,
+          MINDMAP_PDF_PALETTE[br.category]?.label || '核心分支',
+          `${br.label}${br.note ? `（${br.note}）` : ''}`,
+          `${(byParent.get(br.id) || []).length} 项`,
+        ]),
+        [0.14, 0.18, 0.52, 0.16]
+      );
+
+      composer.drawSectionTitle('二、分层知识要点详解');
+      topBranches.forEach((br, idx) => {
+        const catLabel = MINDMAP_PDF_PALETTE[br.category]?.label || '核心分支';
+        composer.drawParagraph(`${idx + 1}. 【${catLabel}】${br.label}${br.note ? ` —— ${br.note}` : ''}`, {
+          fontPt: 10.6,
+          bold: true,
+          gapAfterPt: 3,
+        });
+        const walk = (pid: string, depth: number) => {
+          for (const ch of byParent.get(pid) || []) {
+            const prefix = depth === 0 ? '• ' : '◦ ';
+            composer.drawParagraph(`${prefix}${ch.label}${ch.note ? `：${ch.note}` : ''}`, {
+              fontPt: 9.8,
+              indentPx: composer.px(10 + depth * 12),
+              gapAfterPt: 2.2,
+            });
+            if (depth < 4) walk(ch.id, depth + 1);
+          }
+        };
+        walk(br.id, 0);
+      });
+    }
+  }
+
+  if (graph.cross_links?.length) {
+    composer.drawSectionTitle('三、跨分支逻辑关联与知识迁移');
+    composer.drawTable(
+      ['起点概念', '关联目标概念', '逻辑桥接说明'],
+      graph.cross_links.map((lk) => [
+        byId.get(lk.source)?.label || lk.source,
+        byId.get(lk.target)?.label || lk.target,
+        lk.label || '跨分支深层印证',
+      ]),
+      [0.3, 0.3, 0.4]
+    );
+  }
+
+  const outlinePages = composer.finalizeToPages(`${cleanTitle} · 知识结构导图`, 1);
+  const totalPages = 1 + outlinePages.length;
+  // Stamp page 1 footer
+  dctx.font = `400 18px ${FONT_KAI}`;
+  dctx.fillStyle = '#64748b';
+  const p1Footer = `${cleanMathForPdf(cleanTitle)} · 知识结构全景图    第 1 页（共 ${totalPages} 页）`;
+  dctx.fillText(p1Footer, (W_PX - dctx.measureText(p1Footer).width) / 2, H_PX - 20);
+
+  const page1: PdfJpegPage = {
+    jpegBytes: dataUrlToUint8Array(diagCanvas.toDataURL('image/jpeg', 0.93)),
+    widthPx: W_PX,
+    heightPx: H_PX,
+    pageWidthPt: 960,
+    pageHeightPt: 540,
+  };
+  return assembleJpegPagesToPdf([page1, ...outlinePages]);
+}
+
+export function buildTutorSolutionPdfBlob(
+  question: string,
+  subject: string,
+  gradeLevel: string,
+  solution: TutorSolution
+): Blob {
+  const composer = new A4CanvasComposer();
+  const title = solution.topic_tag || '错题诊断与分步推导讲义';
+
+  composer.drawParagraph(`${subject || '高中数学'} · ${gradeLevel || '高二年级'} · 启发式分步解析与变式巩固讲义`, {
+    fontPt: 9.2,
+    bold: true,
+    color: '#3b4f7d',
+    gapAfterPt: 2,
+  });
+  composer.drawParagraph(title, { fontPt: 18, bold: true, serif: true, gapAfterPt: 2 });
+  composer.drawRule('#3b4f7d', 1.6, 2, 10);
+
+  const stemLines: Array<{ prefix?: string; prefixColor?: string; text: string }> = [
+    { prefix: '【原题题干】', text: question || title },
+  ];
+  if (solution.known_conditions?.length) {
+    stemLines.push({
+      prefix: '【已知条件拆解】',
+      text: solution.known_conditions.join(' ； '),
+    });
+  }
+  if (solution.missing_condition_check?.prompt) {
+    stemLines.push({
+      prefix: '【隐含边界核查】',
+      prefixColor: '#b45309',
+      text: solution.missing_condition_check.prompt,
+    });
+  }
+  composer.drawCallout(stemLines, { bg: '#f8fafc', border: '#cbd5e1', accent: '#3b4f7d' });
+
+  if (solution.draft_diagnosis?.has_attempt) {
+    const diagLines: Array<{ prefix?: string; prefixColor?: string; text: string }> = [];
+    if (solution.draft_diagnosis.preserved_steps) {
+      diagLines.push({
+        prefix: '已做对步骤：',
+        prefixColor: '#166534',
+        text: solution.draft_diagnosis.preserved_steps,
+      });
+    }
+    if (solution.draft_diagnosis.first_error) {
+      diagLines.push({
+        prefix: '首错定位：',
+        prefixColor: '#b3002d',
+        text: solution.draft_diagnosis.first_error,
+      });
+    }
+    if (solution.draft_diagnosis.summary) {
+      diagLines.push({
+        prefix: '纠偏建议：',
+        text: solution.draft_diagnosis.summary,
+      });
+    }
+    if (diagLines.length > 0) {
+      composer.drawSectionTitle('草稿批改与首错诊断', '#b3002d');
+      composer.drawCallout(diagLines, { bg: '#fdf5f4', border: '#f1c4be', accent: '#b3002d' });
+    }
+  }
+
+  if (solution.hints?.length) {
+    composer.drawSectionTitle('一、三级渐进式启发提示');
+    solution.hints.forEach((h, idx) => {
+      composer.drawParagraph(`提示 ${h.level || idx + 1}（${h.title}）：${h.content}`, {
+        fontPt: 9.9,
+        indentPx: composer.px(6),
+        gapAfterPt: 3,
+      });
+    });
+  }
+
+  if (solution.steps?.length) {
+    composer.drawSectionTitle('二、严谨分步推导与定理依据');
+    composer.drawTable(
+      ['步骤', '关键环节与推导过程', '定理与性质依据'],
+      solution.steps.map((s) => [
+        `第 ${s.step} 步`,
+        `${s.title}\n${s.derivation}`,
+        s.theorem_basis || '等价代数变形',
+      ]),
+      [0.12, 0.62, 0.26]
+    );
+  }
+
+  if (solution.final_answer) {
+    composer.drawCallout([{ prefix: '【最终结论】', prefixColor: '#166534', text: solution.final_answer }], {
+      bg: '#f2fbf6',
+      border: '#bbf7d0',
+      accent: '#166534',
+    });
+  }
+
+  if (solution.knowledge_graph) {
+    composer.drawSectionTitle('三、知识脉络与高频易错警示');
+    const kg = solution.knowledge_graph;
+    const kgLines: Array<{ prefix?: string; prefixColor?: string; text: string }> = [];
+    if (kg.core_concept) kgLines.push({ prefix: '核心原理：', text: kg.core_concept });
+    if (kg.prerequisites?.length) kgLines.push({ prefix: '前置基础：', text: kg.prerequisites.join('、') });
+    if (kg.common_traps?.length) {
+      kgLines.push({ prefix: '高频易错陷阱：', prefixColor: '#b3002d', text: kg.common_traps.join(' ； ') });
+    }
+    if (kg.extensions?.length) kgLines.push({ prefix: '拓展迁移：', text: kg.extensions.join(' ； ') });
+    if (kgLines.length) {
+      composer.drawCallout(kgLines, { bg: '#f8fafc', border: '#e2e8f0', accent: '#3b4f7d' });
+    }
+  }
+
+  if (solution.variants?.length) {
+    composer.drawSectionTitle('四、分层变式巩固练习（附答案与解析）');
+    solution.variants.forEach((v, idx) => {
+      composer.drawParagraph(`${idx + 1}. 【${v.tier}】${v.question}`, { fontPt: 10.1, bold: true, gapAfterPt: 2.5 });
+      (v.options || []).forEach((opt) =>
+        composer.drawParagraph(opt, { fontPt: 9.6, indentPx: composer.px(10), gapAfterPt: 1.5 })
+      );
+      composer.drawCallout(
+        [
+          { prefix: '参考答案：', prefixColor: '#b3002d', text: v.answer },
+          { prefix: '变式解析：', text: v.explanation },
+        ],
+        { bg: '#fdf5f4', border: '#f1c4be', accent: '#b3002d' }
+      );
+    });
+  }
+
+  return composer.finalizeToBlob(`${subject || '学科'} · 分步答疑解析讲义`);
 }

@@ -701,6 +701,112 @@ def compile_markdown_document_pdf(
     return pdf_bytes
 
 
+_MINDMAP_CAT_LABELS: dict[str, str] = {
+    "root": "中心命题",
+    "principle": "核心原理",
+    "intuition": "直观模型",
+    "socratic": "推演阶梯",
+    "pitfall": "反例警示",
+    "interdisciplinary": "跨学科关联",
+}
+
+
+def compile_mindmap_pdf(
+    title: str,
+    subject: str,
+    graph: dict[str, Any],
+    output_path: Path | None = None,
+) -> bytes:
+    """Compile a structured MindMap knowledge hierarchy & cross-branch connections vector PDF."""
+    clean_title = _clean_pdf_math(title or graph.get("title") or "知识结构导图")
+    nodes = list(graph.get("nodes") or [])
+    cross_links = list(graph.get("cross_links") or [])
+    by_id = {str(n.get("id")): n for n in nodes if n.get("id")}
+    root = next((n for n in nodes if not n.get("parent_id") or str(n.get("parent_id")) not in by_id), nodes[0] if nodes else None)
+
+    by_parent: dict[str, list[dict[str, Any]]] = {}
+    for n in nodes:
+        pid = str(n.get("parent_id") or "")
+        if not pid or (root and n.get("id") == root.get("id")):
+            continue
+        by_parent.setdefault(pid, []).append(n)
+
+    top_branches = by_parent.get(str(root.get("id")), []) if root else []
+
+    parts = [
+        f"<div style='font-size:9pt;color:#3b4f7d;font-weight:bold;'>{_esc(subject or '综合学科')} · 知识结构与跨分支脉络导图</div>",
+        f"<h1>{html.escape(clean_title)}</h1>",
+        "<hr style='border:0.8pt solid #3b4f7d;'/>",
+        "<table><tr><th>总节点规模</th><th>一级核心分支</th><th>跨分支逻辑关联</th><th>导图组织结构</th></tr>"
+        f"<tr><td style='text-align:center;'><b>{len(nodes)} 项</b></td>"
+        f"<td style='text-align:center;'><b>{len(top_branches)} 组</b></td>"
+        f"<td style='text-align:center;'><b>{len(cross_links)} 条</b></td>"
+        f"<td style='text-align:center;'>{_esc('双向发散脉络' if graph.get('layout') != 'tree_right' else '向右逻辑树')}</td></tr></table>",
+    ]
+
+    if root:
+        root_note = f"<br/><span style='color:#475569;'>核心主旨：{_esc(root.get('note'))}</span>" if root.get("note") else ""
+        parts.append(f"<div class='callout'><b>中心命题：</b>{_esc(root.get('label') or clean_title)}{root_note}</div>")
+
+    if top_branches:
+        rows = []
+        for idx, br in enumerate(top_branches):
+            cat = _MINDMAP_CAT_LABELS.get(str(br.get("category") or ""), "核心分支")
+            sub_cnt = len(by_parent.get(str(br.get("id")), []))
+            note_sfx = f"（{_esc(br.get('note'))}）" if br.get("note") else ""
+            rows.append(
+                f"<tr><td><b>分支 {idx + 1}</b></td><td>{html.escape(cat)}</td>"
+                f"<td><b>{_esc(br.get('label') or '')}</b>{note_sfx}</td><td>{sub_cnt} 项</td></tr>"
+            )
+        parts.append(
+            "<h2>一、核心分支脉络总览</h2>"
+            "<table><tr><th>序号</th><th>维度类别</th><th>一级分支主题</th><th>细分节点</th></tr>"
+            + "".join(rows)
+            + "</table>"
+        )
+
+        parts.append("<h2>二、分层知识要点详解</h2>")
+        for idx, br in enumerate(top_branches):
+            cat = _MINDMAP_CAT_LABELS.get(str(br.get("category") or ""), "核心分支")
+            br_note = f" —— {_esc(br.get('note'))}" if br.get("note") else ""
+            parts.append(f"<h3>{idx + 1}. 【{html.escape(cat)}】{_esc(br.get('label') or '')}{br_note}</h3>")
+            sub_items: list[str] = []
+
+            def _walk_children(pid: str, depth: int) -> None:
+                for ch in by_parent.get(pid, []):
+                    indent = "&nbsp;" * (depth * 4)
+                    c_note = f"：{_esc(ch.get('note'))}" if ch.get("note") else ""
+                    sub_items.append(f"<li>{indent}<b>{_esc(ch.get('label') or '')}</b>{c_note}</li>")
+                    if depth < 4:
+                        _walk_children(str(ch.get("id")), depth + 1)
+
+            _walk_children(str(br.get("id")), 0)
+            if sub_items:
+                parts.append("<ul>" + "".join(sub_items) + "</ul>")
+
+    if cross_links:
+        link_rows = []
+        for lk in cross_links:
+            src_lbl = (by_id.get(str(lk.get("source"))) or {}).get("label") or lk.get("source") or ""
+            tgt_lbl = (by_id.get(str(lk.get("target"))) or {}).get("label") or lk.get("target") or ""
+            rel_lbl = lk.get("label") or "跨分支深层印证"
+            link_rows.append(
+                f"<tr><td><b>{_esc(src_lbl)}</b></td><td><b>{_esc(tgt_lbl)}</b></td><td>{_esc(rel_lbl)}</td></tr>"
+            )
+        parts.append(
+            "<h2>三、跨分支逻辑关联与知识迁移</h2>"
+            "<table><tr><th>起点概念</th><th>关联目标概念</th><th>逻辑桥接说明</th></tr>"
+            + "".join(link_rows)
+            + "</table>"
+        )
+
+    pdf_bytes = _render_story_to_pdf_bytes("\n".join(parts), footer_prefix=f"{clean_title} · 知识结构导图")
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(pdf_bytes)
+    return pdf_bytes
+
+
 def compile_artifact_to_pdf(artifact_id: str) -> tuple[bytes, str] | None:
     """Resolve any stored artifact ID to its rich domain vector PDF bytes and .pdf filename."""
     art = get_artifact(artifact_id)
@@ -769,9 +875,29 @@ def compile_artifact_to_pdf(artifact_id: str) -> tuple[bytes, str] | None:
             )
             return pdf_bytes, pdf_filename
 
-        rp = conn.execute("SELECT * FROM review_plans WHERE artifact_id = ?", (artifact_id,)).fetchone()
-        if rp:
-            pdf_bytes = compile_review_plan_pdf(json.loads(rp["plan_json"] or "{}"), output_path=cache_path)
+        art_meta = art.get("meta") if isinstance(art.get("meta"), dict) else {}
+        plan_id = str(art_meta.get("plan_id") or "")
+        sp = conn.execute(
+            "SELECT * FROM study_plans WHERE ics_artifact_id = ? OR (? != '' AND id = ?)",
+            (artifact_id, plan_id, plan_id),
+        ).fetchone()
+        if sp:
+            plan_payload = {
+                "title": sp["title"],
+                "goal": sp["goal"],
+                "days": json.loads(sp["days_json"] or "[]"),
+            }
+            pdf_bytes = compile_review_plan_pdf(plan_payload, output_path=cache_path)
+            return pdf_bytes, pdf_filename
+
+        mm = conn.execute("SELECT * FROM mindmaps WHERE artifact_id = ?", (artifact_id,)).fetchone()
+        if mm:
+            pdf_bytes = compile_mindmap_pdf(
+                title=mm["title"],
+                subject=mm["subject"],
+                graph=json.loads(mm["graph_json"] or "{}"),
+                output_path=cache_path,
+            )
             return pdf_bytes, pdf_filename
 
     pdf_bytes = compile_markdown_document_pdf(

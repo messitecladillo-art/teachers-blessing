@@ -73,21 +73,21 @@ export const HkChangelogModal: React.FC<{ open: boolean; onClose: () => void }> 
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>1. 全画幅艺术生图课件工坊、标准高考试卷模板与数智交叉体系</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>1. 课件大屏全屏放映与激光教鞭、全工作台 PDF 讲义闭环及路演导播台</strong>
+            <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
+              课件工坊新增「全屏放映」（快捷键 F5）与「激光教鞭」（快捷键 L / N 切换提词），适配教室投影与答辩讲台；思维导图与分步答疑补齐一键导出排版 PDF（含 16:9 导图全景图、分层知识大纲及错题变式讲义），实现全站六大核心工坊 100% 标准 PDF 交付；顶栏新增六幕自动化路演导播台（Alt+D），同时全站按需分包与空闲预取使首屏响应进一步提速。
+            </div>
+          </div>
+          <div className="card-compact">
+            <strong style={{ color: 'var(--ink-primary)' }}>2. 全画幅艺术生图课件工坊、标准高考试卷模板与数智交叉体系</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
               课件工坊全版式升级为 16:9 建筑线描与光学玻璃风专属艺术插画图文精排，支持一键「切换本页配图」与「朱砂数智」交叉学科主题；组卷工坊全面采用全国高考试卷标准版式（密封线、绝密启用标识、注意事项、统分栏、第Ⅰ/Ⅱ卷、自适应选项分栏与评分采分点）；新增人工智能数学基础、应用概率与随机过程及十三门核心数学教材导读体系，并统一升级教科书级数学公式排版规范。
             </div>
           </div>
           <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>2. 录播课级拟人讲师领读、多音色即时切换与悬浮实时字幕语音舱</strong>
+            <strong style={{ color: 'var(--ink-primary)' }}>3. 录播课级拟人讲师领读、多音色即时切换与悬浮实时字幕语音舱</strong>
             <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
               支持「晓然、云泽、云峥、知夏」四款拟人讲师音色与语速精细调节，覆盖互动板书、课件试讲、分步答疑、教案板书、速查表串讲及讲义切片朗读；朗读时底部自动浮现光学语音控制台，支持实时同步字幕、暂停继续、讲师随时切换与讲授音频一键下载。
-            </div>
-          </div>
-          <div className="card-compact">
-            <strong style={{ color: 'var(--ink-primary)' }}>3. 光学折射透镜分段控件、液态弹性按压与深浅色光波切换</strong>
-            <div style={{ color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.6 }}>
-              核心模式切换器采用实体光学滑动透镜，切换时边缘自然折射放大底层内容并带弹性回弹；主操作按钮具备柔和牵引与高光边缘，深浅色外观切换支持光波扩散过渡，并完整兼容系统「减少动态效果」偏好。
             </div>
           </div>
 

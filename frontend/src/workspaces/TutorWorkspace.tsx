@@ -2359,47 +2359,62 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       一、条件识别与隐含边界检查
                     </h3>
                   </div>
-                  {solution.teaching_bridge && (
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-surface btn-sm"
-                        onClick={() =>
-                          onTransferToTeach({
-                            title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
-                            subject,
-                            grade_level: gradeLevel,
-                            domain: domainId,
-                            branch,
-                            context_summary: `【原学习题目】${activeSolvedQuestion}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
-                            target_tab: 'ppt',
-                          })
-                        }
-                        data-testid="btn-tutor-to-ppt"
-                      >
-                        <IconSlideDeck size={13} color="var(--accent)" />
-                      <span>转为课件</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() =>
-                          onTransferToTeach({
-                            title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
-                            subject,
-                            grade_level: gradeLevel,
-                            domain: domainId,
-                            branch,
-                            context_summary: `【原学习题目】${activeSolvedQuestion}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
-                            target_tab: 'lesson',
-                          })
-                        }
-                        data-testid="tutor-inline-bridge-btn"
-                      >
-                        <IconBridgeFlow size={14} /> 转为教案
-                      </button>
-                    </div>
-                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-surface btn-sm"
+                      onClick={async () => {
+                        const { buildTutorSolutionPdfBlob, triggerPdfBlobDownload } = await import('../utils/pdfExporter');
+                        const blob = buildTutorSolutionPdfBlob(activeSolvedQuestion || question, subject, gradeLevel, solution);
+                        triggerPdfBlobDownload(blob, `${solution.topic_tag || '错题分步解析'}_答疑讲义.pdf`);
+                      }}
+                      data-testid="btn-export-tutor-pdf"
+                    >
+                      <IconDownloadBox size={13} color="var(--accent)" />
+                      <span>导出解析 PDF</span>
+                    </button>
+                    {solution.teaching_bridge && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-surface btn-sm"
+                          onClick={() =>
+                            onTransferToTeach({
+                              title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
+                              subject,
+                              grade_level: gradeLevel,
+                              domain: domainId,
+                              branch,
+                              context_summary: `【原学习题目】${activeSolvedQuestion}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
+                              target_tab: 'ppt',
+                            })
+                          }
+                          data-testid="btn-tutor-to-ppt"
+                        >
+                          <IconSlideDeck size={13} color="var(--accent)" />
+                          <span>转为课件</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() =>
+                            onTransferToTeach({
+                              title: solution.teaching_bridge?.suggested_lesson_title || solution.topic_tag,
+                              subject,
+                              grade_level: gradeLevel,
+                              domain: domainId,
+                              branch,
+                              context_summary: `【原学习题目】${activeSolvedQuestion}\n【核心思想】${solution.knowledge_graph?.core_concept}\n【教学重难点建议】${solution.teaching_bridge?.pedagogical_focus}\n【关键步骤】${solution.steps.map((s) => `${s.step}. ${s.title}: ${s.derivation}`).join('\n')}`,
+                              target_tab: 'lesson',
+                            })
+                          }
+                          data-testid="tutor-inline-bridge-btn"
+                        >
+                          <IconBridgeFlow size={14} /> 转为教案
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>

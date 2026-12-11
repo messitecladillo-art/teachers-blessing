@@ -1783,7 +1783,7 @@ def test_v91_version_and_offline_mindmap_resilience(monkeypatch) -> None:
     import engines.agent_tools as agent_tools
     from core.database import get_conn
 
-    assert SHOWCASE_VERSION == "v9.4"
+    assert SHOWCASE_VERSION == "v9.5"
 
     async def _boom_llm(*args, **kwargs):
         raise RuntimeError("simulated transient cloud disconnect")
@@ -2036,6 +2036,15 @@ def test_v94_pdf_export_endpoints_and_zero_md_tex() -> None:
         anas = client.get("/api/analytics/reports").json()["reports"]
         r_ana = client.get(f"/api/artifacts/{anas[0]['artifact_id']}/download?format=pdf")
         assert r_ana.status_code == 200 and r_ana.content.startswith(b"%PDF-")
+
+        # MindMap structured vector PDF export
+        mmaps = client.get("/api/mindmap/list").json()["mindmaps"]
+        assert len(mmaps) >= 1
+        r_mm = client.get(f"/api/artifacts/{mmaps[0]['artifact_id']}/download?format=pdf")
+        assert r_mm.status_code == 200 and r_mm.content.startswith(b"%PDF-")
+        mm_pdf = pymupdf.open("pdf", r_mm.content)
+        mm_txt = "\n".join(pg.get_text() for pg in mm_pdf)
+        assert "核心分支脉络总览" in mm_txt
 
         # 3. Course ZIP package contains PDF outlines/cheatsheets and zero .md/.tex files
         courses = client.get("/api/courses").json()["courses"]

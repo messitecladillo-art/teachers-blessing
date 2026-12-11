@@ -3,7 +3,7 @@ import { apiJson, handleSafeDownload, isStaticDemoMode, resolveApiUrl } from '..
 import { buildReviewPlanPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { CalendarTaskItem, LearnerWeakTopic, StudyPlanRecord } from '../types';
 import { HkIcon } from '../components/HkAssets';
-import { IconEditPen, IconHintBulb } from '../components/EduIcons';
+import { IconEditPen, IconHintBulb, IconUndoArc } from '../components/EduIcons';
 import { LiquidSegmentedTabs } from '../components/LiquidSegmentedTabs';
 import { smoothScrollBehavior, useAutoDismiss } from '../utils/motion';
 
@@ -748,7 +748,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                                     padding: '3px 4px',
                                   }}
                                 >
-                                  ✎
+                                  <IconEditPen size={12} />
                                 </button>
                               )}
                               <button
@@ -877,7 +877,7 @@ export const HkLearningFeedView: React.FC<HkLearningFeedViewProps> = ({
                       }}
                       data-testid={`cal-uncheck-completed-${ct.id}`}
                     >
-                      ↶
+                      <IconUndoArc size={13} />
                     </button>
                   </div>
                 ))}
