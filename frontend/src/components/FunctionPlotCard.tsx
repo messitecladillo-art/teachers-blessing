@@ -1,3 +1,5 @@
+import { CameraPresets } from './whiteboard/CameraPresets';
+import { ParametricMathLab } from './whiteboard/ParametricMathLab';
 import React, { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { apiJson } from '../services/api';
 import {
@@ -21,9 +23,12 @@ function wrapInlineTex(raw: string | undefined): string {
   return s.includes('$') ? s : `$${s}$`;
 }
 
-export type WorkbenchDimension = '2d' | '3d' | 'phase' | 'mindmap';
+export type WorkbenchDimension = 'parametric' | '2d' | '3d' | 'phase' | 'mindmap';
 
 interface FunctionPlotCardProps {
+  initialMode?: WorkbenchDimension;
+  parametricTemplate?: 'log' | 'cubic';
+  modeRequest?: number;
   initialExpr?: string;
   initialPlotData?: FunctionPlotData | null;
   activePreset?: SandboxPresetConfig | null;
@@ -376,6 +381,7 @@ function buildDynamic2DModel(
 }
 
 export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
+  initialMode, modeRequest, parametricTemplate,
   initialExpr = 'x^3 - 3*x^2 + 2',
   initialPlotData = null,
   activePreset = null,
@@ -389,13 +395,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   onTransferToTeach,
   onOpenInsertedTarget,
 }) => {
-  const [dimension, setDimension] = useState<WorkbenchDimension>('2d');
-  const dimTabRefs = useRef<Record<WorkbenchDimension, HTMLButtonElement | null>>({
-    '2d': null,
-    '3d': null,
-    phase: null,
-    mindmap: null,
-  });
+  const [dimension, setDimension] = useState<WorkbenchDimension>(initialMode ?? '2d');
   const [isDark, setIsDark] = useState<boolean>(
     () => typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
   );
@@ -891,6 +891,10 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
   useEffect(() => {
     if (externalMindmap) setDimension('mindmap');
   }, [externalMindmap]);
+
+  useEffect(() => {
+    if (initialMode) setDimension(initialMode);
+  }, [initialMode, modeRequest]);
 
   // 2D Dynamic Sandbox switcher helper
   const handleSelect2DSandbox = (id: Sandbox2DId) => {
@@ -1563,6 +1567,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
           onChange={setDimension}
           options={[
             { value: '2d', label: '平面函数', testId: 'dim-tab-2d' },
+            { value: 'parametric', label: '含参动态数形', testId: 'dim-tab-parametric' },
             { value: '3d', label: '三维图形', testId: 'dim-tab-3d' },
             { value: 'phase', label: '动力系统与场', testId: 'dim-tab-phase' },
             { value: 'mindmap', label: '思维导图', testId: 'dim-tab-mindmap' },
@@ -1571,7 +1576,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
       </div>
 
       {/* Row 2: Unified Studio Export & Flow Strip (Clean single-line controls, zero wrapping select overflow) */}
-      {dimension !== 'mindmap' && (
+      {dimension !== 'mindmap' && dimension !== 'parametric' && (
         <div
           className="no-print"
           style={{
@@ -1715,6 +1720,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
 
       {/* ================== DIMENSION STAGE ================== */}
       <div key={dimension} className="hk-stage-swap">
+      {dimension === 'parametric' && <ParametricMathLab key={parametricTemplate} initialTemplate={parametricTemplate}/>}
       {dimension === '2d' && (
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
@@ -2426,6 +2432,7 @@ export const FunctionPlotCard: React.FC<FunctionPlotCardProps> = ({
             </div>
           </div>
 
+          <CameraPresets {...{ yaw, pitch, setYaw, setPitch }} />
           <div style={{ border: '1px solid var(--border-hairline)', borderRadius: 6, background: pal.bg, overflow: 'hidden', position: 'relative' }}>
             <canvas
               ref={canvas3DRef}

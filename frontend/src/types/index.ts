@@ -129,14 +129,32 @@ export interface ArtifactItem {
   meta: Record<string, unknown>;
 }
 
+export type VerificationTier = 'symbolic_verified' | 'kb_grounded' | 'ai_self_checked' | 'needs_review' | 'mismatch';
+
+export interface RepairHistoryItem {
+  round: number;
+  initial_final_answer?: string;
+  failed_checks: string[];
+  repaired_final_answer?: string;
+  after_status?: string;
+  elapsed_ms?: number;
+}
+
 export interface SympyCheckResult {
   label: string;
-  type: string;
-  passed: boolean;
+  type?: string;
+  asserted?: boolean;
+  passed: boolean | null;
   detail: string;
 }
 
 export interface VerificationReport {
+  verification_tier?: VerificationTier;
+  asserted_total?: number;
+  auto_repaired?: boolean;
+  repair_rounds?: number;
+  repair_history?: RepairHistoryItem[];
+  demo_sample?: boolean;
   status: 'verified' | 'needs_review' | 'mismatch';
   badge: string;
   detail?: string;
@@ -283,6 +301,8 @@ export interface SourceDocMeta {
 }
 
 export interface SourceChunkHit {
+  page_number?: number;
+  summary?: string;
   id: string;
   doc_id: string;
   doc_title: string;
@@ -291,6 +311,29 @@ export interface SourceChunkHit {
   content: string;
   score?: number;
 }
+
+export interface RubricStep {
+  step_id: number;
+  criterion: string;
+  key_expr?: string;
+  points: number;
+  common_error_tag?: string;
+}
+
+export interface StepScoreItem {
+  step_id: number;
+  criterion: string;
+  max_points: number;
+  earned_points: number;
+  status?: 'full' | 'partial' | 'missed';
+  comment?: string;
+  feedback?: string;
+  error_tag?: string;
+}
+
+export interface TutorDraftContext { studentWork?: string; lostCriteria?: string; errorTags?: string[]; suggestedPlotExpr?: string }
+
+export type GradingMode = 'choice' | 'local_mismatch' | 'choice_exact' | 'symbolic_exact' | 'text_exact' | 'rubric_llm' | 'empty_zero' | 'pending_teacher_review';
 
 export interface ExamSubmissionResult {
   id: string;
@@ -304,6 +347,11 @@ export interface ExamSubmissionResult {
   weak_topics: string[];
   coach_summary?: string;
   item_results: {
+    grading_mode?: GradingMode;
+    step_scores?: StepScoreItem[];
+    error_tags?: string[];
+    needs_teacher_review?: boolean;
+    demo_rules?: boolean;
     question_id: string;
     index: number;
     knowledge_point: string;
@@ -586,6 +634,7 @@ export interface ExamQuestion {
   analysis: string;
   intent: string;
   parts?: ExamQuestionPart[];
+  rubric_steps?: RubricStep[];
   verification?: VerificationReport;
 }
 
@@ -613,9 +662,16 @@ export interface AnalyticsReport {
   title: string;
   dataset_name: string;
   stats: {
+    spec_version?: string;
+    total_column?: string;
+    students?: {alias:string;total:number;item_scores:Record<string,number>}[];
     student_count: number;
     full_score: number;
     summary: {
+      cronbach_alpha?: number | null;
+      reliability_label?: string | null;
+      skewness?: number | null;
+      difficulty_diagnosis?: string | null;
       mean: number;
       median: number;
       std: number;
@@ -868,3 +924,10 @@ export interface CalendarTaskItem {
   created_at: number;
 }
 
+
+export interface PerspectiveProps {
+  userRole: 'teacher' | 'student';
+  onChangeRole: (role: 'teacher' | 'student') => void;
+  presentationMode: boolean;
+  onTogglePresentationMode: () => void;
+}

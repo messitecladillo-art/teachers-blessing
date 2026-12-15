@@ -46,7 +46,7 @@ def init_db() -> None:
                 file_path TEXT NOT NULL,
                 mime_type TEXT NOT NULL,
                 size_bytes INTEGER NOT NULL DEFAULT 0,
-                verified_status TEXT NOT NULL DEFAULT 'verified',
+                verified_status TEXT NOT NULL DEFAULT 'unverified',
                 revision_count INTEGER NOT NULL DEFAULT 0,
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 created_at REAL NOT NULL,
@@ -149,7 +149,7 @@ def init_db() -> None:
                 module TEXT NOT NULL,
                 action TEXT NOT NULL,
                 duration_ms INTEGER NOT NULL DEFAULT 0,
-                verified_ok INTEGER NOT NULL DEFAULT 1,
+                verified_ok INTEGER NOT NULL DEFAULT 0,
                 human_edited INTEGER NOT NULL DEFAULT 0,
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 created_at REAL NOT NULL
@@ -294,7 +294,7 @@ def log_telemetry(
     module: str,
     action: str,
     duration_ms: int = 0,
-    verified_ok: bool = True,
+    verified_ok: bool = False,
     human_edited: bool = False,
     meta: dict[str, Any] | None = None,
 ) -> None:
@@ -326,7 +326,7 @@ def upsert_artifact(
     file_path: str,
     mime_type: str,
     size_bytes: int,
-    verified_status: str = "verified",
+    verified_status: str = "unverified",
     revision_count: int = 0,
     meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -445,7 +445,7 @@ def get_telemetry_summary() -> dict[str, Any]:
     return {
         "total_artifacts": total_artifacts,
         "total_runs": total_events,
-        "verification_pass_rate": round((verified_events / total_events) * 100, 1) if total_events else 100.0,
+        "verification_pass_rate": round((verified_events / total_events) * 100, 1) if total_events else 0.0,
         "human_revision_rate": round((edited_events / max(total_events, 1)) * 100, 1),
         "avg_generation_sec": round((avg_ms_row or 0) / 1000.0, 2),
         "counts": {

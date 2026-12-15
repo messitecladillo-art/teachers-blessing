@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -20,15 +21,22 @@ from engines.docx_compiler import compile_analytics_docx, compile_exam_docx
 from engines.math_verifier import run_symbolic_checks, safe_parse
 from engines.memory_engine import build_memory_context_text, record_learning_outcome, update_teacher_preferences
 from engines.question_bank_engine import assemble_from_bank, get_bank_catalog
+from engines.rubric_grader import DetailedGradeResult, grade_subjective_question, _clean, _empty, _equivalent
 from engines.self_repair import verify_and_repair_exam
 from engines.semantic_bank import OMNIEDU_MODULE_GUIDES
 
 router = APIRouter(prefix="/api/exam", tags=["exam"])
 
+_RUBRIC_RULES = (
+    "所有非选择题必须提供 rubric_steps 数组，每步含 step_id、criterion、key_expr、points、common_error_tag，"
+    "各步 points 之和严格等于 score。sympy_checks 每项必须带 expected 或 expected_roots，极值题另含 expected_points。"
+)
+
 _EXAM_SYSTEM_PROMPT = (
     "你是资深命题专家与教研质检员。\n"
     "请按指定的知识点、题型配比、难度目标生成一份高质量测试卷，并严格保障“零错题、条件完备、可核验”。\n"
     + OMNIEDU_MODULE_GUIDES["exam"]
+    + _RUBRIC_RULES
     + """
 对于涉及公式求导、求解方程、代数求值、积分的题目，必须附带 `sympy_checks` 列表以便后端自动核验答案（注意正文中严禁出现任何技术栈名词）！
 
@@ -95,16 +103,20 @@ class ExamSubmitReq(BaseModel):
     duration_sec: int = 0
 
 
+def _exam_verified(exam):
+    questions = exam.get("questions") or []
+    return bool(questions) and all((q.get("verification") or {}).get("status") == "verified" for q in questions)
+
+
 def _verify_exam_questions(exam_obj: dict[str, Any]) -> dict[str, Any]:
     questions = exam_obj.get("questions") or []
     total_score = 0
-    for idx, q in enumerate(questions):
+    for q in questions:
         total_score += int(q.get("score") or 5)
         checks = q.get("sympy_checks") or []
-        if checks:
-            q["verification"] = run_symbolic_checks(checks)
-        elif not q.get("verification"):
-            q["verification"] = {"status": "needs_review", "badge": "定性题目 · 建议人工核对", "checks": []}
+        previous = q.get("verification") or {}
+        q["verification"] = run_symbolic_checks(checks, q.get("evidence_checks"))
+        q["verification"]["repair_history"] = previous.get("repair_history", [])
     exam_obj["total_score"] = total_score or exam_obj.get("total_score", 40)
     return exam_obj
 
@@ -131,6 +143,7 @@ def _save_compiled_exam_record(
         file_path=str(stu_path),
         mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         size_bytes=stu_path.stat().st_size,
+        verified_status="verified" if _exam_verified(exam_obj) else "needs_review",
         meta={"exam_id": eid},
     )
     tea_art = upsert_artifact(
@@ -142,6 +155,7 @@ def _save_compiled_exam_record(
         file_path=str(tea_path),
         mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         size_bytes=tea_path.stat().st_size,
+        verified_status="verified" if _exam_verified(exam_obj) else "needs_review",
         meta={"exam_id": eid},
     )
 
@@ -191,6 +205,7 @@ async def assemble_exam_from_bank(req: BankAssembleReq) -> dict[str, Any]:
 
     records: list[dict[str, Any]] = []
     for paper in res["papers"]:
+        _verify_exam_questions(paper)
         rec, _, _ = _save_compiled_exam_record(
             paper,
             subject=paper["subject"],
@@ -199,7 +214,7 @@ async def assemble_exam_from_bank(req: BankAssembleReq) -> dict[str, Any]:
         records.append(rec)
 
     duration_ms = int((time.time() - t0) * 1000)
-    log_telemetry("exam", "bank_assemble", duration_ms=duration_ms, verified_ok=True)
+    log_telemetry("exam", "bank_assemble", duration_ms=duration_ms, verified_ok=bool(records) and all(map(_exam_verified, res["papers"])))
     return {
         "ok": True,
         "records": records,
@@ -270,7 +285,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
             )
 
             duration_ms = int((time.time() - t0) * 1000)
-            log_telemetry("exam", "generate", duration_ms=duration_ms, verified_ok=True)
+            log_telemetry("exam", "generate", duration_ms=duration_ms, verified_ok=_exam_verified(exam_obj))
             yield sse_event(
                 "result",
                 {
@@ -310,6 +325,7 @@ async def update_exam_and_recompile(exam_id: str, req: ExamUpdateReq) -> dict[st
             mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             size_bytes=stu_path.stat().st_size,
             revision_count=edit_count,
+            verified_status="verified" if _exam_verified(exam_obj) else "needs_review",
             meta={"exam_id": exam_id},
         )
         tea_art = upsert_artifact(
@@ -322,6 +338,7 @@ async def update_exam_and_recompile(exam_id: str, req: ExamUpdateReq) -> dict[st
             mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             size_bytes=tea_path.stat().st_size,
             revision_count=edit_count,
+            verified_status="verified" if _exam_verified(exam_obj) else "needs_review",
             meta={"exam_id": exam_id},
         )
         conn.execute(
@@ -331,7 +348,7 @@ async def update_exam_and_recompile(exam_id: str, req: ExamUpdateReq) -> dict[st
             """,
             (title, json.dumps(exam_obj, ensure_ascii=False), stu_art["id"], tea_art["id"], edit_count, time.time(), exam_id),
         )
-    log_telemetry("exam", "manual_edit", verified_ok=True, human_edited=True)
+    log_telemetry("exam", "manual_edit", verified_ok=_exam_verified(exam_obj), human_edited=True)
     return {"ok": True, "exam": exam_obj, "student_artifact": stu_art, "teacher_artifact": tea_art, "edit_count": edit_count}
 
 
@@ -353,12 +370,12 @@ async def replace_single_question(exam_id: str, req: ReplaceQuestionReq) -> dict
         f"原题目（{exam_obj.get('subject', '')} / {exam_obj.get('grade_level', '')}）：\n"
         f"{json.dumps(old_q, ensure_ascii=False)}\n\n"
         f"替换要求：{req.instruction}\n\n"
-        "请只输出一道替换后的新题 JSON 对象（包含 id, type, score, difficulty, knowledge_point, stem, options, answer, analysis, intent, sympy_checks）。"
+        "请只输出一道替换后的新题 JSON 对象（包含 id, type, score, difficulty, knowledge_point, stem, options, answer, analysis, intent, rubric_steps, sympy_checks）。"
     )
     raw_new_q, _ = await call_llm_json(
         system_prompt=(
             f"你是精准换题老师。{OMNIEDU_MODULE_GUIDES['exam']} "
-            "必须输出单个合法题目 JSON 对象并携带 sympy_checks 供数值验算。"
+            "必须输出单个合法题目 JSON 对象并携带 sympy_checks 供数值验算。" + _RUBRIC_RULES
         ),
         user_prompt=prompt,
         max_tokens=3500,
@@ -685,33 +702,29 @@ def _grade_single_question(q: dict[str, Any], user_val: Any) -> _GradeResult:
         return _GradeResult(earned, max_pts, is_ok, fb)
 
     if parts:
-        u_map = user_val if isinstance(user_val, dict) else {"0": str(user_val or "")}
+        u_map = user_val if isinstance(user_val, dict) else {"0": user_val}
         default_part_pt = max_pts / max(1, len(parts))
         part_weights = [float(pt.get("points") or 0) or default_part_pt for pt in parts]
         total_part_pts = sum(part_weights) or max_pts
         earned_raw = 0.0
         notes: list[str] = []
         for pi, (pt, p_max) in enumerate(zip(parts, part_weights)):
-            u_p = str(u_map.get(str(pi), u_map.get(pi, "")) or "").strip()
-            r_p = str(pt.get("answer") or "").strip()
+            raw_part = u_map.get(str(pi), u_map.get(pi))
+            u_p = str(raw_part if raw_part is not None else "").strip()
+            r_p = str(pt["answer"] if pt.get("answer") is not None else "").strip()
             if _answers_match(u_p, r_p):
                 earned_raw += p_max
                 notes.append(f"({pi + 1}) 正确")
-            elif len(u_p) >= 6:
-                earned_raw += p_max * 0.4
-                notes.append(f"({pi + 1}) 部分思路给分，请对照解析核对结论")
             else:
                 notes.append(f"({pi + 1}) 待补全/偏差")
         scaled = round(earned_raw * (max_pts / total_part_pts), 1) if total_part_pts > 0 else round(earned_raw, 1)
-        is_ok = scaled >= max_pts * 0.85
+        is_ok = scaled == max_pts
         return _GradeResult(min(max_pts, scaled), max_pts, is_ok, "；".join(notes))
 
-    u_text = str(user_val or "").strip()
-    r_text = str(q.get("answer") or "").strip()
+    u_text = str(user_val if user_val is not None else "").strip()
+    r_text = str(q["answer"] if q.get("answer") is not None else "").strip()
     if _answers_match(u_text, r_text):
         return _GradeResult(max_pts, max_pts, True, "答案核对一致")
-    if len(u_text) >= 8 and ("解答" in str(q.get("type") or "") or "计算" in str(q.get("type") or "")):
-        return _GradeResult(round(max_pts * 0.4, 1), max_pts, False, "已作答过程，最终结论与参考答案存在偏差，已收归错题复盘")
     return _GradeResult(0.0, max_pts, False, f"参考答案：{_clip_preserving_math(r_text, 56)}")
 
 
@@ -787,6 +800,7 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
         exam_obj = json.loads(row["exam_json"] or "{}")
 
     questions = exam_obj.get("questions") or []
+    _verify_exam_questions(exam_obj)
     subject = str(exam_obj.get("subject") or row["subject"] or "高中数学")
     grade = str(exam_obj.get("grade_level") or row["grade_level"] or "高二年级")
     exam_title = str(exam_obj.get("title") or row["title"] or "在线测验")
@@ -798,13 +812,48 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
     logged_error_count = 0
     now = time.time()
 
-    csv_headers = ["学号", "姓名", f"总分({int(sum(float(q.get('score') or 5) for q in questions) or 100)}分)"]
     csv_vals: list[str] = []
 
-    for idx, q in enumerate(questions):
+    gate = asyncio.Semaphore(4)
+
+    async def grade_item(idx, q):
         qid = str(q.get("id") or f"q{idx + 1}")
-        user_val = req.answers.get(qid, req.answers.get(str(idx), ""))
-        earned, max_pts, is_ok, feedback = _grade_single_question(q, user_val)
+        value = req.answers.get(qid, req.answers.get(str(idx), ""))
+        earned, maximum, correct, feedback = _grade_single_question(q, value)
+        kind = str(q.get("type") or "").lower()
+        choice = bool(q.get("options")) or "choice" in kind or "选" in kind
+        subjective = q.get("parts") or q.get("rubric_steps") or any(
+            token in kind for token in ("解答", "计算", "简答", "主观", "证明", "论述", "subjective", "calculation", "essay", "short_answer")
+        )
+        if not choice and any(t in kind for t in ("填空", "fill")) and not (correct and earned == maximum):
+            text = _clean(value)
+            empty = _empty(text)
+            equivalent = not empty and _equivalent(text, _clean(q.get("answer")))
+            result = DetailedGradeResult(maximum if equivalent else 0, maximum, equivalent,
+                "代数等价" if equivalent else "未提供有效作答" if empty else "答案不匹配",
+                "symbolic_exact" if equivalent else "empty_zero" if empty else "local_mismatch")
+            return qid, value, result
+        if subjective and not choice and not (correct and earned == maximum):
+            async with gate:
+                grade_result = await grade_subjective_question(q, value, subject=subject, grade_level=grade)
+        else:
+            if choice:
+                mode = "choice_exact"
+            elif not correct:
+                mode = "local_mismatch"
+            elif _normalize_ans(value) == _normalize_ans(q.get("answer")):
+                mode = "text_exact"
+            else:
+                mode = "symbolic_exact"
+            grade_result = DetailedGradeResult(earned, maximum, correct, feedback, mode)
+        return qid, value, grade_result
+
+    grades = await asyncio.gather(*(grade_item(i, q) for i, q in enumerate(questions)))
+    pending = sum(result.needs_teacher_review for _, _, result in grades)
+    full_score = sum(result.max_pts for _, _, result in grades)
+    csv_headers = ["学号", "姓名", f"总分({full_score:g}分)"]
+    for idx, (q, (qid, user_val, result)) in enumerate(zip(questions, grades)):
+        earned, max_pts, is_ok, feedback = result.earned, result.max_pts, result.is_ok, result.feedback
         total_earned += earned
         total_possible += max_pts
         kp = str(q.get("knowledge_point") or exam_title)
@@ -814,10 +863,10 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
         if is_ok:
             diag_tip = f"本题涉及的「{kp}」掌握扎实，条件核查与步骤判断准确。"
         else:
-            first_sentence = (analysis_hint.split("。")[0].strip() + "。") if analysis_hint else ""
+            first_sentence = (analysis_hint.split("。")[0].strip().rstrip("。.") + "。") if analysis_hint else ""
             clipped_sentence = _clip_preserving_math(first_sentence, 78) if first_sentence else ""
             diag_tip = (
-                f"易错症结：{intent_hint or kp}。"
+                f"易错症结：{(intent_hint or kp).rstrip("。.")}。"
                 + (f"订正提示：先回顾关键一步——{clipped_sentence}" if clipped_sentence else "订正提示：建议先重新核对题目隐含定义域与符号变化，再对照解析逐步复盘。")
             )
 
@@ -831,13 +880,21 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
                 "correct": is_ok,
                 "feedback": feedback,
                 "correct_answer": q.get("answer", ""),
-                "diagnostic_tip": diag_tip,
+                "diagnostic_tip": feedback if result.needs_teacher_review else diag_tip,
+                "score": earned,
+                "is_correct": is_ok,
+                "grading_mode": result.grading_mode,
+                "step_scores": result.step_scores,
+                "error_tags": result.error_tags,
+                "needs_teacher_review": result.needs_teacher_review,
             }
         )
         kp_csv = re.sub(r'[\r\n",]+', " ", kp).strip()[:10]
-        csv_headers.append(f"Q{idx + 1}_{kp_csv}({int(max_pts)}分)")
+        csv_headers.append(f"Q{idx + 1}_{kp_csv}({max_pts:g}分)")
         csv_vals.append(str(earned))
 
+        if result.needs_teacher_review:
+            continue
         record_learning_outcome(
             topic_tag=kp,
             subject=subject,
@@ -887,14 +944,17 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
                 "建议直接点击页面下方「针对薄弱点再练一组」，完成闭环复测。",
             ],
         }
-        desens_meta = {k: v for k, v in desens.items() if k != "masked_csv"}
+        desens_meta = {k: v for k, v in desens.items() if k not in {"masked_csv", "sample_before", "rows"}}
+        if pending:
+            narrative["overall_diagnosis"] += f" 尚有 {pending} 题待复核，当前为暂计分。"
+            narrative["weakness_attribution"] = "请先复核待定题目，再判断薄弱点。"
         ana_obj = {
             "id": report_id,
             "title": f"在线作答学情：{exam_title}",
             "stats": stats,
             "ai_narrative": narrative,
             "desensitize_summary": desens_meta,
-            "teacher_reviewed": True,
+            "teacher_reviewed": False,
             "teacher_note": "系统根据在线作答结果自动汇总",
         }
         ana_docx = compile_analytics_docx(ana_obj, report_id)
@@ -907,14 +967,14 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             file_path=str(ana_docx),
             mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             size_bytes=ana_docx.stat().st_size,
-            verified_status="verified",
-            meta={"report_id": report_id, "exam_id": exam_id},
+            verified_status="needs_review" if pending else "verified",
+            meta={"report_id": report_id, "exam_id": exam_id, "deterministic": True},
         )
         with get_conn() as conn:
             conn.execute(
                 """
                 INSERT INTO analytics_reports (id, title, dataset_name, stats_json, ai_narrative_json, desensitize_summary_json, teacher_reviewed, teacher_note, artifact_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
                 """,
                 (
                     report_id,
@@ -953,9 +1013,11 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
                 now,
             ),
         )
-    log_telemetry("exam", "submit_online", verified_ok=True, meta={"score": total_earned, "total": total_possible})
+    log_telemetry("exam", "submit_online", verified_ok=not pending and _exam_verified(exam_obj), meta={"score": total_earned, "total": total_possible})
     mastered_kps = list(dict.fromkeys(it["knowledge_point"] for it in item_results if it["correct"]))
-    if not weak_topics:
+    if pending:
+        coach_summary = f"有 {pending} 题待教师复核，当前成绩为暂计分。"
+    elif not weak_topics:
         coach_summary = f"全卷 {len(item_results)} 题全部通过！「{'、'.join(mastered_kps[:3]) or exam_title}」掌握稳固，可尝试更高难度的含参综合变式。"
     else:
         affirm_part = f"你在「{'、'.join(mastered_kps[:2])}」上基础扎实；" if mastered_kps else ""
@@ -1007,6 +1069,6 @@ async def delete_exam_record(exam_id: str) -> dict[str, Any]:
         for aid in art_ids:
             conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
         unlink_course_companion(conn, "exam_id", exam_id)
-    log_telemetry("exam", "delete", verified_ok=True, meta={"exam_id": exam_id})
+    log_telemetry("exam", "delete", verified_ok=False, meta={"exam_id": exam_id})
     return {"ok": True, "deleted_id": exam_id, "deleted_artifacts": list(art_ids)}
 

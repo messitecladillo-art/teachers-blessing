@@ -1,3 +1,4 @@
+import type { PerspectiveProps } from '../types';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, resolveApiUrl } from '../services/api';
@@ -14,7 +15,9 @@ import {
   IconSlideDeck,
 } from './EduIcons';
 
-interface CommandPaletteModalProps {
+interface CommandPaletteModalProps extends PerspectiveProps {
+  roadshowOpen: boolean;
+  onToggleRoadshow: () => void;
   open: boolean;
   initialShowShortcuts?: boolean;
   shortcutsNonce?: number;
@@ -48,6 +51,7 @@ interface WorkbenchCmdItem {
   route?: HkRoute;
   homeTab?: HomeTab;
   target?: string;
+  control?: () => void;
   actionId?: 'toggle_theme' | 'open_checkin' | 'open_privacy';
 }
 
@@ -118,6 +122,7 @@ const KEYBOARD_SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: 
 ];
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
+  userRole, onChangeRole, presentationMode, onTogglePresentationMode, roadshowOpen, onToggleRoadshow,
   open,
   initialShowShortcuts = false,
   shortcutsNonce = 0,
@@ -239,13 +244,20 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const q = query.trim().toLowerCase();
 
-  const rawCmds = useMemo(
-    () =>
-      WORKBENCH_COMMANDS.filter(
-        (c) => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)
-      ),
-    [q]
-  );
+  const rawCmds = useMemo(() => {
+    const priority = userRole === 'teacher' ? ['cmd_ana', 'cmd_lesson', 'cmd_ppt', 'cmd_exam']
+      : ['v5_courses', 'cmd_solve', 'v5_calendar', 'v5_cheatsheet'];
+    const rank = (id: string) => priority.includes(id) ? priority.indexOf(id) : priority.length;
+    const ordered = [...WORKBENCH_COMMANDS].sort((a, b) => rank(a.id) - rank(b.id));
+    const controls: WorkbenchCmdItem[] = [
+      { id: 'teacher', kind: 'action', label: '切换至教师教研视角', sub: '教研工作台', control: () => onChangeRole('teacher') },
+      { id: 'student', kind: 'action', label: '切换至学生学习视角', sub: '个性化学习空间', control: () => onChangeRole('student') },
+      { id: 'projection', kind: 'action', label: (presentationMode ? '关闭' : '开启') + '投影大屏高对比度模式', sub: '调整字号和对比度', control: onTogglePresentationMode },
+      { id: 'director', kind: 'action', label: (roadshowOpen ? '关闭' : '打开') + '路演导演台', sub: 'Alt+D', control: onToggleRoadshow },
+    ];
+    ordered.splice(priority.length, 0, ...controls);
+    return ordered.filter(c => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q));
+  }, [q, userRole, presentationMode, roadshowOpen, onChangeRole, onTogglePresentationMode, onToggleRoadshow]);
 
   const rawCourseItems = useMemo<CourseLectureMatch[]>(() => {
     const out: CourseLectureMatch[] = [];
@@ -402,6 +414,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const executeCmd = useCallback(
     (cmd: WorkbenchCmdItem) => {
+      if (cmd.control) { cmd.control(); onClose(); return; }
       if (cmd.kind === 'action') {
         if (cmd.actionId === 'toggle_theme') {
           applyThemePreference(resolvedTheme === 'dark' ? 'light' : 'dark');
@@ -815,14 +828,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
             {matchedCmds.length > 0 && (
               <div>
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6, paddingLeft: 4 }}>
-                  页面导航与专项工坊（{matchedCmds.length}）
-                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {matchedCmds.map((cmd, i) => {
                     const flatIdx = cmdOffset + i;
                     const active = flatIdx === safeIndex;
                     return (
+                      <React.Fragment key={cmd.id}>
+                      {(i === 0 || Boolean(cmd.control) !== Boolean(matchedCmds[i - 1].control)) &&
+                        <div className="hk-action-menu-group-label">{cmd.control ? '视角与演示控制' : i ? '其他页面与命令' : '页面导航与专项工坊'}</div>}
                       <button
                         key={cmd.id}
                         ref={(el) => {
@@ -851,7 +864,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                             </span>
                           </span>
                         </span>
-                      </button>
+                      </button></React.Fragment>
                     );
                   })}
                 </div>

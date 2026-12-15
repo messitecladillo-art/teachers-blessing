@@ -1,3 +1,6 @@
+import { SocraticScaffoldPanel } from '../components/tutor/SocraticScaffoldPanel';
+import { VariantLadderArena } from '../components/tutor/VariantLadderArena';
+import { KnowledgeContextMiniMap } from '../components/tutor/KnowledgeContextMiniMap';
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { DISCIPLINE_TAXONOMY, DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl } from '../services/api';
@@ -66,13 +69,17 @@ const MindMapDrawioWorkbench = lazy(() =>
 );
 
 interface TutorWorkspaceProps {
+  externalFile?: File | null;
+  onConsumeFile?: () => void;
   activeSubTab: TutorSubTab;
   onChangeSubTab: (tab: TutorSubTab) => void;
   onArtifactsChanged: () => void;
   onErrorBookCountChange?: (count: number) => void;
   onSolutionReady: (solution: TutorSolution | null, question: string, subject: string, grade: string) => void;
   onTransferToTeach: (payload: TeachingTransferPayload) => void;
-  externalPrompt?: { subject: string; grade: string; question: string } | null;
+  repairDemo?:boolean;
+  onDemoStarted?:()=>void;
+  externalPrompt?: { subject: string; grade: string; question: string; draftContext?: import("../types").TutorDraftContext } | null;
   onConsumeExternalPrompt?: () => void;
   externalErrorId?: string | null;
   onConsumeExternalError?: () => void;
@@ -91,13 +98,14 @@ interface TutorWorkspaceProps {
 }
 
 export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
+  externalFile, onConsumeFile,
   activeSubTab,
   onChangeSubTab,
   onArtifactsChanged,
   onErrorBookCountChange,
   onSolutionReady,
   onTransferToTeach,
-  externalPrompt,
+  externalPrompt, repairDemo, onDemoStarted,
   onConsumeExternalPrompt,
   externalErrorId,
   onConsumeExternalError,
@@ -114,6 +122,14 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const [subject, setSubject] = useState('高中数学');
   const [gradeLevel, setGradeLevel] = useState('高二年级');
   const [mode, setMode] = useState<'progressive' | 'walkthrough'>('progressive');
+  const modeTouched = useRef(false);
+  useEffect(()=>{
+    const sync=()=>{if(!modeTouched.current && document.documentElement.dataset.role==='student')setMode('progressive')};
+    sync();
+    const observer=new MutationObserver(sync);
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-role']});
+    return ()=>observer.disconnect();
+  },[]);
   const [omniTask, setOmniTask] = useState<OmniEduTaskId>('standard');
   const [question, setQuestion] = usePersistedDraft('eduforge_draft_tutor_q_v1', DOMAIN_QUICK_PRESETS[0].question);
   const [mobilePane, setMobilePane] = useState<'input' | 'stage'>('stage');
@@ -177,9 +193,6 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
   const followupEndRef = useRef<HTMLDivElement | null>(null);
   const [unlockedHints, setUnlockedHints] = useState<number>(1);
   const [showFullSolution, setShowFullSolution] = useState(false);
-  const [variantAnswers, setVariantAnswers] = useState<Record<number, string>>({});
-  const [savingVariantIdx, setSavingVariantIdx] = useState<number | null>(null);
-  const [savedVariantIdxs, setSavedVariantIdxs] = useState<Record<number, boolean>>({});
 
   // Quick standalone expression verifier
   const [quickExpr, setQuickExpr] = useState('x^3 - 3*x^2 + 2');
@@ -249,7 +262,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
 
   useEffect(() => {
     if (activeSubTab !== 'solve' || !solution) return;
-    const totalHints = (solution.hints || []).length;
+    const totalHints = Math.min(3,(solution.hints || []).length);
     if (totalHints <= 1) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -367,9 +380,6 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     setPlotData(null);
     setPedagogyRefs([]);
     setSessionId('');
-    setVariantAnswers({});
-    setSavingVariantIdx(null);
-    setSavedVariantIdxs({});
     setUnlockedHints(1);
     setShowFullSolution(false);
     setErrorMsg('');
@@ -428,6 +438,15 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       setErrorMsg(err instanceof Error ? err.message : '图片处理失败');
     }
   };
+
+  const consumedFile = useRef<File | null>(null);
+  useEffect(() => {
+    if (!externalFile || consumedFile.current === externalFile) return;
+    consumedFile.current = externalFile;
+    setMobilePane('input');
+    void handleAttachDraftImages([externalFile]);
+    onConsumeFile?.();
+  }, [externalFile, onConsumeFile]);
 
   const refreshErrorBook = async () => {
     const reqId = ++errBookReqRef.current;
@@ -543,12 +562,33 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       setGradeLevel(externalPrompt.grade);
       setQuestion(externalPrompt.question);
       clearCurrentSolutionState();
+      const ctx=externalPrompt.draftContext;
+      const wrap=(text:string)=>text.split(/(\$[^$\n]+\$)/g).map((part,i)=>i%2?part:part.replace(
+        /[a-zA-Z0-9\\{}_^=<>+*/(),.\[\]'′−≤≥∞π√± \t-]+/g,
+        expr=>/[\\^=<>≤≥]/.test(expr)?'$'+expr.trim()+'$':expr)).join('');
+      setStudentAttempt(ctx ? [
+        wrap(ctx.studentWork||''),ctx.lostCriteria ? '待补充的采分点　'+wrap(ctx.lostCriteria):'',
+        ctx.errorTags?.length?'错因　'+ctx.errorTags.join('、'):'',
+      ].filter(Boolean).join('\n') : '');
+      setActivePreset(null);
+      setPlotData(null);
+      setActivePlotExpr(ctx?.suggestedPlotExpr || (/x\^3\s*\+\s*a\s*x\^2/.test(externalPrompt.question) ? 'x^3+x' : ''));
+      setMobilePane('input');
       onSolutionReady(null, externalPrompt.question, externalPrompt.subject, externalPrompt.grade);
       onChangeSubTab('solve');
       onConsumeExternalPrompt?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalPrompt, onConsumeExternalPrompt, onChangeSubTab]);
+
+  const [inspectSample,setInspectSample]=useState(false);
+  useEffect(()=>{
+    if(!repairDemo || externalPrompt || isStreaming || question!==DOMAIN_QUICK_PRESETS[0].question)return;
+    onDemoStarted?.();
+    setMobilePane('stage');
+    setInspectSample(true);
+    void handleSolve();
+  },[repairDemo,externalPrompt,isStreaming,question]);
 
   const handleSolve = async () => {
     if ((!question.trim() && draftImages.length === 0) || isStreaming) return;
@@ -567,7 +607,6 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
       plotData,
       unlockedHints,
       showFullSolution,
-      variantAnswers,
     };
     const submittedQuestion = question.trim();
 
@@ -597,7 +636,6 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
     setPlotData(null);
     setUnlockedHints(1);
     setShowFullSolution(mode === 'walkthrough');
-    setVariantAnswers({});
 
     try {
       await postSseStream<{
@@ -665,7 +703,6 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
           setPlotData(prevSnapshot.plotData);
           setUnlockedHints(prevSnapshot.unlockedHints);
           setShowFullSolution(prevSnapshot.showFullSolution);
-          setVariantAnswers(prevSnapshot.variantAnswers);
           setErrorMsg('');
           setStopNote('已停止本次解答，原输入草稿与上一份解析均已保留。');
         }
@@ -915,6 +952,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             ) : (
               <div key="wb-space" className="hk-stage-swap">
                 <FunctionPlotCard
+                  parametricTemplate={/x\^3\s*-\s*3\s*a\s*x/.test(question)?'cubic':'log'}
+                  initialMode={/\\ln\s*x\s*-\s*a\s*x|ln\s*x\s*-\s*a\s*x/.test(question) || /x\^3\s*-\s*3\s*a\s*x/.test(question) ? 'parametric' : undefined}
                   initialExpr={activePlotExpr}
                   initialPlotData={plotData}
                   activePreset={activePreset}
@@ -1908,6 +1947,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
                   e.preventDefault();
                   const next = mode === 'progressive' ? 'walkthrough' : 'progressive';
+                  modeTouched.current=true;
                   setMode(next);
                   const container = e.currentTarget;
                   window.requestAnimationFrame(() => {
@@ -1923,7 +1963,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   tabIndex={mode === 'progressive' ? 0 : -1}
                   className={`hk-segmented-btn ${mode === 'progressive' ? 'active' : ''}`}
                   style={{ fontSize: 12.5, padding: '6px 10px' }}
-                  onClick={() => setMode('progressive')}
+                  onClick={() => {modeTouched.current=true;setMode('progressive')}}
                 >
                   一步步提示我
                 </button>
@@ -1935,7 +1975,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   tabIndex={mode === 'walkthrough' ? 0 : -1}
                   className={`hk-segmented-btn ${mode === 'walkthrough' ? 'active' : ''}`}
                   style={{ fontSize: 12.5, padding: '6px 10px' }}
-                  onClick={() => setMode('walkthrough')}
+                  onClick={() => {modeTouched.current=true;setMode('walkthrough')}}
                 >
                   直接看完整解析
                 </button>
@@ -2150,6 +2190,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   placeholder="例如：我求导后直接令 f'(x)>0 解出来，但不确定端点 x=0 怎么判断…"
                   data-testid="tutor-attempt-input"
                 />
+                {studentAttempt.trim() && <div className="callout-pedagogy" data-testid="tutor-attempt-preview"><MathText text={studentAttempt}/></div>}
               </div>
             </div>
 
@@ -2245,6 +2286,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 className="btn btn-primary"
                 style={{ width: '100%', padding: '9px 14px' }}
                 onClick={() => {
+                  setInspectSample(false);
                   setMobilePane('stage');
                   void handleSolve();
                 }}
@@ -2271,7 +2313,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
             />
 
             {/* Interactive Plot Card (only when a plottable curve or science preset is active) */}
-            {(Boolean(plotData?.ok) || (!solution && (domainId === 'math' || activePreset !== null))) && !isStreaming && (
+            {(Boolean(plotData?.ok) || (!solution && (Boolean(activePlotExpr) || activePreset !== null || /\\ln\s*x\s*-\s*a\s*x|ln\s*x\s*-\s*a\s*x|x\^3\s*-\s*3\s*a\s*x/.test(question)))) && !isStreaming && (
               <Suspense
                 fallback={
                   <div className="paper-folio" style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: 'var(--ink-muted)' }}>
@@ -2280,6 +2322,8 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 }
               >
                 <FunctionPlotCard
+                  parametricTemplate={/x\^3\s*-\s*3\s*a\s*x/.test(question)?'cubic':'log'}
+                  initialMode={/\\ln\s*x\s*-\s*a\s*x|ln\s*x\s*-\s*a\s*x/.test(question) || /x\^3\s*-\s*3\s*a\s*x/.test(question) ? 'parametric' : undefined}
                   initialExpr={activePlotExpr}
                   initialPlotData={plotData}
                   activePreset={activePreset}
@@ -2432,7 +2476,7 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                   </div>
                 )}
 
-                <TrustBadgeBar verification={verification || undefined} uncertaintyNote={solution.uncertainty_note} />
+                <TrustBadgeBar initialOpen={inspectSample} verification={verification || undefined} uncertaintyNote={solution.uncertainty_note} />
 
                 {solution.omniedu_response && (
                   <div
@@ -2488,97 +2532,9 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 </div>
               )}
 
-              {/* Progressive Hints */}
-              <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
-                      二、三级渐进式启发提示
-                    </h3>
-                    {(solution.hints || []).length > 1 && (
-                      <div
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                        data-testid="tutor-hint-step-dots"
-                        title="按键盘 H 键可快捷解锁下一级提示"
-                      >
-                        {(solution.hints || []).map((h, hIdx) => {
-                          const stepNo = hIdx + 1;
-                          const unlocked = stepNo <= unlockedHints;
-                          return (
-                            <button
-                              key={h.level ?? stepNo}
-                              type="button"
-                              aria-label={`显示至提示 ${stepNo}`}
-                              onClick={() => setUnlockedHints(stepNo)}
-                              style={{
-                                width: stepNo === unlockedHints ? 20 : 8,
-                                height: 8,
-                                borderRadius: 999,
-                                border: 'none',
-                                padding: 0,
-                                cursor: 'pointer',
-                                background: unlocked ? 'var(--accent)' : 'var(--border-strong)',
-                                transition: 'width 200ms var(--ease-spring), background-color 160ms var(--ease-out-expo)',
-                              }}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {unlockedHints > 1 && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setUnlockedHints(1)}
-                        data-testid="btn-collapse-hints"
-                      >
-                        收起提示
-                      </button>
-                    )}
-                    {unlockedHints < (solution.hints || []).length && (
-                      <button
-                        type="button"
-                        className="btn btn-surface btn-sm"
-                        title="快捷键 H"
-                        onClick={() => setUnlockedHints((h) => h + 1)}
-                        data-testid="btn-unlock-next-hint"
-                      >
-                        <IconUnlockStep size={14} /> 解锁下一级 ({unlockedHints}/{solution.hints.length})
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => setShowFullSolution((v) => !v)}
-                      data-testid="btn-toggle-full-solution"
-                    >
-                      {showFullSolution ? '收起完整解析' : '已思考，展开完整分步解析'}
-                    </button>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {(solution.hints || []).slice(0, unlockedHints).map((h) => (
-                    <div
-                      key={h.level}
-                      className="hk-stage-swap"
-                      style={{
-                        padding: '10px 14px',
-                        borderRadius: 8,
-                        background: 'var(--bg-subtle)',
-                        border: '1px solid var(--border-hairline)',
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--accent)', marginBottom: 4 }}>
-                        提示 {h.level} · {h.title}
-                      </div>
-                      <MathText text={h.content} />
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <SocraticScaffoldPanel hints={solution.hints||[]} unlocked={unlockedHints} onUnlock={setUnlockedHints}
+                full={showFullSolution} onFull={()=>setShowFullSolution(v=>!v)}
+                onReset={()=>{setUnlockedHints(1);setShowFullSolution(false)}}/>
 
               <div className={`hk-accordion-wrap ${showFullSolution ? 'open' : ''}`}>
                 <div className="hk-accordion-inner">
@@ -2665,29 +2621,6 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                       <MathText text={solution.final_answer} />
                     </div>
 
-                    {solution.knowledge_graph && (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, padding: '12px 14px', background: 'var(--bg-subtle)', borderRadius: 8, fontSize: 12.5 }}>
-                        <div>
-                          <strong>前置基础：</strong>
-                          <MathText inline text={(solution.knowledge_graph.prerequisites || []).join('、')} />
-                        </div>
-                        <div>
-                          <strong>高频陷阱：</strong>
-                          <MathText inline text={(solution.knowledge_graph.common_traps || []).join('；')} />
-                        </div>
-                        <div>
-                          <strong>高阶迁移：</strong>
-                          <MathText inline text={(solution.knowledge_graph.extensions || []).join('、')} />
-                        </div>
-                        {(solution.knowledge_graph.interdisciplinary_bridges || []).length > 0 && (
-                          <div>
-                            <strong>跨学科映射：</strong>
-                            <MathText inline text={(solution.knowledge_graph.interdisciplinary_bridges || []).join('；')} />
-                          </div>
-                        )}
-                      </div>
-                    )}
-
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <input
                         className="input"
@@ -2729,230 +2662,33 @@ export const TutorWorkspace: React.FC<TutorWorkspaceProps> = ({
                 </div>
               </div>
 
-              {(solution.variants || []).length > 0 && (
-                <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <h3 className="serif-heading" style={{ margin: 0, fontSize: 17 }}>
-                    四、同类梯度变式题即时自测
-                  </h3>
-                  {solution.variants.map((v, vIdx) => {
-                    const opts = v.options || [];
-                    const getOptLet = (opt: string, oi: number) => {
-                      const m = String(opt || '').trim().match(/^([A-F])(?=[.、:：\s)\uff09]|$)/i);
-                      return m ? m[1].toUpperCase() : ['A', 'B', 'C', 'D', 'E', 'F'][oi] || '';
-                    };
-                    const ansLetMatch = String(v.answer || '').trim().match(/^([A-F])(?=[.、:：\s)\uff09]|$)/i);
-                    const exactOptIdx = opts.findIndex((o) => o.trim() === String(v.answer || '').trim());
-                    const expectedLetter = ansLetMatch
-                      ? ansLetMatch[1].toUpperCase()
-                      : exactOptIdx >= 0
-                      ? getOptLet(opts[exactOptIdx], exactOptIdx)
-                      : '';
-                    const picked = variantAnswers[vIdx];
-                    const pickedIdx = picked ? opts.indexOf(picked) : -1;
-                    const pickedLetter =
-                      pickedIdx >= 0
-                        ? getOptLet(picked, pickedIdx)
-                        : String(picked || '').trim().toUpperCase()[0] || '';
-                    const isCorrect = Boolean(
-                      picked &&
-                        (expectedLetter
-                          ? pickedLetter === expectedLetter
-                          : picked.trim() === String(v.answer || '').trim())
-                    );
-                    return (
-                      <div
-                        key={vIdx}
-                        tabIndex={opts.length > 0 ? 0 : undefined}
-                        data-testid={`tutor-variant-card-${vIdx}`}
-                        onKeyDown={(e) => {
-                          if (!opts.length || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-                          const target = e.target as HTMLElement | null;
-                          const tag = (target?.tagName || '').toUpperCase();
-                          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
-                          const keyUp = e.key.toUpperCase();
-                          const numIdx = /^[1-6]$/.test(keyUp) ? Number(keyUp) - 1 : -1;
-                          const matchedIdx =
-                            numIdx >= 0 && numIdx < opts.length
-                              ? numIdx
-                              : opts.findIndex((opt, oi) => getOptLet(opt, oi) === keyUp);
-                          if (matchedIdx >= 0) {
-                            e.preventDefault();
-                            const chosenOpt = opts[matchedIdx];
-                            setVariantAnswers((prev) => ({
-                              ...prev,
-                              [vIdx]: prev[vIdx] === chosenOpt ? '' : chosenOpt,
-                            }));
-                          }
-                        }}
-                        style={{
-                          padding: '12px 14px',
-                          borderRadius: 8,
-                          border: '1px solid var(--border-hairline)',
-                          background: 'var(--bg-subtle)',
-                          outline: 'none',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span className="stamp-badge stamp-accent">{v.tier}</span>
-                            <span style={{ fontWeight: 700, fontSize: 13 }}>变式 {vIdx + 1}</span>
-                          </div>
-                          {opts.length > 0 && !picked && (
-                            <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>聚焦后可按 A–D 选答</span>
-                          )}
-                        </div>
-                        <MathText text={v.question} />
-                        {opts.length > 0 ? (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8, marginTop: 10 }}>
-                            {opts.map((opt, oi) => {
-                              const optLet = getOptLet(opt, oi);
-                              const isPickedOpt = picked === opt;
-                              const isExpectedOpt = Boolean(picked && expectedLetter && optLet === expectedLetter);
-                              const isWrongPickedOpt = Boolean(picked && isPickedOpt && !isCorrect);
-                              return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  className="btn btn-surface btn-sm"
-                                  data-testid={`tutor-variant-${vIdx}-opt-${oi}`}
-                                  style={{
-                                    justifyContent: 'flex-start',
-                                    textAlign: 'left',
-                                    whiteSpace: 'normal',
-                                    ...(isExpectedOpt
-                                      ? {
-                                          borderColor: 'var(--success)',
-                                          background: 'var(--success-soft)',
-                                          color: 'var(--ink-primary)',
-                                        }
-                                      : isWrongPickedOpt
-                                      ? {
-                                          borderColor: 'var(--danger)',
-                                          background: 'var(--danger-soft)',
-                                          color: 'var(--ink-primary)',
-                                        }
-                                      : null),
-                                  }}
-                                  onClick={() =>
-                                    setVariantAnswers((prev) => ({
-                                      ...prev,
-                                      [vIdx]: prev[vIdx] === opt ? '' : opt,
-                                    }))
-                                  }
-                                >
-                                  {isExpectedOpt && (
-                                    <span style={{ color: 'var(--success)', fontWeight: 800, marginRight: 2, flexShrink: 0 }}>
-                                      ✓
-                                    </span>
-                                  )}
-                                  {isWrongPickedOpt && (
-                                    <span style={{ color: 'var(--danger)', fontWeight: 800, marginRight: 2, flexShrink: 0 }}>
-                                      ✕
-                                    </span>
-                                  )}
-                                  <MathText text={opt} />
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-surface btn-sm"
-                            style={{ marginTop: 8 }}
-                            onClick={() =>
-                              setVariantAnswers((prev) => ({
-                                ...prev,
-                                [vIdx]: prev[vIdx] ? '' : v.answer,
-                              }))
-                            }
-                          >
-                            {picked ? '收起参考答案' : '查看参考答案'}
-                          </button>
-                        )}
-
-                        {picked && (() => {
-                          const alreadyInBook =
-                            Boolean(savedVariantIdxs[vIdx]) ||
-                            errorBook.some((it) => it.question_text.trim() === v.question.trim());
-                          return (
-                            <div className={`${isCorrect || !v.options?.length ? 'callout-verified' : 'callout-danger'} hk-stage-swap`} style={{ marginTop: 10, fontSize: 12.5 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, flexWrap: 'wrap' }}>
-                                  {isCorrect || !v.options?.length ? (
-                                    <IconVerifyCheck size={14} color="var(--success)" />
-                                  ) : (
-                                    <IconCrossCircle size={14} color="var(--seal)" />
-                                  )}
-                                  <span>标准答案：<MathText inline text={v.answer} /></span>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="btn btn-surface btn-sm"
-                                  style={{ padding: '2px 9px', fontSize: 11.5 }}
-                                  disabled={savingVariantIdx === vIdx}
-                                  data-testid={`btn-save-variant-err-${vIdx}`}
-                                  onClick={async () => {
-                                    if (alreadyInBook) {
-                                      onChangeSubTab('errorbook');
-                                      return;
-                                    }
-                                    if (savingVariantIdx !== null) return;
-                                    setSavingVariantIdx(vIdx);
-                                    try {
-                                      await apiJson('/api/tutor/error-book', {
-                                        method: 'POST',
-                                        body: JSON.stringify({
-                                          subject,
-                                          grade_level: gradeLevel,
-                                          topic_tag: solution.topic_tag,
-                                          question_text: v.question,
-                                          my_mistake:
-                                            !isCorrect && v.options?.length
-                                              ? `变式题自测误选「${picked}」，标准答案为 ${v.answer}`
-                                              : '同类梯度变式题重点复盘收录',
-                                          key_takeaway: (v.explanation || v.answer).slice(0, 240),
-                                          solution_json: {
-                                            source: 'tutor_variant',
-                                            tier: v.tier,
-                                            options: v.options || [],
-                                            final_answer: v.answer,
-                                            explanation: v.explanation,
-                                          },
-                                        }),
-                                      });
-                                      setSavedVariantIdxs((prev) => ({ ...prev, [vIdx]: true }));
-                                      await refreshErrorBook();
-                                      onArtifactsChanged();
-                                    } catch (err) {
-                                      setErrorMsg(err instanceof Error ? err.message : '收录变式题失败');
-                                    } finally {
-                                      setSavingVariantIdx(null);
-                                    }
-                                  }}
-                                >
-                                  {alreadyInBook
-                                    ? '✓ 已在错题本 · 查看'
-                                    : savingVariantIdx === vIdx
-                                    ? '收录中…'
-                                    : '+ 收入错题本'}
-                                </button>
-                              </div>
-                              <MathText text={v.explanation} />
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              {solution.variants?.length > 0 && <VariantLadderArena key={sessionId || activeSolvedQuestion}
+                title={showFullSolution?'四':'三'} variants={solution.variants}
+                saved={v=>errorBook.some(e=>e.question_text.trim()===v.question.trim())}
+                onOpenBook={()=>onChangeSubTab('errorbook')}
+                onSave={async(v,index,answer)=>{
+                  await apiJson('/api/tutor/error-book',{method:'POST',body:JSON.stringify({
+                    subject,grade_level:gradeLevel,topic_tag:solution.topic_tag,question_text:v.question,
+                    my_mistake:answer ? '变式作答　'+answer : '变式重点复盘',
+                    key_takeaway:v.explanation||v.answer,solution_json:{source:'tutor_variant',tier:v.tier,
+                      options:v.options||[],final_answer:v.answer,explanation:v.explanation},
+                  })});
+                  await refreshErrorBook();onArtifactsChanged();
+                }}/>}
+              {solution.knowledge_graph && <KnowledgeContextMiniMap graph={solution.knowledge_graph}
+                onExplore={node=>{
+                  setFollowupInput('请围绕「'+node+'」给我一个启发问题，并说明它和本题的联系。');
+                  requestAnimationFrame(()=>{
+                    followupInputRef.current?.scrollIntoView({behavior:smoothScrollBehavior(),block:'center'});
+                    followupInputRef.current?.focus({preventScroll:true});
+                  });
+                }}/>}
 
               {/* Multi-turn continuous follow-up Q&A */}
               <div className="paper-folio" style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="tutor-followup-panel">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   <h3 className="serif-heading" style={{ margin: 0, fontSize: 16.5 }}>
-                    五、针对步骤继续追问（多轮对话）
+                    {['一','二','三','四','五'][2 + Number(showFullSolution) + Number(Boolean(solution.variants?.length))]}、针对步骤继续追问（多轮对话）
                   </h3>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {['第 1 步依据再解释细一点', '换一种直观例子类比', '这道题最容易在哪里扣分'].map((q) => (

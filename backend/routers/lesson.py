@@ -160,7 +160,7 @@ async def generate_lesson_stream(req: LessonGenerateReq) -> StreamingResponse:
                 file_path=str(docx_path),
                 mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 size_bytes=docx_path.stat().st_size,
-                verified_status="verified",
+                verified_status="needs_review",
                 meta={"lesson_id": lesson_id},
             )
 
@@ -187,7 +187,7 @@ async def generate_lesson_stream(req: LessonGenerateReq) -> StreamingResponse:
                 )
 
             duration_ms = int((time.time() - t0) * 1000)
-            log_telemetry("lesson", "generate", duration_ms=duration_ms, verified_ok=True)
+            log_telemetry("lesson", "generate", duration_ms=duration_ms, verified_ok=False)
             yield sse_event(
                 "result",
                 {
@@ -240,7 +240,7 @@ async def update_lesson_and_recompile(lesson_id: str, req: LessonUpdateReq) -> d
             file_path=str(docx_path),
             mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             size_bytes=docx_path.stat().st_size,
-            verified_status="verified",
+            verified_status="teacher_verified",
             revision_count=edit_count,
             meta={"lesson_id": lesson_id},
         )
@@ -308,6 +308,6 @@ async def delete_lesson_record(lesson_id: str) -> dict[str, Any]:
         for aid in art_ids:
             conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
         unlink_course_companion(conn, "lesson_id", lesson_id)
-    log_telemetry("lesson", "delete", verified_ok=True, meta={"lesson_id": lesson_id})
+    log_telemetry("lesson", "delete", verified_ok=False, meta={"lesson_id": lesson_id})
     return {"ok": True, "deleted_id": lesson_id, "deleted_artifacts": list(art_ids)}
 

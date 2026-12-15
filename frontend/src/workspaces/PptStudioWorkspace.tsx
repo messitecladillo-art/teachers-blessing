@@ -1,3 +1,6 @@
+import { PptFilmstripRail } from '../components/ppt/PptFilmstripRail';
+import { PptCinemaPreviewModal } from '../components/ppt/PptCinemaPreviewModal';
+import { PptDurationBar } from '../components/ppt/PptDurationBar';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
@@ -43,6 +46,7 @@ import {
 } from '../components/EduIcons';
 
 interface PptStudioWorkspaceProps {
+  onTeachLive?: () => void;
   transferPayload: TeachingTransferPayload | null;
   onConsumeTransfer: () => void;
   externalDeckId?: string | null;
@@ -119,6 +123,7 @@ function getReadableElementLabel(
 }
 
 export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
+  onTeachLive,
   transferPayload,
   onConsumeTransfer,
   externalDeckId,
@@ -135,6 +140,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   const [activeDeck, setActiveDeck] = useState<PptDeck | null>(null);
   const [loadingDecks, setLoadingDecks] = useState(true);
   const [showExtraThemes, setShowExtraThemes] = useState(false);
+  const [cinemaOpen,setCinemaOpen]=useState(false);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [inspectorTab, setInspectorTab] = useState<'text' | 'notes' | 'regen'>('text');
 
@@ -499,7 +505,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
   useEffect(() => {
     if (presenterMode || !activeDeck) return;
     const onStageKey = (e: KeyboardEvent) => {
-      if (document.querySelector('.modal-backdrop, .drawer-backdrop')) return;
+      if (e.defaultPrevented || document.querySelector('.modal-backdrop, .drawer-backdrop, .ppt-cinema[open]')) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase() || '';
       const isField =
@@ -1342,6 +1348,13 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                     >
                       <IconStageExpand size={14} /> {focusStage ? '展开左侧设置' : '收起侧栏'}
                     </button>
+                    {onTeachLive && <button type="button" className="btn btn-surface btn-sm" data-testid="teach-live"
+                      onClick={async()=>{if(!isSlideDirty || await handleSaveInlineEdit())onTeachLive()}}>一键进入互动白板开讲 →</button>}
+                    <button type="button" className="btn btn-primary btn-sm" disabled={savingSlide}
+                      data-testid="btn-ppt-cinema" onClick={async()=>{
+                        if(isSlideDirty && !await handleSaveInlineEdit())return;
+                        setCinemaOpen(true);
+                      }}>影院全屏预演</button>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
@@ -1557,6 +1570,12 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                 </div>
               )}
 
+              <PptDurationBar slides={activeDeck.slides} onSelect={requestSwitchSlide}/>
+              {cinemaOpen && <PptCinemaPreviewModal slides={activeDeck.slides} index={activeSlideIdx}
+                currentSvg={livePreviewSvgCode||currentSlide.svg_code}
+                notes={draftSlideKey===currentSlideKey?editNotesValue:currentSlide.speaker_notes}
+                onSelect={requestSwitchSlide} onClose={()=>setCinemaOpen(false)}/>}
+
               {/* Keynote-style Left Vertical Filmstrip + 16:9 Stage */}
               <div
                 className="ppt-stage-layout"
@@ -1565,49 +1584,8 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                   transition: 'opacity 180ms var(--ease-out-expo)',
                 }}
               >
-                <div
-                  className="slide-filmstrip-vertical"
-                  role="listbox"
-                  aria-label="幻灯片页序缩略图"
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-                    e.preventDefault();
-                    const nextIdx =
-                      e.key === 'ArrowDown'
-                        ? Math.min(activeDeck.slides.length - 1, activeSlideIdx + 1)
-                        : Math.max(0, activeSlideIdx - 1);
-                    if (nextIdx !== activeSlideIdx) {
-                      requestSwitchSlide(nextIdx);
-                      thumbRefs.current[nextIdx]?.focus();
-                    }
-                  }}
-                >
-                  {activeDeck.slides.map((sl, idx) => (
-                    <button
-                      key={sl.slide_number}
-                      ref={(el) => {
-                        thumbRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="option"
-                      aria-selected={idx === activeSlideIdx}
-                      className={`slide-thumb ${idx === activeSlideIdx ? 'active' : ''}`}
-                      onClick={() => requestSwitchSlide(idx)}
-                      data-testid={`slide-thumb-${idx + 1}`}
-                    >
-                      <div
-                        className="slide-thumb-svg"
-                        dangerouslySetInnerHTML={{
-                          __html: idx === activeSlideIdx ? livePreviewSvgCode || sl.svg_code : sl.svg_code,
-                        }}
-                      />
-                      <div className="slide-thumb-label">
-                        <span className="mono-num">{sl.slide_number}.</span> <MathText inline text={sl.title} />
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
+                <PptFilmstripRail slides={activeDeck.slides} active={activeSlideIdx} onSelect={requestSwitchSlide}
+                  currentSvg={livePreviewSvgCode||currentSlide.svg_code}/>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {pendingSlideIdx !== null && (
                     <div className="callout-warn hk-stage-swap" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>

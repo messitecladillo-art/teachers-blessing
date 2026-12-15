@@ -37,8 +37,29 @@ function formatRelTime(ts?: number): string {
   if (diffSec < 60) return '刚刚';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 604800) return `${Math.floor(diffSec / 86400)} 天前`;
   const dt = new Date(ts * 1000);
   return `${dt.getMonth() + 1}月${dt.getDate()}日`;
+}
+
+const categories = [['all', '全部'], ['ppt', '课件 PPT'], ['lesson', '教案'], ['exam', '试卷'],
+  ['analytics', '学情报告'], ['other', '其他']] as const;
+
+function categoryOf(art: ArtifactItem) {
+  if (art.category === 'pptx' || art.category === 'mp3') return 'ppt';
+  if (art.category === 'docx_lesson' && !art.meta?.plan_id) return 'lesson';
+  if (art.category.startsWith('docx_exam')) return 'exam';
+  if (art.category === 'docx_analytics') return 'analytics';
+  return 'other';
+}
+
+function VerificationBadge({ status }: { status: string }) {
+  const verified = status === 'verified' || status === 'teacher_verified';
+  const label = status === 'verified' ? '已核验' : status === 'teacher_verified' ? '教师已审定'
+    : status === 'mismatch' ? '存在偏差' : '待复核';
+  return <span className="badge hk-vault-status" data-status={status}>
+    {verified ? <IconVerifyCheck size={12} /> : <IconAlertWarn size={12} />}{label}
+  </span>;
 }
 
 function categoryMeta(art: ArtifactItem): { label: string; icon: React.ReactNode } {
@@ -68,6 +89,7 @@ function categoryMeta(art: ArtifactItem): { label: string; icon: React.ReactNode
   if (cat === 'docx_analytics') {
     return { label: '成绩报告', icon: <IconLessonDoc size={18} color="var(--seal)" /> };
   }
+  if (categoryOf(art) === 'other') return { label: '其他文件', icon: <IconLessonDoc size={18} /> };
   return { label: '教学教案', icon: <IconLessonDoc size={18} color="var(--accent)" /> };
 }
 
@@ -80,7 +102,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
 }) => {
   const { mounted, phase } = useAnimatedPresence(open, 180);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [catFilter, setCatFilter] = useState<'all' | 'ppt' | 'lesson' | 'exam' | 'other'>('all');
+  const [catFilter, setCatFilter] = useState<'all' | 'ppt' | 'lesson' | 'exam' | 'analytics' | 'other'>('all');
   const [sortMode, setSortMode] = useState<'newest' | 'size'>('newest');
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(-1);
@@ -91,11 +113,12 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const catTabRefs = useRef<Record<'all' | 'ppt' | 'lesson' | 'exam' | 'other', HTMLButtonElement | null>>({
+  const catTabRefs = useRef<Record<'all' | 'ppt' | 'lesson' | 'exam' | 'analytics' | 'other', HTMLButtonElement | null>>({
     all: null,
     ppt: null,
     lesson: null,
     exam: null,
+    analytics: null,
     other: null,
   });
 
@@ -168,65 +191,15 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
     );
   }, [artifacts, query]);
 
-  const countByCategory = (list: ArtifactItem[]) => {
-    const counts = { all: list.length, ppt: 0, lesson: 0, exam: 0, other: 0 };
-    for (const art of list) {
-      const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
-      if (art.category === 'pptx' || art.category === 'mp3') counts.ppt += 1;
-      else if (art.category === 'docx_lesson' && !isPlanDoc) counts.lesson += 1;
-      else if (art.category.startsWith('docx_exam')) counts.exam += 1;
-      else if (
-        art.category === 'drawio' ||
-        art.category === 'ics' ||
-        art.category === 'docx_analytics' ||
-        isPlanDoc
-      ) {
-        counts.other += 1;
-      }
-    }
-    return counts;
-  };
+  const visibleCatTabs = useMemo(() => {
+    const counts = { all: queryMatchedArtifacts.length, ppt: 0, lesson: 0, exam: 0, analytics: 0, other: 0 };
+    for (const art of queryMatchedArtifacts) counts[categoryOf(art)]++;
+    return categories.map(([id, label]) => ({ id, label: label + ' (' + counts[id] + ')' }));
+  }, [queryMatchedArtifacts]);
 
-  const totalCatCounts = useMemo(() => countByCategory(artifacts), [artifacts]);
-  const catCounts = useMemo(() => countByCategory(queryMatchedArtifacts), [queryMatchedArtifacts]);
-
-  useEffect(() => {
-    if (!query.trim() && catFilter !== 'all' && totalCatCounts[catFilter] === 0) {
-      setCatFilter('all');
-    }
-  }, [catFilter, totalCatCounts, query]);
-
-  const visibleCatTabs = useMemo(
-    () =>
-      (
-        [
-          { id: 'all', label: `全部 (${catCounts.all})` },
-          { id: 'ppt', label: `课件 (${catCounts.ppt})` },
-          { id: 'lesson', label: `教案 (${catCounts.lesson})` },
-          { id: 'exam', label: `试卷 (${catCounts.exam})` },
-          { id: 'other', label: `导图/其他 (${catCounts.other})` },
-        ] as const
-      ).filter((t) => t.id === 'all' || totalCatCounts[t.id] > 0),
-    [catCounts, totalCatCounts]
-  );
-
+  useEffect(() => { setActiveIdx(-1); setConfirmDeleteId(null); }, [catFilter, sortMode]);
   const filteredArtifacts = useMemo(() => {
-    const matched = queryMatchedArtifacts.filter((art) => {
-      const isPlanDoc = typeof art.meta?.plan_id === 'string' && Boolean(art.meta?.plan_id);
-      if (catFilter === 'ppt' && art.category !== 'pptx' && art.category !== 'mp3') return false;
-      if (catFilter === 'lesson' && (art.category !== 'docx_lesson' || isPlanDoc)) return false;
-      if (catFilter === 'exam' && !art.category.startsWith('docx_exam')) return false;
-      if (
-        catFilter === 'other' &&
-        art.category !== 'drawio' &&
-        art.category !== 'ics' &&
-        art.category !== 'docx_analytics' &&
-        !isPlanDoc
-      ) {
-        return false;
-      }
-      return true;
-    });
+    const matched = queryMatchedArtifacts.filter(art => catFilter === 'all' || categoryOf(art) === catFilter);
     return [...matched].sort((a, b) => {
       if (sortMode === 'size') {
         return (b.size_bytes || 0) - (a.size_bytes || 0);
@@ -264,7 +237,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
           }}
         >
           <div>
-            <h3 id="artifact-vault-drawer-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>已生成文件</h3>
+            <h3 id="artifact-vault-drawer-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>教学资产库</h3>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
               随时下载或管理保存的课件、教案、试卷与导图
             </div>
@@ -275,7 +248,6 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {(artifacts.length > 2 || catFilter !== 'all' || Boolean(query.trim())) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="artifact-vault-filter-bar">
               <div className="hk-input-clear-wrap" style={{ width: '100%' }}>
                 <input
@@ -331,7 +303,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                 )}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div
+                <div className="hk-vault-filters"
                   role="tablist"
                   aria-label="文件类型筛选"
                   style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
@@ -381,7 +353,6 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                 </button>
               </div>
             </div>
-          )}
 
           {artifacts.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--ink-muted)', fontSize: 13.5 }}>
@@ -417,14 +388,14 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                     ? '查看解析'
                     : art.category === 'ics'
                     ? '查看日历'
-                    : '打开';
+                    : '预览';
                 return (
                   <div
                     key={art.id}
                     ref={(el) => {
                       cardRefs.current[artIdx] = el;
                     }}
-                    className="card-compact"
+                    className="card-compact hk-vault-card"
                     data-active={isRoved ? 'true' : undefined}
                     onMouseEnter={() => {
                       if (activeIdx >= 0) setActiveIdx(artIdx);
@@ -488,7 +459,13 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    </div>
+                    <div className="hk-vault-footer">
+                      <VerificationBadge status={art.verified_status} />
+                      {art.revision_count > 0 && (
+                        <span className="badge badge-neutral mono-num">修改 {art.revision_count} 次</span>
+                      )}
+                      <div className="hk-vault-actions" data-confirm={isConfirming}>
                         {!isConfirming && onOpenArtifact && (
                           <button
                             type="button"
@@ -554,23 +531,6 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
                           </button>
                         )}
                       </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span className="badge badge-info">{meta.label}</span>
-                      <span className="badge badge-neutral mono-num">{formatBytes(art.size_bytes)}</span>
-                      {art.verified_status === 'verified' ? (
-                        <span className="badge badge-verified">
-                          <IconVerifyCheck size={12} /> 已核对
-                        </span>
-                      ) : (
-                        <span className="badge badge-warn">
-                          <IconAlertWarn size={12} /> 待复核
-                        </span>
-                      )}
-                      {art.revision_count > 0 && (
-                        <span className="badge badge-neutral mono-num">修改 {art.revision_count} 次</span>
-                      )}
                     </div>
                   </div>
                 );

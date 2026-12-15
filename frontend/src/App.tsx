@@ -1,3 +1,6 @@
+import { DOMAIN_QUICK_PRESETS } from './data/disciplineTaxonomy';
+import type { Target } from './components/roadshow/Director';
+import './components/roadshow/director.css';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { apiJson } from './services/api';
 import {
@@ -43,7 +46,7 @@ const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
 );
 const RoadshowDirectorDock = lazy(() =>
-  import('./components/RoadshowDirectorDock').then((m) => ({ default: m.RoadshowDirectorDock }))
+  import('./components/roadshow/Director').then((m) => ({ default: m.RoadshowDirectorDock }))
 );
 
 const HkMyCoursesView = lazy(() =>
@@ -176,6 +179,31 @@ export const App: React.FC = () => {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [userRole, setUserRole] = useState<'teacher' | 'student'>(() =>
+    localStorage.getItem('eduforge_user_role') === 'student' ? 'student' : 'teacher');
+  const [presentationMode, setPresentationMode] = useState(() =>
+    localStorage.getItem('eduforge_presentation_mode') === 'true');
+  const [roleNotice, setRoleNotice] = useState('');
+  useEffect(() => {
+    document.documentElement.dataset.role = userRole;
+    localStorage.setItem('eduforge_user_role', userRole);
+  }, [userRole]);
+  useEffect(() => {
+    document.documentElement.dataset.presentation = presentationMode ? 'on' : 'off';
+    localStorage.setItem('eduforge_presentation_mode', String(presentationMode));
+  }, [presentationMode]);
+  useEffect(() => {
+    if (!roleNotice) return;
+    const timer = window.setTimeout(() => setRoleNotice(''), 1800);
+    return () => window.clearTimeout(timer);
+  }, [roleNotice]);
+  const onChangeRole = useCallback((role: 'teacher' | 'student') => {
+    if (role === userRole) return;
+    setUserRole(role);
+    setRoleNotice(role === 'teacher' ? '已切换至教师教研视角' : '已切换至学生学习视角');
+  }, [userRole]);
+  const onTogglePresentationMode = useCallback(() => setPresentationMode(v => !v), []);
+  const perspective = { userRole, onChangeRole, presentationMode, onTogglePresentationMode };
   const [roadshowOpen, setRoadshowOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' && /[?&](demo|roadshow)=1/i.test(`${window.location.search}${window.location.hash}`)
   );
@@ -200,7 +228,7 @@ export const App: React.FC = () => {
 
   // Specialist cross-open parameters
   const [tutorTab, setTutorTab] = useState<TutorSubTab>('solve');
-  const [externalTutorPrompt, setExternalTutorPrompt] = useState<{ subject: string; grade: string; question: string } | null>(null);
+  const [externalTutorPrompt, setExternalTutorPrompt] = useState<{ subject: string; grade: string; question: string; draftContext?: import("./types").TutorDraftContext } | null>(null);
   const [externalErrorId, setExternalErrorId] = useState<string | null>(null);
   const [externalMindmap, setExternalMindmap] = useState<MindMapRecord | null>(null);
   const [externalLessonId, setExternalLessonId] = useState<string | null>(null);
@@ -209,6 +237,7 @@ export const App: React.FC = () => {
   const [externalExamId, setExternalExamId] = useState<string | null>(null);
   const [externalExamView, setExternalExamView] = useState<'student' | 'teacher' | 'take' | 'edit'>('take');
   const [externalReportId, setExternalReportId] = useState<string | null>(null);
+  const [homeUpload, setHomeUpload] = useState<{ target: 'tool_tutor' | 'tool_analytics'; file: File } | null>(null);
   const [externalKbDocId, setExternalKbDocId] = useState<string | null>(null);
   const [transferPayload, setTransferPayload] = useState<TeachingTransferPayload | null>(null);
 
@@ -232,7 +261,7 @@ export const App: React.FC = () => {
       setIdleModalsWarm(true);
       void import('./components/CommandPaletteModal');
       void import('./components/ArtifactVaultDrawer');
-      void import('./components/RoadshowDirectorDock');
+      void import('./components/roadshow/Director');
       void import('./views/HkMyCoursesView');
     };
     if (typeof win.requestIdleCallback === 'function') {
@@ -402,7 +431,7 @@ export const App: React.FC = () => {
         }
         return;
       }
-      if (e.altKey && (e.key === 'd' || e.key === 'D')) {
+      if (e.altKey && (e.code === 'KeyD' || e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
         setRoadshowOpen((v) => !v);
         return;
@@ -628,7 +657,42 @@ export const App: React.FC = () => {
     }
   };
 
+  const [notice,setNotice]=useState('');
+  const [live,setLive]=useState(0);
+  const [cue,setCue]=useState<Target|null>(null);
+  useEffect(()=>{
+    if(route!=='tool_lesson' && route!=='tool_ppt')setNotice('');
+    if(route!=='whiteboard')setLive(0);
+  },[route]);
+  const demoCourse=activeCourse||courses.find(c=>c.subject?.includes('数学'))||courses[0];
+  const teachLive=()=>{
+    if(!demoCourse){navigateTo('courses');return}
+    setLive(Date.now());
+    void openWhiteboard(demoCourse.id);
+  };
+  function direct(target:Target){
+    onChangeRole(['公式键盘与分步阅卷','双栏溯源知识库','艾宾浩斯复习'].includes(target)?'student':'teacher');
+    setCue(null);
+    switch(target){
+      case '学情': return navigateTo('tool_analytics');
+      case '影院 PPT':return navigateTo('tool_ppt');
+      case '时间轴教案':return navigateTo('tool_lesson');
+      case '自修复对比':
+        setTutorTab('solve');
+        setExternalTutorPrompt({question:DOMAIN_QUICK_PRESETS[0].question,subject:'高中数学',grade:'高二年级'});
+        setCue(target);return navigateTo('tool_tutor');
+      case '含参白板':return teachLive();
+      case '公式键盘与分步阅卷':setCue(target);return navigateTo('tool_exam');
+      case '双栏溯源知识库':setCue(target);return navigateTo('kb');
+      case '艾宾浩斯复习':return demoCourse?void openCourseSpace(demoCourse.id):navigateTo('courses');
+    }
+  }
+  useEffect(()=>{
+    if(route!=='tool_exam'&&route!=='tool_tutor'&&route!=='kb')setCue(null);
+  },[route]);
+
   const handleTransferToTeach = (payload: TeachingTransferPayload) => {
+    setNotice(route==='tool_analytics' && payload.context_summary?.startsWith('学情') ? payload.context_summary.split('\n')[0] : '');
     setTransferPayload(payload);
     const mapTab: Record<TeachTab, HkRoute> = {
       lesson: 'tool_lesson',
@@ -785,8 +849,10 @@ export const App: React.FC = () => {
 
   return (
     <div className="hk-shell">
+      {roleNotice && <div role="status" className="hk-role-notice">{roleNotice}</div>}
       {showSidebarShell && (
         <HkSidebar
+          {...perspective}
           route={route}
           activeThreadId={activeThreadId}
           collapsed={sidebarCollapsed}
@@ -821,6 +887,7 @@ export const App: React.FC = () => {
       <div className={`hk-main-column ${isDotCanvasRoute ? 'hk-dot-canvas' : ''}`}>
         {route !== 'whiteboard' && (
           <HkTopBar
+          {...perspective}
             route={route}
             homeTab={homeTab}
             sidebarCollapsed={sidebarCollapsed}
@@ -887,6 +954,7 @@ export const App: React.FC = () => {
           />
         )}
 
+        {notice && (route==='tool_lesson'||route==='tool_ppt') && <div className="final-context no-print" role="status">已带入{notice}<button aria-label="关闭学情提示" onClick={()=>setNotice('')}>×</button></div>}
         <main key={route} className="hk-view-enter" style={{ flex: 1, minHeight: 0 }}>
           {restoringDeepRoute && (route === 'course_space' || route === 'whiteboard') && !activeCourse && (
             <div className="hk-page-wrap">
@@ -898,6 +966,30 @@ export const App: React.FC = () => {
 
           {route === 'home' && (
             <HkHomeView
+              userRole={userRole}
+              artifacts={artifacts}
+              weeklyTracker={weeklyTracker}
+              onOpenVault={() => setVaultOpen(true)}
+              onOpenMistakes={() => { setTutorTab('errorbook'); navigateTo('tool_tutor'); }}
+              onStartCraft={() => { setHomeTab('craft'); setActiveThreadId(null); }}
+              onFileRoute={(target, intent) => {
+                if (target === 'tool_tutor' || target === 'tool_analytics') {
+                  if (target === 'tool_tutor') setTutorTab('solve');
+                  setHomeUpload({ target, file: intent.file });
+                  navigateTo(target);
+                } else if (intent.kind === 'material' && intent.source) {
+                  if (target === 'kb') {
+                    setExternalKbDocId(intent.source.id);
+                    navigateTo('kb');
+                  } else {
+                    handleTransferToTeach({
+                      title: intent.file.name.replace(/\.[^.]+$/, ''),
+                      subject: '高中数学', grade_level: '高二年级',
+                      context_summary: intent.source.preview, target_tab: 'exam',
+                    });
+                  }
+                }
+              }}
               homeTab={homeTab}
               activeThreadId={activeThreadId}
               courses={courses}
@@ -924,7 +1016,10 @@ export const App: React.FC = () => {
               onOpenMarketplaceCourse={handleEnrollAndOpen}
               onNavigate={(r) => {
                 if (r === 'whiteboard') handleOpenContinueWhiteboard();
-                else navigateTo(r);
+                else {
+                  if (r === 'tool_tutor') setTutorTab('solve');
+                  navigateTo(r);
+                }
               }}
               onOpenLinkedItem={handleOpenLinkedItem}
               onThreadsChanged={refreshThreads}
@@ -1056,7 +1151,7 @@ export const App: React.FC = () => {
           )}
 
           {route === 'whiteboard' && activeCourse && (
-              <HkWhiteboardView
+              <HkWhiteboardView liveRequest={live}
                 key={activeCourse.id}
                 course={activeCourse}
                 lectureId={activeLectureId}
@@ -1280,6 +1375,7 @@ export const App: React.FC = () => {
 
           {route === 'kb' && (
             <HkKnowledgeBaseView
+              inspectFirst={cue==='双栏溯源知识库'} onInspectStarted={()=>setCue(null)}
               externalDocId={externalKbDocId}
               onConsumeExternalDoc={() => setExternalKbDocId(null)}
               onBuildCourseFromDoc={(doc) => {
@@ -1324,11 +1420,14 @@ export const App: React.FC = () => {
           {/* Embedded Specialist Workspaces (code-split lazy loaded) */}
             {route === 'tool_tutor' && (
               <TutorWorkspace
+                externalFile={homeUpload?.target === 'tool_tutor' ? homeUpload.file : null}
+                onConsumeFile={() => setHomeUpload(null)}
                 activeSubTab={tutorTab}
                 onChangeSubTab={setTutorTab}
                 onArtifactsChanged={refreshStudioAndCourses}
                 onSolutionReady={() => {}}
                 onTransferToTeach={handleTransferToTeach}
+                repairDemo={cue==='自修复对比'} onDemoStarted={()=>setCue(null)}
                 externalPrompt={externalTutorPrompt}
                 onConsumeExternalPrompt={() => setExternalTutorPrompt(null)}
                 externalErrorId={externalErrorId}
@@ -1365,7 +1464,7 @@ export const App: React.FC = () => {
             )}
 
             {route === 'tool_lesson' && (
-              <LessonWorkspace
+              <LessonWorkspace onTeachLive={teachLive}
                 transferPayload={transferPayload}
                 onConsumeTransfer={() => setTransferPayload(null)}
                 externalLessonId={externalLessonId}
@@ -1407,7 +1506,7 @@ export const App: React.FC = () => {
             )}
 
             {route === 'tool_ppt' && (
-              <PptStudioWorkspace
+              <PptStudioWorkspace onTeachLive={teachLive}
                 transferPayload={transferPayload}
                 onConsumeTransfer={() => setTransferPayload(null)}
                 externalDeckId={externalDeckId}
@@ -1459,6 +1558,7 @@ export const App: React.FC = () => {
                 transferPayload={transferPayload}
                 onConsumeTransfer={() => setTransferPayload(null)}
                 externalExamId={externalExamId}
+                takeDemo={cue==='公式键盘与分步阅卷'} onDemoStarted={()=>setCue(null)}
                 externalViewMode={externalExamView}
                 onConsumeExternalExam={() => setExternalExamId(null)}
                 onArtifactsChanged={refreshStudioAndCourses}
@@ -1469,8 +1569,8 @@ export const App: React.FC = () => {
                   setPrevRoute('tool_exam');
                   setRoute('tool_tutor');
                 }}
-                onAskTutorQuestion={(subj, grade, prompt) => {
-                  setExternalTutorPrompt({ subject: subj, grade, question: prompt });
+                onAskTutorQuestion={(subj, grade, prompt, draftContext) => {
+                  setExternalTutorPrompt({ subject: subj, grade, question: prompt, draftContext });
                   setTutorTab('solve');
                   setPrevRoute('tool_exam');
                   setRoute('tool_tutor');
@@ -1495,6 +1595,12 @@ export const App: React.FC = () => {
 
             {route === 'tool_analytics' && (
               <AnalyticsWorkspace
+                onTutorStudent={prompt=>{
+                  setExternalTutorPrompt({subject:'高中数学',grade:'高二年级',question:prompt});
+                  setTutorTab('solve');setPrevRoute('tool_analytics');setRoute('tool_tutor');
+                }}
+                externalFile={homeUpload?.target === 'tool_analytics' ? homeUpload.file : null}
+                onConsumeFile={() => setHomeUpload(null)}
                 externalReportId={externalReportId}
                 onConsumeExternalReport={() => setExternalReportId(null)}
                 onArtifactsChanged={refreshSystemAndArtifacts}
@@ -1705,6 +1811,9 @@ export const App: React.FC = () => {
 
         {(cmdkOpen || idleModalsWarm) && (
           <CommandPaletteModal
+          {...perspective}
+            roadshowOpen={roadshowOpen}
+            onToggleRoadshow={() => setRoadshowOpen(v => !v)}
             open={cmdkOpen}
             initialShowShortcuts={cmdkShortcutsNonce > 0}
             shortcutsNonce={cmdkShortcutsNonce}
@@ -1814,7 +1923,7 @@ export const App: React.FC = () => {
         )}
 
         {(roadshowOpen || idleModalsWarm) && (
-          <RoadshowDirectorDock
+          <RoadshowDirectorDock go={direct} projection={presentationMode} toggle={onTogglePresentationMode}
             open={roadshowOpen}
             onClose={() => setRoadshowOpen(false)}
             courses={courses}

@@ -1,3 +1,7 @@
+import { analyticsStats } from '../components/analytics/statistics';
+import { gradeWritten, prepareSampleExams } from '../components/exam/demoRubric';
+import type { ExamQuestion } from '../types';
+import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { BoardBlock } from '../types';
 import { assetUrl } from '../utils/assets';
 import { applyLiveSvgTextEdits, CURRENT_APP_VERSION } from '../utils/motion';
@@ -132,6 +136,11 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
       saved = null;
     }
 
+    if (!saved) {
+      const date=(offset:number)=>{const d=new Date();d.setDate(d.getDate()+offset);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
+      snapshotCache.calendar_tasks=[0,1].map(i=>({course_title:'导数与函数',subject:'高中数学',minutes:15,plan_id:'',created_at:Date.now()/1000,id:'review-'+i,title:['导数分类讨论复习','定义域错题复盘'][i],date_str:date(0),completed:false,task_type:'review'}));
+      if(snapshotCache.courses[0]) snapshotCache.courses[0].weekly_sessions=Object.fromEntries([-1,-2,-3,-4].map(n=>[date(n),1]));
+    }
     runtimeState = {
       courses: saved?.courses ?? cloneJson(snapshotCache.courses || []),
       memory: saved?.memory ?? cloneJson(snapshotCache.memory || { weak_topics: [], mastered_topics: [], recent_submissions: [], preferences: {} }),
@@ -142,8 +151,12 @@ async function ensureDemoLoaded(): Promise<{ snap: DemoSnapshot; state: DemoMuta
       artifacts: saved?.artifacts ?? cloneJson(snapshotCache.artifacts || []),
       lessons: saved?.lessons ?? cloneJson(snapshotCache.lessons || []),
       ppt_decks: saved?.ppt_decks ?? cloneJson(snapshotCache.ppt_decks || []),
-      exams: saved?.exams ?? cloneJson(snapshotCache.exams || []),
-      analytics_reports: saved?.analytics_reports ?? cloneJson(snapshotCache.analytics_reports || []),
+      exams: prepareSampleExams(saved?.exams ?? cloneJson(snapshotCache.exams || [])),
+      analytics_reports: (saved?.analytics_reports ?? cloneJson(snapshotCache.analytics_reports || [])).map(report=>{
+        const canonical=snapshotCache?.analytics_reports.find(r=>r.id===report.id);
+        const stats=report.stats as Record<string,unknown>|undefined;
+        return canonical && !stats?.spec_version ? {...report,stats:cloneJson(canonical.stats)} : report;
+      }),
       mindmaps: saved?.mindmaps ?? cloneJson(snapshotCache.mindmaps || []),
       error_book: saved?.error_book ?? cloneJson(snapshotCache.error_book || []),
       study_plans: saved?.study_plans ?? cloneJson(snapshotCache.study_plans || []),
@@ -782,7 +795,7 @@ function formatCleanExprToLatex(cleanExpr: string): string {
     .trim();
 }
 
-function verifyExpressionInBrowser(rawExpr: string): { status: 'verified' | 'needs_review'; badge: string; detail: string } {
+function verifyExpressionInBrowser(rawExpr: string): { status: 'verified' | 'needs_review' | 'mismatch'; badge: string; detail: string } {
   const raw = String(rawExpr || '').trim();
   if (!raw) {
     return { status: 'needs_review', badge: '表达式为空', detail: '请输入待核对的算式或方程。' };
@@ -823,6 +836,9 @@ function verifyExpressionInBrowser(rawExpr: string): { status: 'verified' | 'nee
           detail: `两端采样最大误差 $\\max |\\Delta| < 10^{${tolExp}}$，恒等关系 $${lhsTex} = ${rhsTex}$ 核对通过。`,
         };
       }
+      if (validCount >= 3 && probes.every(([px,py]) => Math.abs(lhs.evalFn(px,py)-rhs.evalFn(px,py)-(lhs.evalFn(0,0)-rhs.evalFn(0,0))) < 1e-9)) {
+        return {status:'mismatch',badge:'等式不成立',detail:'两端差值为非零常数，方程无解。'};
+      }
       // Scan 1D roots on [-10, 10]
       const roots: number[] = [];
       const diffFn = (xv: number) => lhs.evalFn(xv, 0) - rhs.evalFn(xv, 0);
@@ -853,8 +869,8 @@ function verifyExpressionInBrowser(rawExpr: string): { status: 'verified' | 'nee
       }
       const rootNote = roots.length ? `实根核验：$x \\in \\{ ${roots.join(', ')} \\}$` : '区间 $[-10, 10]$ 内未检出变号实根';
       return {
-        status: 'verified',
-        badge: '算式核对完成',
+        status: roots.length ? 'verified' : 'needs_review',
+        badge: roots.length ? '条件方程求解完成' : '未确认方程解集',
         detail: `方程 $${lhsTex} = ${rhsTex}$ 已核验；${rootNote}。`,
       };
     }
@@ -1051,14 +1067,10 @@ function answersMatchInBrowser(userAns: string, refAns: string): boolean {
   return false;
 }
 
-function gradeExamQuestionInBrowser(
-  q: Record<string, unknown>,
-  userVal: unknown
-): { earned: number; maxPts: number; ok: boolean; feedback: string; correctAnswer: string } {
+function gradeExamQuestionInBrowser(q: Record<string, unknown>,userVal: unknown) {
   const maxPts = Number(q.score || 5);
-  const opts = Array.isArray(q.options) ? (q.options as unknown[]) : [];
-  const parts = Array.isArray(q.parts) ? (q.parts as Record<string, unknown>[]) : [];
-
+  const opts = Array.isArray(q.options) ? q.options : [];
+  const choice = {grading_mode: 'choice_exact' as const, needs_teacher_review:false, step_scores:[], error_tags:[]};
   if (opts.length > 0) {
     let uStr = '';
     if (Array.isArray(userVal)) {
@@ -1105,7 +1117,7 @@ function gradeExamQuestionInBrowser(
       const uDisp = uLetters.join('') || '未选';
       const rDisp = rLetters.join('') || rStr;
       return {
-        earned,
+        ...choice, earned,
         maxPts,
         ok,
         feedback: ok ? '回答正确' : `作答 ${uDisp}，标准答案 ${rDisp}`,
@@ -1140,7 +1152,7 @@ function gradeExamQuestionInBrowser(
     const uDisp = effectiveULet || (uStr ? uStr.slice(0, 12) : '未选');
     const rDisp = rLet || rStr;
     return {
-      earned,
+      ...choice, earned,
       maxPts,
       ok,
       feedback: ok ? '回答正确' : `作答 ${uDisp}，标准答案 ${rDisp}`,
@@ -1148,78 +1160,7 @@ function gradeExamQuestionInBrowser(
     };
   }
 
-  if (parts.length > 0) {
-    const uMap: Record<string, unknown> =
-      typeof userVal === 'object' && userVal !== null && !Array.isArray(userVal)
-        ? (userVal as Record<string, unknown>)
-        : { '0': String(userVal ?? '') };
-    const defaultPartPt = maxPts / Math.max(1, parts.length);
-    const partWeights = parts.map((pt) => Number(pt.points || 0) || defaultPartPt);
-    const totalPartPts = partWeights.reduce((acc, w) => acc + w, 0) || maxPts;
-    let earnedRaw = 0;
-    const notes: string[] = [];
-
-    parts.forEach((pt, pi) => {
-      const pMax = partWeights[pi];
-      const rawPartAns = uMap[String(pi)] ?? '';
-      const uP = typeof rawPartAns === 'object' ? '' : String(rawPartAns).trim();
-      const rP = String(pt.answer ?? '').trim();
-      if (answersMatchInBrowser(uP, rP)) {
-        earnedRaw += pMax;
-        notes.push(`(${pi + 1}) 正确`);
-      } else if (uP.length >= 6) {
-        earnedRaw += pMax * 0.4;
-        notes.push(`(${pi + 1}) 部分思路给分，请对照解析核对结论`);
-      } else {
-        notes.push(`(${pi + 1}) 待补全/偏差`);
-      }
-    });
-
-    const scaled =
-      totalPartPts > 0
-        ? Math.round(earnedRaw * (maxPts / totalPartPts) * 10) / 10
-        : Math.round(earnedRaw * 10) / 10;
-    const earned = Math.min(maxPts, scaled);
-    const ok = earned >= maxPts * 0.85;
-    const fallbackAns = parts
-      .map((pt, pi) => `（${pi + 1}）${String(pt.answer ?? '').trim()}`)
-      .join('；');
-    return {
-      earned,
-      maxPts,
-      ok,
-      feedback: notes.join('；'),
-      correctAnswer: String(q.answer || fallbackAns),
-    };
-  }
-
-  const uText =
-    typeof userVal === 'object' && userVal !== null
-      ? Object.values(userVal as Record<string, unknown>)
-          .map((v) => String(v ?? '').trim())
-          .filter(Boolean)
-          .join(' ')
-      : String(userVal ?? '').trim();
-  const rText = String(q.answer ?? '').trim();
-  if (answersMatchInBrowser(uText, rText)) {
-    return { earned: maxPts, maxPts, ok: true, feedback: '答案核对一致', correctAnswer: rText };
-  }
-  if (uText.length >= 8 && /解答|计算/.test(String(q.type || ''))) {
-    return {
-      earned: Math.round(maxPts * 0.4 * 10) / 10,
-      maxPts,
-      ok: false,
-      feedback: '已作答过程，最终结论与参考答案存在偏差，已收归错题复盘',
-      correctAnswer: rText,
-    };
-  }
-  return {
-    earned: 0,
-    maxPts,
-    ok: false,
-    feedback: `参考答案：${rText.slice(0, 48)}`,
-    correctAnswer: rText,
-  };
+  return gradeWritten(q as unknown as ExamQuestion,userVal,answersMatchInBrowser);
 }
 
 function escapeXmlText(str: string): string {
@@ -1715,7 +1656,7 @@ function desensitizeCsvInBrowser(csvText: string): Record<string, unknown> {
       }
       if (maskIdx.has(i)) {
         redactedCount += 1;
-        out[h] = `学生_${String(ri + 1).padStart(2, '0')}`;
+        out[h] = `Stu_${String(ri + 1).padStart(3, '0')}`;
       } else {
         out[h] = r[i] ?? '';
       }
@@ -1772,155 +1713,27 @@ function parseCsvRowsInBrowser(csvText: string): string[][] {
   return rows;
 }
 
-function computeAnalyticsInBrowser(csvText: string, reportTitle: string): {
+export function computeAnalyticsInBrowser(csvText: string, reportTitle: string): {
   stats: Record<string, unknown>;
   ai_narrative: Record<string, unknown>;
   desensitize_summary: Record<string, unknown>;
 } {
   const desens = desensitizeCsvInBrowser(csvText);
-  const parsedRows = parseCsvRowsInBrowser(csvText);
-  if (parsedRows.length < 2) throw new Error('成绩表格中未检测到有效的表头与学生得分行');
-  const headers = parsedRows[0];
-  const dataRows = parsedRows.slice(1);
-  const piiRe = /学号|身份证|电话|手机|id|student_id|姓名|名字|name|班级|class/i;
-  const totalRe = /总分|合计|总成绩|total|score$/i;
-
-  const numericCols: { idx: number; name: string; values: number[]; isTotal: boolean }[] = [];
-  headers.forEach((h, colIdx) => {
-    if (!h || piiRe.test(h)) return;
-    const vals = dataRows.map((r) => Number(r[colIdx])).filter((v) => Number.isFinite(v));
-    if (vals.length >= Math.max(1, Math.floor(dataRows.length * 0.6))) {
-      numericCols.push({ idx: colIdx, name: h, values: vals, isTotal: totalRe.test(h) });
-    }
-  });
-  if (!numericCols.length) {
-    throw new Error('未检测到有效的数值型得分列，请检查成绩表格');
-  }
-
-  const totalCol = numericCols.find((c) => c.isTotal);
-  const itemCols = numericCols.filter((c) => c !== totalCol);
-  const studentTotals: number[] = dataRows.map((r) => {
-    if (totalCol) {
-      const tv = Number(r[totalCol.idx]);
-      if (Number.isFinite(tv)) return tv;
-    }
-    const cols = itemCols.length ? itemCols : numericCols;
-    return cols.reduce((acc, c) => {
-      const v = Number(r[c.idx]);
-      return acc + (Number.isFinite(v) ? v : 0);
-    }, 0);
-  });
-
-  const n = studentTotals.length;
-  const sorted = [...studentTotals].sort((a, b) => a - b);
-  const maxObs = sorted[sorted.length - 1] || 100;
-  const fullScore = maxObs <= 100 ? 100 : maxObs <= 120 ? 120 : maxObs <= 150 ? 150 : Math.ceil(maxObs / 10) * 10;
-  const round1 = (v: number) => Math.round(v * 10) / 10;
-  const round2 = (v: number) => Math.round(v * 100) / 100;
-  const pctAt = (p: number) => {
-    if (!sorted.length) return 0;
-    const pos = (sorted.length - 1) * p;
-    const lo = Math.floor(pos);
-    const hi = Math.ceil(pos);
-    return round1(sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo));
-  };
-  const mean = round1(studentTotals.reduce((a, b) => a + b, 0) / Math.max(1, n));
-  const variance = studentTotals.reduce((acc, v) => acc + (v - mean) ** 2, 0) / Math.max(1, n);
-  const std = round1(Math.sqrt(variance));
-  const passLine = fullScore * 0.6;
-  const excLine = fullScore * 0.85;
-  const passCount = studentTotals.filter((v) => v >= passLine).length;
-  const excCount = studentTotals.filter((v) => v >= excLine).length;
-  const passRate = round1((passCount / Math.max(1, n)) * 100);
-  const excRate = round1((excCount / Math.max(1, n)) * 100);
-
-  const scale = fullScore / 100;
-  const buckets = [
-    { bucket: '<60', test: (s: number) => s < 60 * scale },
-    { bucket: '60-69', test: (s: number) => s >= 60 * scale && s < 70 * scale },
-    { bucket: '70-79', test: (s: number) => s >= 70 * scale && s < 80 * scale },
-    { bucket: '80-89', test: (s: number) => s >= 80 * scale && s < 90 * scale },
-    { bucket: '90-100', test: (s: number) => s >= 90 * scale },
-  ];
-  const distribution = buckets.map((b) => ({
-    bucket: b.bucket,
-    count: studentTotals.filter((s) => b.test(s)).length,
-  }));
-
-  const metricCols = itemCols.length ? itemCols : numericCols;
-  const itemMetrics = metricCols.map((col) => {
-    const colMaxObs = Math.max(1, ...col.values);
-    const itemFull =
-      colMaxObs <= 5
-        ? 5
-        : colMaxObs <= 10
-        ? 10
-        : colMaxObs <= 15
-        ? 15
-        : colMaxObs <= 20
-        ? 20
-        : colMaxObs <= 50
-        ? 50
-        : 100;
-    const itemMean = round1(col.values.reduce((a, b) => a + b, 0) / Math.max(1, col.values.length));
-    const masteryPct = round1(Math.min(100, (itemMean / itemFull) * 100));
-    const paired = dataRows
-      .map((r, ri) => ({ x: Number(r[col.idx]), y: studentTotals[ri] }))
-      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-    let disc = 0.36;
-    if (paired.length >= 3) {
-      const mx = paired.reduce((a, p) => a + p.x, 0) / paired.length;
-      const my = paired.reduce((a, p) => a + p.y, 0) / paired.length;
-      const num = paired.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0);
-      const dx = Math.sqrt(paired.reduce((a, p) => a + (p.x - mx) ** 2, 0));
-      const dy = Math.sqrt(paired.reduce((a, p) => a + (p.y - my) ** 2, 0));
-      disc = dx > 1e-6 && dy > 1e-6 ? round2(Math.max(0, Math.min(0.95, num / (dx * dy)))) : 0.25;
-    }
-    return {
-      item: col.name,
-      full_score: itemFull,
-      mean_score: itemMean,
-      mastery_pct: masteryPct,
-      discrimination: disc,
-      status: masteryPct < 68 ? '重点讲评' : masteryPct < 82 ? '稳步巩固' : '掌握扎实',
-    };
-  });
-
-  const attentionAliases: string[] = [];
-  studentTotals.forEach((s, ri) => {
-    if (s < passLine) {
-      attentionAliases.push(`学生_${String(ri + 1).padStart(2, '0')}`);
-    }
-  });
-  const weakItems = [...itemMetrics].sort((a, b) => a.mastery_pct - b.mastery_pct).slice(0, 2);
-  const weakNames = weakItems.map((w) => `「${w.item}」（掌握率 ${w.mastery_pct}%）`).join('、') || '综合应用题';
-
-  return {
-    stats: {
-      student_count: n,
-      full_score: fullScore,
-      summary: {
-        mean,
-        median: pctAt(0.5),
-        std,
-        q25: pctAt(0.25),
-        q75: pctAt(0.75),
-        min: round1(sorted[0] ?? 0),
-        max: round1(sorted[sorted.length - 1] ?? 0),
-        pass_rate: passRate,
-        excellent_rate: excRate,
-      },
-      distribution,
-      item_metrics: itemMetrics,
-      cohorts: {
-        excellence_count: excCount,
-        steady_count: Math.max(0, passCount - excCount),
-        attention_count: attentionAliases.length,
-        attention_aliases: attentionAliases.slice(0, 12),
-      },
-    },
+  const parsed=parseCsvRowsInBrowser(csvText);
+  const headers=parsed[0]||[];
+  const kept=headers.map((h,i)=>({h,i})).filter(c=>!/学号|身份证|电话|手机|id|姓名|name|班级|class|邮箱|email|phone|mobile/i.test(c.h));
+  const safeHeaders=['脱敏学生代号',...kept.map(c=>c.h)];
+  const rows=parsed.slice(1).map((r,i)=>['Stu_'+String(i+1).padStart(3,'0'),...kept.map(c=>r[c.i]||'')]);
+  const stats=analyticsStats(safeHeaders,rows);
+  const {student_count:n,full_score:fullScore}=stats;
+  const {mean,std,pass_rate:passRate,excellent_rate:excRate,median}=stats.summary;
+  const pctAt=()=>median;
+  const attentionAliases=stats.cohorts.attention_aliases;
+  const weakItems=[...stats.item_metrics].sort((a,b)=>a.mastery_pct-b.mastery_pct).slice(0,2);
+  const weakNames=weakItems.map(w=>w.item).join('、');
+  return {stats,
     ai_narrative: {
-      overall_diagnosis: `本次《${reportTitle}》有效统计样本共 ${n} 人（满分 ${fullScore} 分），平均分 ${mean} 分，中位数 ${pctAt(0.5)} 分，标准差 ${std}，及格率 ${passRate}%，优秀率 ${excRate}%。`,
+      overall_diagnosis: `本次《${reportTitle}》有效统计样本共 ${n} 人（满分 ${fullScore} 分），平均分 ${mean} 分，中位数 ${pctAt()} 分，标准差 ${std}，及格率 ${passRate}%，优秀率 ${excRate}%。`,
       weakness_attribution: `从各题得分结构看，失分最集中的薄弱环节为 ${weakNames}，反映出部分学生在前提定义域核查与临界分类讨论处容易跳步失分。`,
       teaching_interventions: [
         `课堂讲评优先聚焦 ${weakItems[0]?.item || '高频失分点'}，通过正反错例板演还原临界判据。`,
@@ -4784,6 +4597,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
             checks: [{ label: '驻点与极值验算', type: 'evaluate', passed: true, detail: 'x=1 处 f(1)=1, f\'(1)=0' }],
           },
         };
+    delete variantQ.rubric_steps;
     questions[qIdx] = variantQ;
     examObj.questions = questions;
     examObj.total_score = questions.reduce((acc, q) => acc + Number(q.score || 5), 0);
@@ -4829,12 +4643,12 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       const rawUserVal = Object.prototype.hasOwnProperty.call(answers, qid)
         ? answers[qid]
         : answers[String(idx)];
-      const { earned, maxPts, ok, feedback, correctAnswer } = gradeExamQuestionInBrowser(q, rawUserVal);
+      const { earned, maxPts, ok, feedback, correctAnswer, ...grading } = gradeExamQuestionInBrowser(q, rawUserVal);
       score += earned;
       totalScore += maxPts;
       const kp = String(q.knowledge_point || examTitle || '综合要点');
 
-      if (!ok) {
+      if (!ok && !grading.needs_teacher_review) {
         if (!weakTopics.includes(kp)) weakTopics.push(kp);
         const qText = String(q.stem || '').trim();
         if (qText) {
@@ -4892,7 +4706,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       const existingWeakIdx = state.memory.weak_topics.findIndex(
         (w) => String(w.topic_tag || '') === kp
       );
-      if (!ok) {
+      if (!ok && !grading.needs_teacher_review) {
         if (existingWeakIdx !== -1) {
           const curW = state.memory.weak_topics[existingWeakIdx];
           const prevPatterns = Array.isArray(curW.mistake_patterns)
@@ -4922,7 +4736,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
             due_review: true,
           });
         }
-      } else if (existingWeakIdx !== -1) {
+      } else if (ok && existingWeakIdx !== -1) {
         const curW = state.memory.weak_topics[existingWeakIdx];
         const nextMastery = Math.min(100, Math.round((Number(curW.mastery_score || 65) + 10) * 10) / 10);
         state.memory.weak_topics[existingWeakIdx] = {
@@ -4935,6 +4749,7 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
       }
 
       return {
+        ...grading,
         question_id: qid,
         index: idx + 1,
         knowledge_point: kp,
@@ -4943,9 +4758,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
         correct: ok,
         feedback,
         correct_answer: correctAnswer,
-        diagnostic_tip: ok
+        diagnostic_tip: grading.needs_teacher_review ? feedback : ok
           ? `本题涉及的「${kp}」掌握扎实，条件判断与推导准确。`
-          : `易错症结：${String(q.intent || kp)}。订正提示：先独立复查题目隐含定义域与关键变号点，再对照解析核对结论。`,
+          : `易错症结：${String(q.intent || kp).replace(/[。.]+$/, '')}。订正提示：先独立复查题目隐含定义域与关键变号点，再对照解析核对结论。`,
       };
     });
 
@@ -4953,7 +4768,9 @@ export async function demoApiJson<T>(url: string, options?: RequestInit): Promis
     const roundedTotal = Math.round(totalScore * 10) / 10;
     const masteredKps = Array.from(new Set(itemResults.filter((it) => it.correct).map((it) => it.knowledge_point)));
     const coachSummary =
-      weakTopics.length === 0
+      itemResults.some(item=>item.needs_teacher_review)
+        ? '存在待教师复核的题目，当前分数为暂计分。'
+        : weakTopics.length === 0
         ? `全卷 ${itemResults.length} 题全部答对！「${masteredKps.slice(0, 3).join('、') || examTitle}」掌握稳固，可继续挑战综合变式题。`
         : `${masteredKps.length > 0 ? `你在「${masteredKps.slice(0, 2).join('、')}」上基础扎实；` : ''}本次建议优先复盘「${weakTopics.slice(0, 3).join('、')}」，先重做错题卡壳的第一步再练一组巩固题。`;
     const submission = {
@@ -6571,7 +6388,7 @@ export async function demoSseStream(
     const imgs = Array.isArray(body.images) ? (body.images as string[]).filter(Boolean) : [];
     const attempt = String(body.student_attempt || '').trim();
     const taskId = String(body.pedagogical_task || (attempt || imgs.length ? 'diagnose_and_correct' : 'standard'));
-    const q = rawQ || '已识别上传配图/手写草稿：讨论函数 $f(x)=x^3-3x^2+2$ 的单调区间与极值';
+    const q = rawQ || '图片题目需要连接答疑服务后识别。';
     const taskResponses: Record<string, string> = {
       standard: '先确定定义域为 $\\mathbb{R}$，再求一阶导数 $f\'(x)=3x(x-2)$ 标出驻点 $x=0, 2$，分段列表检验左右导数变号即可严密得出单调区间与极值。',
       mathtutor_scaffolding: '先试着对函数求一阶导数并进行因式分解，找出所有令 $f\'(x)=0$ 的驻点。注意写出两段单调增区间时中间不要误用并集符号 $\\cup$。',
@@ -6579,34 +6396,74 @@ export async function demoSseStream(
       diagnose_and_correct: '你前一步求导与因式分解 $f\'(x)=3x(x-2)$ 完全正确！第一个实质性错因在于把两段不连续增区间写成了 $(-\\infty,0) \\cup (2,+\\infty)$——跨递减区间取并集会破坏单调定义，应改用“和”或逗号连接。',
       mathfish_multirelation: '【核心考点】利用导数研究函数的单调性与极值；【前置基础】二次不等式因式分解与函数定义域；【易混辨析】驻点与极值点的充要条件辨析（如 $x^3$）；【延伸应用】含参函数恒成立与零点个数讨论。',
     };
-    callbacks.onText?.('分步推演已就绪');
-    await pause(160, signal);
-    assertNotAborted(signal);
+    // Only the original sample may carry its saved verification record.
+    const cubic = !imgs.length && !attempt && rawQ === DOMAIN_QUICK_PRESETS[0].question;
+    const redCliff = q.includes('赤壁赋');
+    const started = Date.now();
+    const messages = cubic ? [
+      '读取题设，确认函数与定义区间',
+      '推导导函数，列出驻点与候选值',
+      '验算驻点两侧的导数符号，发现极值类型写反',
+      '修正极值类型，整理符号表与反例',
+    ] : ['读取题目与学习目标', '构思论证层次与证据', '封装自检要点，保留人工复核提示'];
+    for (const message of messages) {
+      callbacks.onStage?.('demo', message);
+      await pause(850, signal);
+      assertNotAborted(signal);
+    }
+    if (!cubic) {
+      const claim = redCliff ? '客从个体生命的短暂立论，苏子转换观察尺度，在变化中看到延续。主客可读作同一人的两种声音。'
+        : '先区分题设和待证结论，再逐项核查依据与适用条件。';
+      const limit = redCliff ? '可结合苏轼在黄州躬耕东坡的经历，但生活史料不能单独证明作品主旨。'
+        : '这是静态演示的审题框架，具体解答需要连接答疑服务。';
+      callbacks.onResult({
+        session_id: makeId('tut'), question: q, subject: body.subject, grade_level: body.grade_level,
+        solution: {
+          topic_tag: redCliff ? '《赤壁赋》的水月之辩' : '审题与证据核对',
+          known_conditions: [redCliff ? '主客问答、水月意象与黄州经历' : q.slice(0, 80)],
+          missing_condition_check: { has_ambiguity: false, prompt: limit },
+          hints: [{ level: 1, title: '定位证据', content: redCliff ? '客与苏子眼中的江水和月亮有何不同？' : '题目直接给出了哪些条件？' }],
+          steps: [{ step: 1, title: '梳理思路', derivation: claim, theorem_basis: '题设与证据' },
+            { step: 2, title: '检查边界', derivation: limit, theorem_basis: '交叉印证' }],
+          final_answer: redCliff ? claim + '结尾主客共享清风明月，表现出对现实生活的重新接纳，不能简单归为消极避世。' : limit,
+          uncertainty_note: redCliff ? '主客本一人是一种解读，需结合原文论证。' : limit,
+          knowledge_graph: { prerequisites: [], core_concept: claim, common_traps: [], extensions: [], interdisciplinary_bridges: [] },
+          variants: [],
+        },
+        verification: {
+          demo_sample: true, status: 'needs_review', verification_tier: 'ai_self_checked', badge: 'AI 自检要点 · 建议教师复核',
+          asserted_total: 0, passed: 0, total: 1,
+          checks: [{ type: 'evidence', label: '证据边界', detail: limit, asserted: false, passed: null }],
+        },
+        duration_ms: Date.now() - started,
+      });
+      return;
+    }
+    const result = '递增区间为 $[-1,0]$ 和 $[2,3]$，递减区间为 $[0,2]$。'
+      + '极大值 $f(0)=2$，极小值 $f(2)=-2$。'
+      + '又有 $f(-1)=-2$，$f(3)=2$，故最大值为 $2$，最小值为 $-2$。';
+    const checks = [
+      { type: 'derivative', label: '求导并分解', detail: "$f'(x)=3x^2-6x=3x(x-2)$" },
+      { type: 'solve', label: '定位驻点', detail: "$f'(x)=0$ 的解为 $x=0$ 和 $x=2$。" },
+      { type: 'extrema', label: '判定极值', detail: "$f''(0)=-6<0$，对应极大值。$f''(2)=6>0$，对应极小值。" },
+      { type: 'evaluate', label: '比较端点与驻点', detail: '$f(-1)=f(2)=-2$，$f(3)=f(0)=2$。' },
+    ];
     callbacks.onResult({
       session_id: makeId('tut'),
       question: q,
       subject: String(body.subject || '高中数学'),
       grade_level: String(body.grade_level || '高二年级'),
       solution: {
-        topic_tag: imgs.length > 0 ? '手写草稿错因诊断' : '导数单调性与极值',
+        topic_tag: '导数单调性与极值',
         omniedu_task: taskId,
         omniedu_response: taskResponses[taskId] || taskResponses.standard,
         known_conditions: [
-          imgs.length > 0 ? `已识别上传草稿（共 ${imgs.length} 张配图）` : `原问题：${q.slice(0, 80)}`,
+          `原问题：${q.slice(0, 80)}`,
           '需严格检验驻点左右一阶导数是否变号',
         ],
         missing_condition_check: { has_ambiguity: false, prompt: '定义域与隐含边界已核查，分段单调区间须用“和”分隔。' },
-        draft_diagnosis:
-          attempt || imgs.length > 0
-            ? {
-                has_attempt: true,
-                preserved_steps: '求导计算 $f\'(x)=3x^2-6x=3x(x-2)$ 及驻点 $x=0, x=2$ 求解完全正确。',
-                first_error: '在临界点检验与区间连接处未列表验证两侧导数变号，或误用并集符号 $\\cup$ 连接两段单调区间。',
-                summary: '建议保留正确的求导因式分解步骤，补充三段符号表并将增区间改写为 $(-\\infty, 0)$ 和 $(2, +\\infty)$。',
-              }
-            : undefined,
         hints: [
-          { level: 1, title: '先写定义域', content: '优先确认对数真数、分母与偶次根号限制。' },
+          { level: 1, title: '先写定义域', content: '先明确闭区间 $[-1,3]$ 边界与多项式全域可导性，准备求导找驻点。' },
           { level: 2, title: '求导找临界', content: '对可导函数求导 $f\'(x)=3x(x-2)$，标出全部驻点 $0, 2$。' },
           { level: 3, title: '特例复核', content: '代入区间内简单测试点确认正负号并核对端点值。' },
         ],
@@ -6614,8 +6471,8 @@ export async function demoSseStream(
           { step: 1, title: '明确定义域与求导分解', derivation: '函数定义域为 $\\mathbb{R}$，$f\'(x)=3x^2-6x=3x(x-2)$，令 $f\'(x)=0$ 得 $x_1=0, x_2=2$。', theorem_basis: '可导函数单调性判据' },
           { step: 2, title: '分段列表判变号与极值', derivation: '当 $x \\in (-\\infty,0)$ 或 $(2,+\\infty)$ 时 $f\'(x)>0$ 递增；当 $x \\in (0,2)$ 时 $f\'(x)<0$ 递减，故极大值 $f(0)=2$，极小值 $f(2)=-2$。', theorem_basis: '极值第一充分条件' },
         ],
-        final_answer: '单调递增区间为 $(-\\infty, 0)$ 和 $(2, +\\infty)$，单调递减区间为 $(0, 2)$；极大值 $2$，极小值 $-2$。',
-        uncertainty_note: '无歧义',
+        final_answer: result,
+        uncertainty_note: '驻点只要求导数为零，未必是极值点。例如 $y=x^3$ 在原点两侧均递增。',
         knowledge_graph: { prerequisites: ['二次不等式求解'], core_concept: '导数符号决定升降，左右变号决定极值', common_traps: ['单调区间误写并集符号', '驻点未验变号直接当极值点'], extensions: ['含参三次函数单调性分类讨论'], interdisciplinary_bridges: [] },
         teaching_bridge: {
           suggested_lesson_title: '利用导数研究函数的单调性与极值（易错边界辨析）',
@@ -6646,10 +6503,29 @@ export async function demoSseStream(
             answer: 'B',
             explanation: '$h\'(x) = 3x^2 \\ge 0$ 且仅在离散点 $x = 0$ 处为零，原点两侧导数同为正号未发生变号，故 $x = 0$ 是驻点但不是极值点，函数在 $\\mathbb{R}$ 上严格递增。',
           },
+          {
+            tier: '综合与跨学科迁移',
+            question: '种群数量为 $P$，增长速度 $v(P)=rP(1-P/K)$，其中 $r>0$、$K>0$、$0<P<K$。增长速度最大时 $P$ 为（ ）',
+            options: ['A. $K/4$', 'B. $K/2$', 'C. $K$', 'D. 与 $K$ 无关'],
+            answer: 'B',
+            explanation: '对 $P$ 求导得 $v^\prime(P)=r(1-2P/K)$。在 $P=K/2$ 左侧为正、右侧为负，故此处增长速度最大。这是导数判号向生态模型的迁移。',
+          },
         ],
       },
-      verification: { status: 'verified', badge: '推导与计算已自动核对', checks: [], auto_repaired: false, repair_rounds: 0, repair_notes: [] },
-      duration_ms: 350,
+      verification: {
+        demo_sample: true, status: 'verified', badge: '符号引擎已核验', verification_tier: 'symbolic_verified',
+        asserted_total: checks.length, passed: checks.length, total: checks.length, auto_repaired: true, repair_rounds: 1,
+        checks: checks.map(check => ({ ...check, passed: true, asserted: true })),
+        repair_history: [{
+          round: 1, initial_final_answer: '极小值 $f(0)=2$，极大值 $f(2)=-2$。',
+          failed_checks: [
+            "$f'(-1)=9>0$，$f'(1)=-3<0$。在 $x=0$ 处由增转减。",
+            "$f'(1)=-3<0$，$f'(3)=9>0$。在 $x=2$ 处由减转增。",
+          ],
+          repaired_final_answer: result, after_status: 'verified', elapsed_ms: 850,
+        }],
+      },
+      duration_ms: Date.now() - started,
     });
     return;
   }
@@ -6870,7 +6746,10 @@ export async function downloadStaticDemoFile(url: string, fallbackName = '知学
       | import('../types').CourseRecord
       | undefined;
     if (c) {
-      triggerPdfBlobDownload(buildCoursePackagePdfBlob(c), `${c.title || '课程全套讲义'}_大纲与速查表.pdf`);
+      const { downloadCourseArchive } = await import('../components/course/downloadCourseArchive');
+      await downloadCourseArchive(c,buildCoursePackagePdfBlob(c));
+      // The PDF is included in the ZIP together with the course structure.
+      // Legacy direct PDF export removed.
       return;
     }
   }

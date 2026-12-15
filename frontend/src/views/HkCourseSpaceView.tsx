@@ -1,3 +1,4 @@
+import { EbbinghausReviewStrip } from '../components/course/EbbinghausReviewStrip';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, resolveApiUrl, uploadSourceFile } from '../services/api';
@@ -969,6 +970,10 @@ export const HkCourseSpaceView: React.FC<HkCourseSpaceViewProps> = ({
 
       {/* RIGHT MAIN WORKSPACE */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <EbbinghausReviewStrip course={course}
+          onWhiteboard={()=>{const lecture=course.next_lecture?.id||course.last_lecture_id||course.units[0]?.lectures[0]?.id;if(lecture)onOpenWhiteboard(lecture)}}
+          onCalendar={onOpenCalendar}
+          onQuiz={()=>{const lecture=course.units.flatMap(u=>u.lectures).find(l=>l.quiz_items?.length);if(lecture)handleOpenQuiz(lecture);else onOpenCalendar()}}/>
         {/* Upload Expand Drop Card */}
         <div
           onDragOver={(e) => {

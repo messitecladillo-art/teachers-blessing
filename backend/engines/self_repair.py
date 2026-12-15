@@ -4,68 +4,95 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from collections import Counter
 from typing import Any
 
 from core.llm_gateway import call_llm_json
 from engines.math_verifier import extract_plottable_expression, run_symbolic_checks, sample_function_plot
 
 
-async def verify_and_repair_tutor_solution(
-    *,
-    question: str,
-    subject: str,
-    parsed: dict[str, Any],
-    max_retries: int = 2,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Verify calculation checks; if mismatched or structurally incomplete, auto-rewrite via LLM up to max_retries."""
-    current = dict(parsed)
-    checks = current.get("sympy_checks") or []
-    verification = run_symbolic_checks(checks, evidence_checks=current.get("evidence_checks"))
+def _verify(draft):
+    return run_symbolic_checks(draft.get("sympy_checks") or [], draft.get("evidence_checks"))
 
-    repair_rounds = 0
-    for round_idx in range(1, max_retries + 1):
-        needs_structure = not current.get("steps") or not current.get("final_answer")
-        has_mismatch = verification.get("status") == "mismatch"
-        if not needs_structure and not has_mismatch:
+
+def _preserves_checks(before, after):
+    if any(c["type"] != "evidence" for c in before["checks"]) and not any(
+        c["type"] != "evidence" for c in after["checks"]
+    ):
+        return False
+
+    def asserted(result):
+        return Counter(c["type"] for c in result["checks"] if c["asserted"])
+
+    return asserted(before) <= asserted(after)
+
+
+async def _repair(draft, context, *, exam, max_retries):
+    current = dict(draft)
+    verification = _verify(current)
+    history = []
+    accepted = 0
+    key = "answer" if exam else "final_answer"
+
+    def issue(obj):
+        if exam:
+            return _choice_question_needs_repair(obj)
+        return "" if obj.get("steps") and obj.get(key) is not None and str(obj[key]).strip() else "缺少 steps 或 final_answer"
+
+    for n in range(1, max_retries + 1):
+        problem = issue(current)
+        if not problem and verification["status"] != "mismatch":
             break
-
-        failed_details = [
-            f"- {c.get('label', '核验项')}: {c.get('detail', '')}"
-            for c in (verification.get("checks") or [])
-            if not c.get("passed")
-        ]
-        repair_prompt = (
-            f"原问题（{subject}）：\n{question}\n\n"
-            f"上一版草稿中以下核对项未通过或推导结构不完整：\n"
-            + ("\n".join(failed_details) if failed_details else "- 缺少完整的分步推导 steps 或最终结论 final_answer")
-            + "\n\n上一版草稿数据：\n"
-            + json.dumps(current, ensure_ascii=False)[:6000]
-            + "\n\n请根据真实算式检验结果修正推导过程、最终答案与核验项（sympy_checks），并保留原有字段格式输出完整 JSON。"
-        )
+        failures = [c["detail"] for c in verification["checks"] if c["passed"] is False]
+        if problem:
+            failures.append(problem)
+        entry = {"round": n, "initial_final_answer": str(current.get(key, ""))[:300],
+                 "failed_checks": failures, "repaired_final_answer": ""}
+        start = time.monotonic()
         try:
-            repaired, _ = await call_llm_json(
-                system_prompt="你是严格的学科内容校对与修正助手。发现算式不一致或结构缺失时，必须修正错误步骤与结论，只输出完整合法 JSON。",
-                user_prompt=repair_prompt,
-                max_tokens=6000,
-                temperature=0.1,
+            fixed, _ = await call_llm_json(
+                system_prompt=(
+                    "你是学科内容校对助手。以 SymPy 实算结果和完整解集为基准重写推导与结论。"
+                    "严禁通过删除 sympy_checks 或清空 expected、expected_roots、expected_points 逃避核验。"
+                    "保留原字段，只输出完整的单题 JSON。"
+                ),
+                user_prompt=context + "\n错误：" + json.dumps(failures, ensure_ascii=False)
+                            + "\n原稿：" + json.dumps(current, ensure_ascii=False),
+                max_tokens=3200 if exam else 6000, temperature=0.1,
             )
-            if isinstance(repaired, dict) and repaired.get("steps") and repaired.get("final_answer"):
-                current = repaired
-                repair_rounds = round_idx
-                checks = current.get("sympy_checks") or []
-                verification = run_symbolic_checks(checks, evidence_checks=current.get("evidence_checks"))
-                if verification.get("status") != "mismatch":
-                    break
-        except Exception:
-            break
+            if not isinstance(fixed, dict):
+                entry["rejected"] = "返回格式错误"
+                continue
+            entry["repaired_final_answer"] = str(fixed.get(key, ""))[:300]
+            candidate = _verify(fixed)
+            if issue(fixed) or not _preserves_checks(verification, candidate):
+                entry["rejected"] = "结构不完整或删除了核验项"
+                continue
+            current, verification = fixed, candidate
+            accepted += 1
+        except Exception as exc:
+            entry["rejected"] = type(exc).__name__
+        finally:
+            entry["elapsed_ms"] = round((time.monotonic() - start) * 1000)
+            entry["after_status"] = verification["status"]
+            history.append(entry)
 
-    if repair_rounds > 0:
-        verification["auto_repaired"] = True
-        verification["repair_rounds"] = repair_rounds
-        if verification.get("status") == "verified":
-            passed = verification.get("passed", 0)
-            total = verification.get("total", 0)
-            verification["badge"] = f"自动修正后核对通过 ({passed}/{total})"
+    if issue(current) and verification["status"] != "mismatch":
+        verification.update(status="needs_review", verification_tier="needs_review", badge="结构不完整 · 请复核")
+    repaired = accepted > 0 and verification["status"] == "verified"
+    verification.update(repair_history=history, repair_rounds=len(history), auto_repaired=repaired)
+    if repaired:
+        verification["badge"] = f"自动修正后核对通过 ({verification['passed']}/{verification['asserted_total']})"
+    return current, verification, accepted
+
+
+async def verify_and_repair_tutor_solution(
+    *, question: str, subject: str, parsed: dict[str, Any], max_retries: int = 2,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    current, verification, _ = await _repair(
+        parsed, f"原问题（{subject}）：{question}", exam=False, max_retries=max_retries
+    )
     return current, verification
 
 
@@ -80,7 +107,7 @@ def _choice_question_needs_repair(q: dict[str, Any]) -> str:
             return "选择题参考答案缺失或格式不规范，需明确为 A/B/C/D"
     if not str(q.get("stem") or "").strip():
         return "题干为空"
-    if not str(q.get("answer") or "").strip() and not (q.get("parts") or []):
+    if (q.get("answer") is None or not str(q["answer"]).strip()) and not (q.get("parts") or []):
         return "缺少参考答案"
     return ""
 
@@ -96,51 +123,11 @@ async def verify_and_repair_exam(
     repaired_count = 0
 
     for idx, q in enumerate(questions):
-        cur_q = dict(q)
-        for _ in range(max_retries):
-            issue = _choice_question_needs_repair(cur_q)
-            checks = cur_q.get("sympy_checks") or []
-            ver = run_symbolic_checks(checks) if checks else None
-            if not issue and (not ver or ver.get("status") != "mismatch"):
-                break
-
-            fail_notes = [issue] if issue else []
-            if ver and ver.get("status") == "mismatch":
-                for c in ver.get("checks") or []:
-                    if not c.get("passed"):
-                        fail_notes.append(f"{c.get('label')}: {c.get('detail')}")
-
-            prompt = (
-                f"学科：{exam_obj.get('subject', '')} ｜ 学段：{exam_obj.get('grade_level', '')}\n"
-                f"以下第 {idx + 1} 题未通过自动校验，原因：\n"
-                + "\n".join(f"- {n}" for n in fail_notes if n)
-                + f"\n\n原题内容：\n{json.dumps(cur_q, ensure_ascii=False)}\n\n"
-                "请修正题干条件、选项、答案、解析与核验列表，保持单题 JSON 结构完整输出。"
-            )
-            try:
-                fixed, _ = await call_llm_json(
-                    system_prompt="你是严谨的试题质检与修正助手。请直接修正条件漏洞或答案偏差，只输出单个合法题目 JSON 对象。",
-                    user_prompt=prompt,
-                    max_tokens=3200,
-                    temperature=0.1,
-                )
-                if isinstance(fixed, dict) and fixed.get("stem"):
-                    cur_q = fixed
-                    cur_q["auto_repaired"] = True
-                    repaired_count += 1
-            except Exception:
-                break
-
-        checks = cur_q.get("sympy_checks") or []
-        if checks:
-            ver_final = run_symbolic_checks(checks)
-            if cur_q.get("auto_repaired") and ver_final.get("status") == "verified":
-                ver_final["auto_repaired"] = True
-                ver_final["badge"] = f"自动修正后核对通过 ({ver_final.get('passed', 0)}/{ver_final.get('total', 0)})"
-            cur_q["verification"] = ver_final
-        elif not cur_q.get("verification"):
-            cur_q["verification"] = {"status": "needs_review", "badge": "定性题目 · 建议人工核对", "checks": []}
-
+        context = f"学科：{exam_obj.get('subject', '')}，学段：{exam_obj.get('grade_level', '')}，第 {idx+1} 题"
+        cur_q, verification, count = await _repair(q, context, exam=True, max_retries=max_retries)
+        cur_q["verification"] = verification
+        cur_q["auto_repaired"] = verification["auto_repaired"]
+        repaired_count += count
         total_score += int(cur_q.get("score") or 5)
         questions[idx] = cur_q
 

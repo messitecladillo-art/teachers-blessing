@@ -19,7 +19,21 @@ import numpy as np
 from core.config import EXPORTS_DIR
 
 # Configure Chinese-friendly font stack for Matplotlib
-plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+from matplotlib import font_manager
+_candidates = ["PingFang SC", "Hiragino Sans GB", "Heiti TC", "Arial Unicode MS",
+               "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "WenQuanYi Zen Hei"]
+_cjk_path = next((str(p) for p in [
+    Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+    Path("/Library/Fonts/Arial Unicode.ttf"),
+] if p.exists()), None)
+_available = {f.name for f in font_manager.fontManager.ttflist}
+if not any(n in _available for n in _candidates) and _cjk_path:
+    try:
+        font_manager.fontManager.addfont(_cjk_path)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        pass
+_available = {f.name for f in font_manager.fontManager.ttflist}
+plt.rcParams["font.sans-serif"] = next(([n] for n in _candidates if n in _available), ["DejaVu Sans"])
 plt.rcParams["axes.unicode_minus"] = False
 
 # Built-in realistic 48-student senior high math test CSV (with simulated PII fields to demonstrate local redaction)
@@ -268,12 +282,30 @@ def compute_deterministic_analytics(masked_data: dict[str, Any], report_id: str)
             }
         )
 
+    # Reliability uses the sum of item scores, independent of rounded report totals.
+    items = [vals for _, name, vals in numeric_cols if name != total_entry[1]]
+    alpha = None
+    k = len(items)
+    if k >= 2 and n >= 3:
+        variance = statistics.variance(map(sum, zip(*items)))
+        if variance > 0:
+            alpha = round(k / (k - 1) * (1 - sum(map(statistics.variance, items)) / variance), 3)
+    reliability = None if alpha is None else "优秀" if alpha >= 0.8 else "良好" if alpha >= 0.7 else "需扩充题量"
+
+    # Adjusted Fisher-Pearson sample skewness. Constant samples are undefined.
+    skewness = difficulty = None
+    if n >= 3 and (sd := statistics.stdev(total_scores)) > 0:
+        mean = statistics.mean(total_scores)
+        skewness = round(n / ((n - 1) * (n - 2)) * sum(((v - mean) / sd) ** 3 for v in total_scores), 3)
+        difficulty = "偏易" if skewness < -0.5 else "偏难" if skewness > 0.5 else "梯度合理"
+
     # Tiered student cohorts (anonymized aliases only)
-    id_col_idx = 0
+    id_col_idx = next((i for i,h in enumerate(headers) if h == "脱敏学生代号"), -1)
+    aliases = [r[id_col_idx] if id_col_idx >= 0 else f"Stu_{i+1:03d}" for i,r in enumerate(rows)]
     cohorts = {
-        "excellence": [rows[i][id_col_idx] for i in range(n) if total_scores[i] >= excellent_line],
-        "steady": [rows[i][id_col_idx] for i in range(n) if pass_line <= total_scores[i] < excellent_line],
-        "attention_needed": [rows[i][id_col_idx] for i in range(n) if total_scores[i] < pass_line],
+        "excellence": [aliases[i] for i in range(n) if total_scores[i] >= excellent_line],
+        "steady": [aliases[i] for i in range(n) if pass_line <= total_scores[i] < excellent_line],
+        "attention_needed": [aliases[i] for i in range(n) if total_scores[i] < pass_line],
     }
 
     # Generate high-res chart image for DOCX embedding
@@ -282,9 +314,14 @@ def compute_deterministic_analytics(masked_data: dict[str, Any], report_id: str)
 
     return {
         "student_count": n,
+        "spec_version": "analytics_v2",
         "total_column": total_entry[1],
         "full_score": full_total,
         "summary": {
+            "cronbach_alpha": alpha,
+            "reliability_label": reliability,
+            "skewness": skewness,
+            "difficulty_diagnosis": difficulty,
             "mean": mean_val,
             "median": median_val,
             "std": std_val,
@@ -303,6 +340,9 @@ def compute_deterministic_analytics(masked_data: dict[str, Any], report_id: str)
             "attention_count": len(cohorts["attention_needed"]),
             "attention_aliases": cohorts["attention_needed"][:12],
         },
+        "students": [{"alias": aliases[i], "total": total_scores[i],
+                      "item_scores": {name: vals[i] for _,name,vals in numeric_cols if name != total_entry[1]}}
+                     for i in range(n)],
         "chart_path": str(chart_path),
     }
 
@@ -348,6 +388,10 @@ def _render_analytics_chart(
     else:
         ax2.text(0.5, 0.5, "无细分小题数据", ha="center", va="center")
 
+    if _cjk_path:
+        from matplotlib.text import Text
+        for _text in fig.findobj(Text):
+            _text.set_fontproperties(font_manager.FontProperties(fname=_cjk_path, size=_text.get_fontsize()))
     plt.tight_layout(pad=2.0)
     plt.savefig(str(out_path), dpi=180)
     plt.close(fig)

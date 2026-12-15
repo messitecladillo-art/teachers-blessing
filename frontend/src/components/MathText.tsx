@@ -106,16 +106,27 @@ export function normalizeMathTypography(rawTex: string): string {
  * Splits text into math tokens ($$...$$, \[...\], \(...\), and unescaped $...$) and plain text tokens
  * so HTML line breaks, bold rules, and search highlights never corrupt KaTeX inline <svg><path d="..."/></svg> geometry.
  */
-export const MathText: React.FC<MathTextProps> = ({
+const renderCache = new Map<string, string>();
+
+function cacheHtml(key: string, value: string) {
+  if (renderCache.size >= 500) renderCache.delete(renderCache.keys().next().value!);
+  renderCache.set(key, value);
+  return value;
+}
+
+export const MathText = React.memo(function MathText({
   text,
   className = '',
   inline = false,
   highlightQuery = '',
-}) => {
+}: MathTextProps) {
   const html = useMemo(() => {
     if (!text) return '';
     const input = String(text);
     const trimmedQuery = highlightQuery.trim();
+    const key = JSON.stringify([input, inline, trimmedQuery]);
+    const cached = renderCache.get(key);
+    if (cached !== undefined) return cached;
     const highlightRe = trimmedQuery ? new RegExp(escapeRegExp(trimmedQuery), 'gi') : null;
     const tokenRe =
       /((?<!\\)\$\$[\s\S]+?(?<!\\)\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\\)\$(?:\\.|[^\\\n$])+?(?<!\\)\$)/g;
@@ -131,27 +142,39 @@ export const MathText: React.FC<MathTextProps> = ({
       const isDisplay = rawTok.startsWith('$$') || rawTok.startsWith('\\[');
       const isParenOrBracket =
         rawTok.startsWith('$$') || rawTok.startsWith('\\[') || rawTok.startsWith('\\(');
-      const tex = normalizeMathTypography(isParenOrBracket ? rawTok.slice(2, -2) : rawTok.slice(1, -1));
+      const formulaKey = (inline ? 'inline:' : 'block:') + rawTok;
+      const tex = isParenOrBracket ? rawTok.slice(2, -2) : rawTok.slice(1, -1);
+      let punctuation = 0;
       try {
-        const rendered = katex.renderToString(tex, {
-          displayMode: isDisplay && !inline,
-          throwOnError: false,
-        });
+        // Reuse complete formulas when only the trailing streamed text changes.
+        const rendered = renderCache.get(formulaKey) ?? cacheHtml(formulaKey,
+          katex.renderToString(normalizeMathTypography(tex), {
+            displayMode: isDisplay && !inline,
+            throwOnError: false,
+          }));
         out.push(
           isDisplay && !inline
             ? `<div class="katex-block-wrap" style="margin:6px 0;overflow-x:auto;">${rendered}</div>`
-            : rendered
+            : (() => {
+                const next = input[m!.index + rawTok.length] || '';
+                if (/^[，。、；：！？）】》”’,.;:)\]]$/.test(next)) {
+                  punctuation = 1;
+                  return '<span class="math-punctuation" style="white-space:nowrap">' + rendered + escapeHtml(next) + '</span>';
+                }
+                return rendered;
+              })()
         );
       } catch {
         out.push(`<code>${formatPlainSegment(tex, highlightRe)}</code>`);
       }
-      lastIdx = m.index + rawTok.length;
+      lastIdx = m.index + rawTok.length + punctuation;
+      tokenRe.lastIndex = lastIdx;
     }
 
     if (lastIdx < input.length) {
       out.push(formatPlainSegment(input.slice(lastIdx), highlightRe));
     }
-    return out.join('');
+    return cacheHtml(key, out.join(''));
   }, [text, inline, highlightQuery]);
 
   const Tag = inline ? 'span' : 'div';
@@ -162,4 +185,4 @@ export const MathText: React.FC<MathTextProps> = ({
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
-};
+});

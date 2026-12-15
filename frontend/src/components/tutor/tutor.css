@@ -1,0 +1,47 @@
+.learning-row { display:flex; align-items:center; gap:9px; flex-wrap:wrap; min-width:0 }
+.learning-row small { color:var(--ink-muted); font-size:12px }
+.learning-row progress { flex:1; min-width:80px; height:7px; accent-color:var(--role-accent) }
+:is(.socratic-scaffold,.variant-arena,.knowledge-context) { container-type:inline-size; min-width:0; color:var(--ink-primary); font-size:14px; line-height:1.65 }
+:is(.socratic-scaffold,.variant-arena,.knowledge-context) h3 { font-size:17px; margin:0 0 12px }
+.scaffold-level,.variant-task { padding:14px; border:1px solid var(--border-strong); border-radius:16px; background:var(--surface-elevated); margin-bottom:12px; min-width:0 }
+.learning-level { display:inline-grid;place-items:center; width:28px;height:28px;border-radius:9px;background:var(--role-accent-soft);color:var(--role-accent);font-weight:700 }
+.scaffold-level.unlocked { border-color:color-mix(in srgb,var(--role-accent) 30%,var(--border-strong)) }
+.scaffold-level .learning-row small,.variant-task .learning-row small { margin-left:auto }
+.scaffold-lock { display:flex; justify-content:center; align-items:center; gap:12px; min-height:64px; border-radius:12px; margin-top:8px; background:linear-gradient(110deg,var(--role-accent-soft),var(--surface-floating-glass)); backdrop-filter:blur(14px) }
+.scaffold-lock > span { font-size:24px;color:var(--role-accent) }
+.learning-reveal { margin-top:10px }
+.learning-reveal > b { font-size:12px;color:var(--ink-muted) }
+:is(.socratic-scaffold,.variant-arena) .btn { height:auto; white-space:normal; min-height:32px }
+.variant-nav { padding-bottom:12px }
+.variant-nav button,.variant-options button,.knowledge-columns button { font:inherit; text-align:left; border:1px solid var(--border-strong); border-radius:13px; background:var(--surface-elevated); color:var(--ink-primary); padding:8px 12px; cursor:pointer }
+.variant-nav button[aria-pressed=true],.variant-options button[aria-pressed=true] { background:var(--role-accent-soft);border-color:var(--role-accent);color:var(--role-accent) }
+.variant-options { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 }
+.variant-options button { min-width:0; overflow-wrap:anywhere }
+.variant-task > .btn { margin-top:10px }
+.variant-task .callout-verified,.variant-task .callout-warn { margin-top:12px }
+.knowledge-columns { position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px }
+.knowledge-columns > div { position:relative;z-index:1; min-width:0 }
+.knowledge-columns h4 { font-size:12px;color:var(--ink-muted);margin:0 0 8px }
+.knowledge-columns button { display:flex;align-items:center;gap:6px;justify-content:space-between;width:100%;margin-bottom:9px;overflow-wrap:anywhere }
+.knowledge-columns button:hover { border-color:var(--role-accent); box-shadow:var(--elev-1) }
+.knowledge-columns button span:last-child { color:var(--role-accent) }
+.knowledge-columns button.knowledge-core { background:var(--role-accent-soft);border-color:var(--role-accent);font-weight:650 }
+.knowledge-columns button.knowledge-trap { background:var(--danger-soft);border-color:color-mix(in srgb,var(--danger) 30%,transparent) }
+.knowledge-lines { position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--border-strong);stroke-width:2 }
+@container(max-width:650px){
+ .knowledge-columns { grid-template-columns:1fr;gap:10px }
+ .knowledge-lines { display:none }
+ .variant-options { grid-template-columns:1fr }
+}
+@media(prefers-reduced-motion:no-preference){.learning-reveal { animation:learning-reveal 200ms ease-out } }
+@keyframes learning-reveal { from {opacity:0;transform:translateY(4px)} }
+[data-presentation=on] :is(.socratic-scaffold,.variant-arena,.knowledge-context) { font-size:16px }
+:is(.variant-task,.socratic-scaffold,.knowledge-context) .math-text { display:block;min-width:0;max-width:100%;overflow-x:auto;padding-block:2px }
+.variant-task > div { min-width:0;max-width:100% }
+.variant-task .learning-row { overflow-wrap:anywhere }
+@container(max-width:400px){
+ .variant-task { padding:10px }
+ .variant-task .callout-verified,.variant-task .callout-warn { padding:10px;min-width:0 }
+}
+.variant-options button[data-outcome=correct] { border-color:var(--success);background:var(--success-soft);color:var(--success) }
+.variant-options button[data-outcome=wrong] { border-color:var(--danger);background:var(--danger-soft);color:var(--danger) }

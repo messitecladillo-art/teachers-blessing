@@ -234,7 +234,7 @@ async def generate_ppt_stream(req: PptGenerateReq) -> StreamingResponse:
                 )
 
             duration_ms = int((time.time() - t0) * 1000)
-            log_telemetry("ppt", "generate_pptx", duration_ms=duration_ms, verified_ok=True)
+            log_telemetry("ppt", "generate_pptx", duration_ms=duration_ms, verified_ok=bool(compiled["pptx_audit"].get("native_verified")))
             yield sse_event(
                 "result",
                 {
@@ -294,7 +294,7 @@ async def switch_deck_theme(deck_id: str, req: ThemeSwitchReq) -> dict[str, Any]
         file_path=compiled["pptx_path"],
         mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         size_bytes=compiled["size_bytes"],
-        verified_status="verified",
+        verified_status="verified" if compiled["pptx_audit"].get("native_verified") else "needs_review",
         revision_count=edit_count,
         meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
     )
@@ -315,7 +315,7 @@ async def switch_deck_theme(deck_id: str, req: ThemeSwitchReq) -> dict[str, Any]
                 deck_id,
             ),
         )
-    log_telemetry("ppt", "switch_theme", verified_ok=True, human_edited=True)
+    log_telemetry("ppt", "switch_theme", verified_ok=bool(compiled["pptx_audit"].get("native_verified")), human_edited=True)
     return {"ok": True, "theme_id": eff_theme_id, "slides": compiled["slides"], "pptx_audit": compiled["pptx_audit"], "artifact": art}
 
 
@@ -420,7 +420,7 @@ async def edit_slide_inline(deck_id: str, slide_number: int, req: SlideEditReq) 
         file_path=compiled["pptx_path"],
         mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         size_bytes=compiled["size_bytes"],
-        verified_status="verified",
+        verified_status="verified" if compiled["pptx_audit"].get("native_verified") else "needs_review",
         revision_count=edit_count,
         meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
     )
@@ -440,7 +440,7 @@ async def edit_slide_inline(deck_id: str, slide_number: int, req: SlideEditReq) 
                 deck_id,
             ),
         )
-    log_telemetry("ppt", "inline_canvas_edit", verified_ok=True, human_edited=True)
+    log_telemetry("ppt", "inline_canvas_edit", verified_ok=bool(compiled["pptx_audit"].get("native_verified")), human_edited=True)
     return {
         "ok": True,
         "slides": compiled["slides"],
@@ -494,7 +494,7 @@ async def regenerate_single_slide(deck_id: str, slide_number: int, req: SlideReg
         file_path=compiled["pptx_path"],
         mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         size_bytes=compiled["size_bytes"],
-        verified_status="verified",
+        verified_status="verified" if compiled["pptx_audit"].get("native_verified") else "needs_review",
         revision_count=edit_count,
         meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
     )
@@ -514,7 +514,7 @@ async def regenerate_single_slide(deck_id: str, slide_number: int, req: SlideReg
                 deck_id,
             ),
         )
-    log_telemetry("ppt", "regenerate_slide", verified_ok=True, human_edited=True)
+    log_telemetry("ppt", "regenerate_slide", verified_ok=bool(compiled["pptx_audit"].get("native_verified")), human_edited=True)
     return {"ok": True, "slides": compiled["slides"], "pptx_audit": compiled["pptx_audit"], "artifact": art}
 
 
@@ -557,7 +557,7 @@ async def reillustrate_single_slide(deck_id: str, slide_number: int) -> dict[str
         file_path=compiled["pptx_path"],
         mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         size_bytes=compiled["size_bytes"],
-        verified_status="verified",
+        verified_status="verified" if compiled["pptx_audit"].get("native_verified") else "needs_review",
         revision_count=edit_count,
         meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
     )
@@ -578,7 +578,7 @@ async def reillustrate_single_slide(deck_id: str, slide_number: int) -> dict[str
             ),
         )
     new_label = str(compiled["slides"][idx].get("art_label") or "知学艺术配图")
-    log_telemetry("ppt", "reillustrate_slide", verified_ok=True, human_edited=True)
+    log_telemetry("ppt", "reillustrate_slide", verified_ok=bool(compiled["pptx_audit"].get("native_verified")), human_edited=True)
     return {
         "ok": True,
         "slides": compiled["slides"],
@@ -627,7 +627,7 @@ async def update_deck_structure(deck_id: str, req: DeckStructureReq) -> dict[str
         file_path=compiled["pptx_path"],
         mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         size_bytes=compiled["size_bytes"],
-        verified_status="verified",
+        verified_status="verified" if compiled["pptx_audit"].get("native_verified") else "needs_review",
         revision_count=edit_count,
         meta={"deck_id": deck_id, "audit": compiled["pptx_audit"]},
     )
@@ -647,7 +647,7 @@ async def update_deck_structure(deck_id: str, req: DeckStructureReq) -> dict[str
                 deck_id,
             ),
         )
-    log_telemetry("ppt", "structure_edit", verified_ok=True, human_edited=True)
+    log_telemetry("ppt", "structure_edit", verified_ok=bool(compiled["pptx_audit"].get("native_verified")), human_edited=True)
     return {
         "ok": True,
         "slides": compiled["slides"],
@@ -680,7 +680,7 @@ async def narrate_deck(deck_id: str, req: NarrateReq) -> dict[str, Any]:
         file_path=res["audio_path"],
         mime_type=res.get("mime_type", "audio/mpeg"),
         size_bytes=res["size_bytes"],
-        verified_status="verified",
+        verified_status="unverified",
         meta={"deck_id": deck_id, "voice": req.voice, "engine": res.get("engine", "edge-tts")},
     )
     with get_conn() as conn:
@@ -688,7 +688,7 @@ async def narrate_deck(deck_id: str, req: NarrateReq) -> dict[str, Any]:
             "UPDATE ppt_decks SET audio_artifact_id = ?, updated_at = ? WHERE id = ?",
             (art["id"], time.time(), deck_id),
         )
-    log_telemetry("ppt", "tts_narrate", verified_ok=True)
+    log_telemetry("ppt", "tts_narrate", verified_ok=False)
     return {"ok": True, "audio_artifact": art}
 
 
@@ -717,6 +717,6 @@ async def delete_ppt_deck(deck_id: str) -> dict[str, Any]:
         for aid in art_ids:
             conn.execute("DELETE FROM artifacts WHERE id = ?", (aid,))
         unlink_course_companion(conn, "deck_id", deck_id)
-    log_telemetry("ppt", "delete_deck", verified_ok=True, meta={"deck_id": deck_id})
+    log_telemetry("ppt", "delete_deck", verified_ok=False, meta={"deck_id": deck_id})
     return {"ok": True, "deleted_id": deck_id, "deleted_artifacts": list(art_ids)}
 

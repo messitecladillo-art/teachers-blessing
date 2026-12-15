@@ -148,7 +148,7 @@ function setReactRangeValue(input: HTMLInputElement, nextVal: number): void {
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-export const RoadshowDirectorDock: React.FC<RoadshowDirectorDockProps> = ({
+export const LegacyDirector: React.FC<RoadshowDirectorDockProps> = ({
   open,
   onClose,
   courses,

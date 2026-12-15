@@ -1,10 +1,11 @@
+import type { PerspectiveProps } from '../types';
 import React, { useEffect, useState } from 'react';
 import { AgentThread, HkRoute, WeeklyTracker } from '../types';
 import { UI_LABELS } from '../utils/i18n';
 import { useAnimatedPresence } from '../utils/motion';
 import { HkBrandLogo, HkIcon } from './HkAssets';
 
-interface HkSidebarProps {
+interface HkSidebarProps extends PerspectiveProps {
   route: HkRoute;
   activeThreadId?: string | null;
   collapsed: boolean;
@@ -20,7 +21,7 @@ interface HkSidebarProps {
 }
 
 export const HkSidebar: React.FC<HkSidebarProps> = ({
-  route,
+  route, userRole,
   activeThreadId = null,
   collapsed,
   mobileOpen,
@@ -52,22 +53,36 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [mobileOpen, onCloseMobile]);
 
-  const studioItems: { route: HkRoute; icon: 'solve' | 'quiz' | 'whiteboard' | 'lesson' | 'visual' | 'cheatsheet' | 'analytics'; label: string }[] = [
-    { route: 'tool_tutor', icon: 'solve', label: t.toolTutor },
-    { route: 'tool_exam', icon: 'quiz', label: t.toolExam },
-    { route: 'tool_ppt', icon: 'whiteboard', label: t.toolPpt },
-    { route: 'tool_lesson', icon: 'lesson', label: t.toolLesson },
-    { route: 'tool_mindmap', icon: 'visual', label: t.toolMindmap },
-    { route: 'cheatsheet', icon: 'cheatsheet', label: '学科速查表' },
-    { route: 'tool_analytics', icon: 'analytics', label: t.toolAnalytics },
+  const teacher = userRole === 'teacher';
+  const links = {
+    home: ['home', '首页'], courses: ['courses', '我的课程'], marketplace: ['market', '课程集市'],
+    calendar: ['calendar', '学习动态'], kb: ['kb', '个人知识库'], tool_tutor: ['solve', '题目答疑'],
+    tool_exam: ['quiz', '试卷组卷'], tool_ppt: ['whiteboard', '课件制作'], tool_lesson: ['lesson', '教案设计'],
+    tool_mindmap: ['visual', '结构导图'], cheatsheet: ['cheatsheet', '学科速查表'], tool_analytics: ['analytics', '成绩分析'],
+  } as const;
+  const groups: (keyof typeof links)[][] = teacher ? [
+    ['home', 'tool_analytics', 'tool_lesson', 'tool_ppt', 'tool_exam', 'kb'],
+    ['courses', 'marketplace', 'tool_tutor', 'tool_mindmap', 'cheatsheet', 'calendar'],
+  ] : [
+    ['home', 'courses', 'tool_tutor', 'calendar', 'cheatsheet', 'tool_mindmap'],
+    ['marketplace', 'tool_exam', 'kb', 'tool_analytics', 'tool_lesson', 'tool_ppt'],
   ];
+  const renderLink = (key: keyof typeof links, secondary: boolean) => {
+    const [icon, label] = links[key];
+    const active = key === route || (key === 'courses' && (route === 'course_space' || route === 'whiteboard'));
+    return <button key={key} type="button" title={label} aria-current={active ? 'page' : undefined}
+      className={`${secondary ? 'hk-studio-item' : 'hk-nav-item'} ${active ? 'active' : ''}`}
+      onClick={() => handleNav(key)}>
+      <span className="hk-nav-item-left"><HkIcon name={icon} size={secondary ? 16 : 18} /><span>{label}</span></span>
+    </button>;
+  };
 
   const handleNav = (r: HkRoute) => {
     onNavigate(r);
     onCloseMobile();
   };
 
-  const navActive = (targets: HkRoute[]) => targets.includes(route);
+
 
   return (
     <>
@@ -109,110 +124,19 @@ export const HkSidebar: React.FC<HkSidebarProps> = ({
             </button>
           </div>
 
+          <div className="hk-role-stamp">{teacher ? '教师教研工作台' : '学生个性化空间'}</div>
           <nav className="hk-nav-list" aria-label="主导航">
-            <button
-              type="button"
-              title={collapsed ? t.navHome : undefined}
-              className={`hk-nav-item ${navActive(['home']) ? 'active' : ''}`}
-              onClick={() => handleNav('home')}
-            >
-              <span className="hk-nav-item-left">
-                <HkIcon name="home" size={18} />
-                <span>{t.navHome}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              title={collapsed ? t.navCourses : undefined}
-              className={`hk-nav-item ${navActive(['courses', 'course_space', 'whiteboard']) ? 'active' : ''}`}
-              onClick={() => handleNav('courses')}
-            >
-              <span className="hk-nav-item-left">
-                <HkIcon name="courses" size={18} />
-                <span>{t.navCourses}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              title={collapsed ? t.navMarket : undefined}
-              className={`hk-nav-item ${navActive(['marketplace']) ? 'active' : ''}`}
-              onClick={() => handleNav('marketplace')}
-            >
-              <span className="hk-nav-item-left">
-                <HkIcon name="market" size={18} />
-                <span>{t.navMarket}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              title={collapsed ? t.navCalendar : undefined}
-              className={`hk-nav-item ${navActive(['calendar']) ? 'active' : ''}`}
-              onClick={() => handleNav('calendar')}
-            >
-              <span className="hk-nav-item-left">
-                <HkIcon name="calendar" size={18} />
-                <span>{t.navCalendar}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              title={collapsed ? t.navKb : undefined}
-              className={`hk-nav-item ${navActive(['kb']) ? 'active' : ''}`}
-              onClick={() => handleNav('kb')}
-            >
-              <span className="hk-nav-item-left">
-                <HkIcon name="kb" size={18} />
-                <span>{t.navKb}</span>
-              </span>
-            </button>
+            <div className="hk-sidebar-section-label">{teacher ? '核心教研工作流' : '个性化学习空间'}</div>
+            {groups[0].map(key => renderLink(key, false))}
           </nav>
-
           <div className="hk-sidebar-divider" />
-
-          {/* Featured Studio Highlights (always visible by default) */}
-          <div>
-            <div
-              className="hk-sidebar-section-label"
-              role="button"
-              tabIndex={0}
-              aria-expanded={studiosExpanded}
-              onClick={() => setStudiosExpanded((v) => !v)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setStudiosExpanded((v) => !v);
-                }
-              }}
-            >
-              <span>{t.navStudiosTitle}</span>
-              <span className={`hk-chevron-rot ${studiosExpanded ? 'open' : ''}`} style={{ fontSize: 11 }}>
-                ▸
-              </span>
-            </div>
-            <div className={`hk-accordion-wrap ${studiosExpanded ? 'open' : ''}`}>
-              <div className="hk-accordion-inner">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  {studioItems.map((item) => (
-                    <button
-                      key={item.route}
-                      type="button"
-                      title={collapsed ? item.label : undefined}
-                      className={`hk-studio-item ${route === item.route ? 'active' : ''}`}
-                      onClick={() => handleNav(item.route)}
-                    >
-                      <span className="hk-nav-item-left">
-                        <HkIcon name={item.icon} size={17} />
-                        <span>{item.label}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+          <button type="button" className="hk-sidebar-section-label hk-secondary-toggle" aria-expanded={studiosExpanded}
+            onClick={() => setStudiosExpanded(v => !v)}>
+            {teacher ? '课堂与导学工具' : '课程与评测资源'}
+            <span className={`hk-chevron-rot ${studiosExpanded ? 'open' : ''}`}>▸</span>
+          </button>
+          <div className={`hk-accordion-wrap ${studiosExpanded ? 'open' : ''}`} inert={!studiosExpanded}>
+            <nav className="hk-accordion-inner hk-secondary-links">{groups[1].map(key => renderLink(key, true))}</nav>
           </div>
 
           {/* Continue Learning Card */}

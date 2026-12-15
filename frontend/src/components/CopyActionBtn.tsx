@@ -37,18 +37,7 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
     const clean = resolved.trim();
     if (!clean) return;
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(clean);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = clean;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-      }
+      await copyPlainText(clean);
       setCopied(true);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => setCopied(false), 1800);
@@ -90,3 +79,17 @@ export const CopyActionBtn: React.FC<CopyActionBtnProps> = ({
     </button>
   );
 };
+
+export async function copyPlainText(text: string) {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.style.cssText = 'position:fixed;opacity:0';
+  document.body.appendChild(field);
+  try {
+    field.select();
+    if (!document.execCommand('copy')) throw new Error('复制失败');
+  } finally {
+    field.remove();
+  }
+}

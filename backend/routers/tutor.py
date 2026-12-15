@@ -35,9 +35,7 @@ _TUTOR_SYSTEM_PROMPT = """你是一名兼备高校学术深度与全学科新课
 1. 先检查题目/命题条件是否完备，若存在隐含边界、史料立场缺口或适用条件限制，必须在 missing_condition_check 中给出主动边界提醒。
 2. 提供三级渐进式苏格拉底启发提示（hints: [一级直觉破冰问题, 二级核心定理/分析框架锚点, 三级关键反例/迁移突破]），坚持先追问再点拨。
 3. 给出结构化分步推导或论证（steps），每一步必须标明推理依据（theorem_basis）与清晰表述（理科/定量推导规范使用 `$LaTeX$` 公式）。
-4. **双轨核验输出**：
-   - 若涉及数理/生化计算/经管定量公式，必须输出 `sympy_checks` 结构化核验列表（支持 `derivative`, `solve`, `equality`, `integral`, `evaluate`, `extrema`；使用标准 Python/SymPy 语法，`ln` 写作 `log`，乘方用 `**`），由后端 SymPy 符号引擎实算检验；
-   - 若属人文文学、历史史料、哲学伦理、艺术美学或教学法等定性思辨课题，则令 `sympy_checks: []`，同时输出 `evidence_checks: [{"label":"史料/文本/概念边界依据","detail":"具体的原文证据、反例界限或逻辑自洽说明"}]`（2~3条）。
+4. **双轨严谨核验输出**：若涉及数理/生化计算/经管定量公式，必须输出 `sympy_checks` 列表（支持 `derivative`, `solve`, `equality`, `integral`, `evaluate`, `extrema`；Python/SymPy 语法，`ln` 写作 `log`，乘方用 `**`），**且每一条核验必须给出明确的 `expected` / `expected_roots` / `expected_points` 断言**（缺少预期值的项不会被计为核验通过），对含参或有定义域限制的方程可标注 `domain`（如 `"x > 0"`）；若属人文、历史、哲学或纯定性概念课题，则令 `sympy_checks: []`，在 `evidence_checks` 中给出 2~3 条可供教师/学生复核的依据点（后端将诚实标注为“AI 自检要点 · 建议教师复核”）。
 5. 生成知识点串讲图谱（knowledge_graph：prerequisites, core_concept, common_traps, extensions, interdisciplinary_bridges 跨学科关联桥接）。
 6. 生成 3 道梯度变式自测题（variants：基础巩固 / 变式进阶 / 跨学科迁移）。
 
@@ -307,7 +305,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
                 "tutor",
                 "solve",
                 duration_ms=duration_ms,
-                verified_ok=(verification.get("status") != "mismatch"),
+                verified_ok=(verification.get("status") == "verified"),
             )
             yield sse_event(
                 "result",
@@ -463,7 +461,7 @@ async def save_error_book_entry(item: ErrorBookCreate) -> dict[str, Any]:
     except Exception:
         entry["solution"] = {}
 
-    log_telemetry("tutor", "save_error_book", verified_ok=True, meta={"deduplicated": deduplicated})
+    log_telemetry("tutor", "save_error_book", verified_ok=False, meta={"deduplicated": deduplicated})
     record_learning_outcome(
         topic_tag=item.topic_tag,
         subject=item.subject,
@@ -557,7 +555,7 @@ async def tutor_followup_turn(req: TutorFollowupRequest) -> dict[str, Any]:
             "INSERT INTO tutor_followups (id, session_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
             (a_id, sid, answer_clean, now + 0.001),
         )
-    log_telemetry("tutor", "followup", verified_ok=True)
+    log_telemetry("tutor", "followup", verified_ok=False)
     return {
         "ok": True,
         "session_id": sid,
@@ -686,7 +684,7 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
                     now + idx * 0.001,
                 ),
             )
-    log_telemetry("tutor", "create_study_plan", verified_ok=True)
+    log_telemetry("tutor", "create_study_plan", verified_ok=False)
     return {
         "ok": True,
         "plan": {

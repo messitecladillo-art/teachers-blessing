@@ -475,7 +475,7 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
         Math.abs(next.w - old.w) < 0.5 &&
         Math.abs(next.h - old.h) < 0.5 &&
         next.r === old.r
-      if (same) return
+      if (same) { if (!slide && active && !pressed && finger === -1) stop(); return }
       // Glass that appeared under the press is the selection's lens from here on: it settles.
       if (apart) {
         apart = leaving = false
@@ -618,12 +618,16 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
     io.observe(root)
     const ro = new ResizeObserver(() => {
       syncOrientation()
-      if (!active) sync(false)
+      sync(false)
     })
     ro.observe(root)
+    const onFonts = () => sync(false)
+    document.fonts?.addEventListener('loadingdone', onFonts)
+    document.fonts?.ready.then(() => { if (root.isConnected) sync(false) })
     engine.add(view)
 
     return () => {
+      document.fonts?.removeEventListener('loadingdone', onFonts)
       engine.remove(view)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       io.disconnect()
@@ -647,6 +651,8 @@ export function GlassLens({ value, orientation, disabled = false }: GlassLensPro
 
   useEffect(() => {
     syncRef.current?.(true)
+    const settle = window.setTimeout(() => syncRef.current?.(false), 500)
+    return () => window.clearTimeout(settle)
   }, [value])
 
   return (

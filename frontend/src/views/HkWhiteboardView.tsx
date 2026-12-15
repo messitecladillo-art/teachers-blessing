@@ -1,3 +1,5 @@
+import { WhiteboardTimelineBar } from '../components/whiteboard/WhiteboardTimelineBar';
+import { ActionOverflowMenu } from '../components/ActionOverflowMenu';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, resolveApiUrl } from '../services/api';
@@ -55,6 +57,7 @@ const WhiteboardBlockEditorModal = lazy(() =>
 );
 
 interface HkWhiteboardViewProps {
+  liveRequest?: number;
   course: CourseRecord;
   lectureId: string;
   onExit: () => void;
@@ -135,7 +138,7 @@ interface LectureStep {
 }
 
 export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
-  course,
+  course, liveRequest,
   lectureId,
   onExit,
   onCourseUpdated,
@@ -161,11 +164,25 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   const [classroomRole, setClassroomRole] = useState<'self_study' | 'teaching'>(() =>
     course.mode === 'teaching' ? 'teaching' : 'self_study'
   );
+  useEffect(() => {
+    const sync = () => setClassroomRole(document.documentElement.dataset.role === 'teacher' ? 'teaching' : 'self_study');
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {attributes:true, attributeFilter:['data-role']});
+    return () => observer.disconnect();
+  }, []);
   const [drawerTab, setDrawerTab] = useState<'chat' | 'outline'>('chat');
   const [zoomPct, setZoomPct] = useState(100);
   const [pageIdx, setPageIdx] = useState(0);
   const [drawerWidth, setDrawerWidth] = useState(375);
   const [focusMode, setFocusMode] = useState(false);
+  const [labRequest, setLabRequest] = useState(0);
+  useEffect(() => {
+    if (focusMode) setMobileDrawerOpen(false);
+  }, [focusMode]);
+  useEffect(() => {
+    if (boardMode !== 'visual') setLabRequest(0);
+  }, [boardMode]);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [handwritingFont, setHandwritingFont] = useState(true);
   const [showDots, setShowDots] = useState(true);
@@ -192,7 +209,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
 
   // Modals & Highlights
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsHovered, setSettingsHovered] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const { mounted: settingsMounted, phase: settingsPhase } = useAnimatedPresence(settingsOpen);
   const { mounted: exitMounted, phase: exitPhase } = useAnimatedPresence(exitConfirmOpen);
@@ -487,6 +503,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
     canvasScrollRef.current?.scrollTo({ top: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lectureId, stopAudioPlayback]);
+  useEffect(()=>{
+    if(!liveRequest)return;
+    stopAudioPlayback();
+    setBoardMode('visual');
+    setLabRequest(liveRequest);
+    canvasScrollRef.current?.scrollTo(0,0);
+  },[liveRequest]);
+
 
   useEffect(() => {
     const el = wbChatInputRef.current;
@@ -840,15 +864,15 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           }
           return;
         }
+        if (focusMode) {
+          e.preventDefault();
+          setFocusMode(false);
+          return;
+        }
         if (!isTypingTarget) {
           if (annotateMode !== 'off') {
             e.preventDefault();
             setAnnotateMode('off');
-            return;
-          }
-          if (focusMode) {
-            e.preventDefault();
-            setFocusMode(false);
             return;
           }
           if (mobileDrawerOpen) {
@@ -2010,14 +2034,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
   return (
     <div
       ref={shellRef}
-      className="hk-whiteboard-shell"
+      className="hk-whiteboard-shell" data-focus={focusMode}
       style={{ '--wb-drawer-w': `${drawerWidth}px` } as React.CSSProperties}
     >
       {/* LEFT MAIN WHITEBOARD PANE */}
       <div className={`hk-wb-board-pane ${showDots ? 'hk-dot-canvas' : ''}`}>
         {/* Top Floating Controls */}
         <div className="hk-wb-float-top">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {!focusMode && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="hk-pill-control"
@@ -2099,6 +2123,23 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               <span>{isLectureMastered ? '✓ 已掌握' : '○ 标为已掌握'}</span>
             </button>
 
+            <button
+              type="button"
+              className={`seg-switch-btn hk-wb-mobile-drawer-btn${mobileDrawerOpen && !focusMode ? ' active' : ''}`}
+              style={{ fontSize: 12 }}
+              onClick={() => {
+                if (focusMode) {
+                  setFocusMode(false);
+                  setMobileDrawerOpen(true);
+                } else {
+                  setMobileDrawerOpen((v) => !v);
+                }
+              }}
+              data-testid="wb-mobile-drawer-toggle"
+            >
+              <IconChatBubble size={13} /> 互动/大纲
+            </button>
+
             {/* Dual Role Switch */}
             <LiquidSegmentedTabs<'self_study' | 'teaching'>
               ariaLabel="课堂角色模式切换"
@@ -2107,15 +2148,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
               value={classroomRole}
               onChange={setClassroomRole}
               options={[
-                { value: 'self_study', label: '学生听课' },
-                { value: 'teaching', label: '教师授课' },
+                { value: 'self_study', label: '听讲视图' },
+                { value: 'teaching', label: '板书编辑' },
               ]}
             />
-          </div>
-
-          <div className="hk-wb-pill-bar" style={{ flexWrap: 'wrap' }}>
-            {isBoardStage && (
-              <>
+            {isBoardStage && <div className="hk-wb-pill-bar hk-board-zoom">
                 <button
                   type="button"
                   className="hk-collapse-btn"
@@ -2188,14 +2225,14 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                     </button>
                   </>
                 )}
-                <span style={{ width: 1, height: 16, background: 'var(--border-strong)' }} />
-              </>
-            )}
-
+            </div>}
+          </div>}
+          <div className="hk-stage-toolbar hk-board-toolbar">
+            <div className="hk-stage-scroll">
             <div
               role="tablist"
               aria-label="白板工作模式"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexWrap: 'nowrap' }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
                 e.preventDefault();
@@ -2238,7 +2275,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 onClick={() => setBoardMode('split')}
                 data-testid="wb-mode-split"
               >
-                板书+画图
+                分屏
               </button>
               <button
                 type="button"
@@ -2250,7 +2287,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 style={{ padding: '4px 9px', fontSize: 12 }}
                 onClick={() => setBoardMode('visual')}
               >
-                函数画板
+                动态可视化
               </button>
               <button
                 type="button"
@@ -2262,7 +2299,7 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 style={{ padding: '4px 9px', fontSize: 12 }}
                 onClick={() => setBoardMode('mindmap')}
               >
-                结构导图
+                导图
               </button>
               <button
                 type="button"
@@ -2275,121 +2312,58 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 onClick={() => setBoardMode('quiz')}
                 data-testid="wb-mode-quiz"
               >
-                随堂检验 ({quizCount})
+                随堂测 ({quizCount})
               </button>
             </div>
-            <button
-              type="button"
-              className="seg-switch-btn"
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              onClick={onOpenCheatsheet}
-            >
-              速查表
-            </button>
-
-            {isBoardStage && (
-              <>
-                <span style={{ width: 1, height: 16, background: 'var(--border-strong)' }} />
-                <button
-                  type="button"
-                  className="seg-switch-btn"
-                  style={{ padding: '4px 9px', fontSize: 12, color: 'var(--accent)' }}
-                  onClick={() => setBoardEditorState({ open: true, mode: 'add_block', initialBlock: null })}
-                  data-testid="wb-add-block-btn"
-                >
-                  + 记板书
-                </button>
-                {classroomRole === 'teaching' && (
-                  <button
-                    type="button"
-                    className="seg-switch-btn"
-                    style={{ padding: '4px 9px', fontSize: 12 }}
-                    onClick={() => setBoardEditorState({ open: true, mode: 'add_page', initialBlock: null })}
-                  >
-                    + 新建页
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`seg-switch-btn ${annotateMode !== 'off' ? 'active' : ''}`}
-                  style={{ padding: '4px 9px', fontSize: 12 }}
-                  onClick={() => setAnnotateMode((v) => (v === 'off' ? 'draw' : 'off'))}
-                  data-testid="wb-annotate-toggle"
-                >
-                  <IconEditPen size={12} /> 批注
-                </button>
-                <button
-                  type="button"
-                  className="seg-switch-btn"
-                  style={{ padding: '4px 9px', fontSize: 12 }}
-                  title="导出本讲板书 PDF 讲义"
-                  onClick={handleExportBoardPdf}
-                  data-testid="wb-export-pdf-btn"
-                >
-                  导出 PDF
-                </button>
-              </>
-            )}
-
-            {focusMode && (
-              <button
-                type="button"
-                className="seg-switch-btn active"
-                style={{ padding: '4px 9px', fontSize: 12 }}
-                onClick={() => setFocusMode(false)}
-                data-testid="wb-exit-focus-top"
-              >
-                展开互动栏
+            </div>
+            <div className="hk-wb-pill-bar hk-board-tools">
+              <button type="button" className="seg-switch-btn" title={lecturePlaying ? '暂停讲课' : '开始讲课'}
+                aria-label={lecturePlaying ? '暂停讲课' : '开始讲课'} disabled={!lectureSteps.length}
+                onClick={handleToggleLecturePlay}>
+                {lecturePlaying ? <IconStopSquare size={14} /> : <IconSpeakerPlay size={15} />}
+                <span>{lecturePlaying ? '暂停' : '播放'}</span>
               </button>
-            )}
-
-            <button
-              type="button"
-              className={`seg-switch-btn hk-wb-mobile-drawer-btn${mobileDrawerOpen && !focusMode ? ' active' : ''}`}
-              style={{ fontSize: 12 }}
-              onClick={() => {
-                if (focusMode) {
-                  setFocusMode(false);
-                  setMobileDrawerOpen(true);
-                } else {
-                  setMobileDrawerOpen((v) => !v);
-                }
-              }}
-              data-testid="wb-mobile-drawer-toggle"
-            >
-              <IconChatBubble size={13} /> 互动/大纲
-            </button>
-
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                className="hk-collapse-btn"
-                aria-label="白板设置"
-                onMouseEnter={() => setSettingsHovered(true)}
-                onMouseLeave={() => setSettingsHovered(false)}
-                onClick={() => setSettingsOpen((v) => !v)}
-              >
-                <IconGatewaySliders size={15} />
+              {isBoardStage && <button type="button" className={`seg-switch-btn ${annotateMode !== 'off' ? 'active' : ''}`}
+                title="画笔批注" aria-label="画笔批注" aria-pressed={annotateMode !== 'off'}
+                onClick={() => setAnnotateMode(v => v === 'off' ? 'draw' : 'off')} data-testid="wb-annotate-toggle">
+                <IconEditPen size={14} /><span>画笔</span>
+              </button>}
+            </div>
+            <div className="hk-stage-actions">
+              <button type="button" className="hk-pill-control hk-focus-button" aria-pressed={focusMode}
+                aria-label={focusMode ? "退出专注" : "专注全屏"} title="专注全屏 (F)" onClick={() => setFocusMode(v => !v)}>
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
+                  <path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5" />
+                </svg>
+                <span>{focusMode ? '退出专注 (Esc)' : '专注全屏'}</span>
               </button>
-              {settingsHovered && !settingsOpen && (
-                <div
-                  className="hk-dark-tooltip"
-                  style={{ left: 'auto', right: 0, top: 'calc(100% + 8px)', width: 256 }}
-                >
-                  设置：字体/语音/语速/快捷键 (空格/←/→/A/L/F/Esc)
-                </div>
-              )}
+              <ActionOverflowMenu label="更多" groups={[
+                { title: '课堂工具', items: [
+                  { id: 'wb-cheatsheet', label: '学科速查表', onClick: onOpenCheatsheet },
+                  ...(isBoardStage ? [
+                    { id: 'wb-add-block-btn', label: '记板书', icon: <IconEditPen size={15} />,
+                      onClick: () => setBoardEditorState({ open: true, mode: 'add_block', initialBlock: null }) },
+                    ...(classroomRole === 'teaching' ? [{ id: 'wb-add-page', label: '新建页',
+                      onClick: () => setBoardEditorState({ open: true, mode: 'add_page', initialBlock: null }) }] : []),
+                    { id: 'wb-export', label: '导出板书 PDF', onClick: handleExportBoardPdf },
+                  ] : []),
+                ] },
+                { title: '显示', items: [
+                  { id: 'wb-grid', label: showDots ? '隐藏点阵网格' : '显示点阵网格', onClick: () => setShowDots(v => !v) },
+                  { id: 'wb-settings', label: '白板设置', onClick: () => setSettingsOpen(true) },
+                ] },
+              ]} />
             </div>
           </div>
         </div>
 
-        {/* Floating Highlighter & Laser Sub-bar (never shifts board layout) */}
+        {/* Highlighter and laser controls below the wrapping toolbar */}
         {isBoardStage && annotateMode !== 'off' && (
           <div
             style={{
-              position: 'absolute',
-              top: 56,
-              right: 16,
+              alignSelf: 'flex-end',
+              margin: '0 12px 6px',
+              maxWidth: 'calc(100% - 24px)',
               zIndex: 18,
               background: 'var(--bg-paper)',
               border: '1px solid var(--border-strong)',
@@ -2621,9 +2595,11 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
           )}
 
           {boardMode === 'visual' && (
-            <div style={{ maxWidth: 820, margin: '0 auto' }}>
+            <div style={{ maxWidth: 1180, margin: '0 auto' }}>
               <Suspense fallback={<div style={{ padding: 24, color: 'var(--ink-muted)' }}>正在加载函数画板…</div>}>
                 <FunctionPlotCard
+                  initialMode={labRequest ? 'parametric' : undefined}
+                  modeRequest={labRequest}
                   initialExpr={resolvedPlotExpr}
                   activePreset={activePlotPreset}
                   subject={course.subject}
@@ -2697,9 +2673,18 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
         </div>
 
         {/* Bottom Flex Footer Tray (Subtitle Bar + Lecture Player Dock) */}
-        {isBoardStage && lectureSteps.length > 0 && (
-          <div className="hk-wb-footer-tray">
-            {showCaptions && currentStep && (
+        {lectureSteps.length > 0 && (
+          <WhiteboardTimelineBar steps={lectureSteps} current={safeActiveStepIdx}
+            onJump={idx => lecturePlaying ? playStep(idx, true) : jumpToStepSilently(idx)}
+            onLab={() => {
+              stopAudioPlayback();
+              setBoardMode('visual');
+              setLabRequest(n => n + 1);
+              canvasScrollRef.current?.scrollTo(0, 0);
+            }}
+            onQuiz={() => { stopAudioPlayback(); setBoardMode('quiz'); canvasScrollRef.current?.scrollTo(0, 0); }}>
+          {isBoardStage && <div className="hk-wb-footer-tray">
+            {showCaptions && lecturePlaying && currentStep && (
               <div className="hk-wb-caption-bar" data-testid="wb-caption-bar">
                 {lectureCompletedBar ? (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -2769,63 +2754,6 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 )}
               </button>
 
-              <button
-                type="button"
-                className="hk-collapse-btn"
-                style={{ width: 26, height: 26 }}
-                disabled={safeActiveStepIdx <= 0}
-                title="上一步 (←)"
-                aria-label="上一步讲解"
-                onClick={() => handleStepDelta(-1)}
-                data-testid="wb-prev-step-btn"
-              >
-                ⏮
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0 3px' }}>
-                {lectureSteps.map((st) => {
-                  const isCur = st.stepIndex === safeActiveStepIdx;
-                  return (
-                    <button
-                      key={st.block.id}
-                      type="button"
-                      className="mono-num"
-                      title={`${st.stepIndex + 1}. ${st.block.heading}`}
-                      onClick={() => (lecturePlaying ? playStep(st.stepIndex, true) : jumpToStepSilently(st.stepIndex))}
-                      style={{
-                        width: 18,
-                        height: 18,
-                        borderRadius: 999,
-                        border: 'none',
-                        background: isCur ? 'var(--accent)' : st.stepIndex < safeActiveStepIdx ? 'var(--accent-soft)' : 'var(--bg-muted)',
-                        color: isCur ? '#ffffff' : st.stepIndex < safeActiveStepIdx ? 'var(--accent)' : 'var(--ink-secondary)',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        transform: isCur ? 'scale(1.18)' : 'scale(1)',
-                        transition: 'transform 180ms var(--ease-spring), background-color 150ms var(--ease-out-expo), color 150ms var(--ease-out-expo)',
-                        padding: 0,
-                      }}
-                    >
-                      {st.stepIndex + 1}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                className="hk-collapse-btn"
-                style={{ width: 26, height: 26 }}
-                disabled={safeActiveStepIdx >= lectureSteps.length - 1}
-                title="下一步 (→)"
-                aria-label="下一步讲解"
-                onClick={() => handleStepDelta(1)}
-                data-testid="wb-next-step-btn"
-              >
-                ⏭
-              </button>
-
               <span style={{ width: 1, height: 16, background: 'var(--border-hairline)' }} />
 
               <button
@@ -2878,7 +2806,8 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                 {focusMode ? '还原' : '沉浸'}
               </button>
             </div>
-          </div>
+          </div>}
+          </WhiteboardTimelineBar>
         )}
       </div>
 
@@ -3608,9 +3537,10 @@ export const HkWhiteboardView: React.FC<HkWhiteboardViewProps> = ({
                       resize: 'none',
                       fontSize: 13.5,
                       lineHeight: 1.45,
-                      maxHeight: 92,
+                      minHeight: 54,
+                      maxHeight: 120,
                       overflowY: 'auto',
-                      padding: '4px 0',
+                      padding: '8px 2px',
                       fontFamily: 'inherit',
                       background: 'transparent',
                       color: 'var(--ink-primary)',

@@ -1,3 +1,5 @@
+import { downloadLessonWord } from '../components/lesson/lessonWord';
+import { LessonTimelineDeck } from '../components/lesson/LessonTimelineDeck';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postSseStream, resolveApiUrl, triggerArtifactDownload, uploadSourceFile } from '../services/api';
@@ -28,6 +30,7 @@ import {
 } from '../components/EduIcons';
 
 interface LessonWorkspaceProps {
+  onTeachLive?: () => void;
   transferPayload: TeachingTransferPayload | null;
   onConsumeTransfer: () => void;
   externalLessonId?: string | null;
@@ -91,6 +94,7 @@ const LESSON_PRESETS = [
 ];
 
 export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
+  onTeachLive,
   transferPayload,
   onConsumeTransfer,
   externalLessonId,
@@ -1011,6 +1015,14 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                       <IconDownloadBox size={13} /> 导出教案 PDF
                     </a>
                   )}
+                  {onTeachLive && <button type="button" className="btn btn-surface btn-sm" data-testid="teach-live"
+                      onClick={async()=>{if(!isDirty || await handleSaveEdits())onTeachLive()}}>一键进入互动白板开讲 →</button>}
+                    <button type="button" className="btn btn-surface btn-sm" disabled={saving}
+                    data-testid="btn-download-lesson-word" onClick={async()=>{
+                      if(isDirty && !await handleSaveEdits())return;
+                      if(isStaticDemoMode())downloadLessonWord(draft);
+                      else await triggerArtifactDownload(exportDownloadUrl,draft.title+'.docx');
+                    }}>导出 Word 教案</button>
                   <button
                     type="button"
                     className="btn btn-surface btn-sm"
@@ -1193,31 +1205,7 @@ export const LessonWorkspace: React.FC<LessonWorkspaceProps> = ({
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRewriteTarget(null)}>取消</button>
                       </div>
                     )}
-                    <div className="hk-table-scroll">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th style={{ width: '25%' }}>环节与时长</th>
-                            <th style={{ width: '27%' }}>教师主导活动</th>
-                            <th style={{ width: '24%' }}>学生探究响应</th>
-                            <th style={{ width: '24%' }}>设计意图</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(draft.teaching_steps || []).map((st, idx) => (
-                            <tr key={idx}>
-                              <td style={{ fontWeight: 700 }}>
-                                <div><MathText inline text={st.phase} /></div>
-                                <div className="mono-num" style={{ fontSize: 11.5, color: 'var(--accent)', marginTop: 2 }}>{st.duration}</div>
-                              </td>
-                              <td><MathText text={st.teacher_activity} /></td>
-                              <td><MathText text={st.student_activity} /></td>
-                              <td><MathText text={st.design_intent} /></td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    <LessonTimelineDeck lesson={draft}/>
                   </section>
 
                   {/* Section 4: Authentic Dual-Column Pine Chalkboard */}

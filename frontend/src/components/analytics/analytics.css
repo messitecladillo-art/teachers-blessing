@@ -1,0 +1,46 @@
+.an-card { min-width:0;border:1px solid var(--border-strong);border-radius:17px;background:var(--surface-elevated);padding:16px;color:var(--ink-primary);container-type:inline-size }
+.an-card h3 { margin:0 0 5px;font-size:16px }
+.an-card small { color:var(--ink-muted);font-size:12px }
+.an-chart { position:relative;min-width:0 }
+.an-chart svg { display:block;width:100%;height:auto;overflow:visible }
+.an-card svg text { fill:var(--ink-secondary);font:12px system-ui }
+.an-grid { stroke:var(--border-strong);stroke-dasharray:4 4 }
+.an-chart g[role=button] { cursor:pointer;outline:none }
+.an-chart g[role=button]:focus-visible circle,.an-chart g[role=button]:focus-visible rect { stroke:var(--ink-primary);stroke-width:3 }
+.an-tooltip { position:absolute;left:12px;top:35px;max-width:calc(100% - 24px);background:var(--surface-floating-glass);backdrop-filter:blur(16px);padding:10px 13px;border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--elev-2);font-size:13px;pointer-events:none;z-index:2 }
+.an-card svg text.an-bubble-label { fill:var(--bg-paper);font-size:10px;font-weight:700 }
+.an-psychometric { display:grid;grid-template-columns:1fr 1fr;gap:24px }
+.an-psychometric > div { min-width:0 }
+.an-psychometric svg { width:100%;max-height:170px }
+.an-card svg text.an-gauge-value { fill:var(--ink-primary);font-size:28px;font-weight:800;paint-order:stroke;stroke:var(--surface-elevated);stroke-width:8px }
+.an-psychometric p { font-size:13px;color:var(--ink-secondary) }
+.an-student-chip { cursor:pointer;border:1px solid var(--border-strong) }
+.an-drawer { margin:0 0 0 auto;inset:0;position:fixed;width:min(620px,100vw);max-width:100%;height:100dvh;max-height:100dvh;padding:22px;border:1px solid var(--border-strong);background:var(--surface-floating-glass);color:var(--ink-primary);backdrop-filter:blur(20px);overflow:auto;box-sizing:border-box }
+.an-drawer::backdrop { background:#15233866;backdrop-filter:blur(4px) }
+.an-drawer header { display:flex;align-items:center;justify-content:space-between;gap:8px }
+.an-drawer h2 { font-size:19px;margin:0 }
+.an-student-summary { display:flex;gap:10px;flex-wrap:wrap;padding:16px 0 }
+.an-student-summary b { font-size:24px;color:var(--role-accent) }
+.an-student-summary span { padding:5px 9px;background:var(--role-accent-soft);border-radius:12px }
+.an-student-item { padding:12px 0;border-bottom:1px solid var(--border-strong) }
+.an-student-item > div:not(.math-text) { display:flex;align-items:center;gap:10px;font-size:13px;margin-top:7px }
+.an-student-item span { min-width:92px }
+.an-student-item progress { flex:1;width:100%;height:9px;accent-color:var(--role-accent) }
+.an-student-item progress.an-class-average { opacity:.5 }
+.an-actions { display:flex;gap:10px;flex-wrap:wrap;margin-top:20px }
+.an-actions button { white-space:normal;height:auto }
+@container(max-width:500px){ .an-psychometric { grid-template-columns:1fr } }
+@media(max-width:680px){.an-psychometric{grid-template-columns:1fr}.an-drawer{padding:15px}}
+[data-presentation=on] .an-card svg text { font-size:14px }
+.an-top-grid { display:grid;grid-template-columns:1.25fr 1fr;gap:14px;min-width:0 }
+.an-top-grid .an-psychometric { grid-template-columns:1fr;gap:8px }
+.an-top-grid .an-psychometric svg { max-height:140px }
+.an-top-grid .an-psychometric p { margin:4px 0 }
+.an-top-grid .an-psychometric > div:last-child svg { max-height:64px }
+@media(max-width:1000px){.an-top-grid {grid-template-columns:1fr}}
+.an-bubble-offset { paint-order:stroke;stroke:var(--role-accent);stroke-width:5px;stroke-linejoin:round }
+.an-drawer { display:flex;flex-direction:column;overflow:hidden;padding:0 }
+.an-student-scroll { flex:1;min-height:0;overflow:auto;padding:22px }
+.an-drawer > .an-actions { flex:none;position:sticky;bottom:0;padding:13px 20px;margin:0;background:var(--surface-floating-glass);border-top:1px solid var(--border-strong);box-shadow:0 -4px 15px #0000000c }
+.an-drawer > .an-actions button { flex:1 1 200px }
+@media(max-width:680px){.an-student-scroll{padding:15px}.an-drawer>.an-actions{padding:10px}}

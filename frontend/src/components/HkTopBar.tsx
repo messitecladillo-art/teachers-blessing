@@ -1,3 +1,4 @@
+import type { PerspectiveProps } from '../types';
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { apiJson } from '../services/api';
@@ -21,7 +22,7 @@ import {
 import { LiquidSegmentedTabs } from './LiquidSegmentedTabs';
 import { sweepFrom, sweepPage } from './liquid-glass/glass-sweep';
 
-interface HkTopBarProps {
+interface HkTopBarProps extends PerspectiveProps {
   route: HkRoute;
   homeTab: HomeTab;
   sidebarCollapsed: boolean;
@@ -63,7 +64,7 @@ const TOPBAR_ROUTE_TITLES: Partial<Record<HkRoute, string>> = {
 };
 
 export const HkTopBar: React.FC<HkTopBarProps> = ({
-  route,
+  route, userRole, onChangeRole, presentationMode, onTogglePresentationMode,
   homeTab,
   sidebarCollapsed,
   llmStatus,
@@ -286,6 +287,13 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           </button>
         )}
 
+        <LiquidSegmentedTabs<PerspectiveProps['userRole']> className="hk-role-picker" size="sm"
+          value={userRole} onChange={onChangeRole} ariaLabel="工作台视角" options={[
+            { value: 'teacher', title: '教师教研', label: <span className="hk-role-label">教师教研</span>,
+              icon: <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4h13v12h-7M12 11l5-4M3 21v-4a4 4 0 0 1 8 0v4"/><circle cx="7" cy="9" r="2.5"/></svg> },
+            { value: 'student', title: '学生学习', label: <span className="hk-role-label">学生学习</span>,
+              icon: <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5zM6 11v5q6 5 12 0v-5M22 9v7"/></svg> },
+          ]} />
         {onToggleRoadshow && (
           <button
             type="button"
@@ -402,7 +410,7 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
         {artifactCount > 0 && (
           <button
             type="button"
-            className="hk-pill-control hk-hide-mobile hk-view-enter"
+            className="hk-pill-control hk-hide-mobile hk-view-enter hk-vault-trigger" title="教学资产库"
             onClick={onOpenVault}
           >
             <IconVaultBox size={14} color="var(--ink-muted)" />
@@ -413,6 +421,10 @@ export const HkTopBar: React.FC<HkTopBarProps> = ({
           </button>
         )}
 
+        <button type="button" className="hk-icon-square-btn hk-projector" title="投影大屏高对比度模式"
+          aria-label="投影大屏高对比度模式" aria-pressed={presentationMode} onClick={onTogglePresentationMode}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/></svg>
+        </button>
         <button
           ref={themeBtnRef}
           type="button"

@@ -1,0 +1,33 @@
+.ppt-filmstrip { display:flex;flex-direction:column;gap:10px;overflow:auto;max-height:70vh;padding:4px;min-width:0 }
+.ppt-film { background:var(--surface-elevated);border:1px solid var(--border-strong);border-radius:13px;padding:8px;color:var(--ink-secondary);cursor:pointer;text-align:left;flex:none;min-width:0 }
+.ppt-film[aria-current] { border:2px solid var(--role-accent);background:var(--role-accent-soft);box-shadow:var(--elev-1) }
+.ppt-film-meta { display:flex;justify-content:space-between;gap:6px;font-size:12px;margin-bottom:5px }
+.ppt-film-meta b { color:var(--role-accent) }
+.ppt-film-image { aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:white;pointer-events:none }
+.ppt-film-image svg { width:100%;height:100%;display:block }
+.ppt-film > .math-text { font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:5px;max-width:100% }
+.ppt-duration { --ppt-tone0:var(--accent);--ppt-tone1:var(--teal);--ppt-tone2:var(--warn);--ppt-tone3:var(--role-accent);padding:12px 15px;border:1px solid var(--border-strong);border-radius:15px;background:var(--surface-floating-glass);color:var(--ink-primary);margin:12px 0 }
+.ppt-duration > div:first-child { display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:13px }
+.ppt-duration small { color:var(--ink-muted) }
+.ppt-duration-track { display:flex;gap:3px;margin-top:9px }
+.ppt-duration-track button { border:0;border-radius:5px;padding:2px;min-width:14px;color:white;font-size:11px;cursor:pointer }
+.ppt-cinema { position:fixed;inset:0;margin:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;border:0;padding:18px;display:flex;flex-direction:column;gap:12px;background:#090f1c;color:#f1f5f9;overflow:hidden }
+.ppt-cinema::backdrop { background:#090f1c }
+.ppt-cinema header { display:flex;align-items:center;justify-content:space-between;gap:12px }
+.ppt-cinema-slide { flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden }
+.ppt-cinema-slide svg { max-width:100%;max-height:100%;width:auto;height:auto;aspect-ratio:16/9;background:white;display:block }
+.ppt-cinema footer { display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 16px;border-radius:18px;background:#ffffff12;backdrop-filter:blur(18px);flex:none;align-self:center }
+.ppt-prompter { max-height:23vh;overflow:auto;flex:none;padding:12px 20px;border:1px solid #ffffff30;border-radius:15px;background:#ffffff10 }
+.ppt-prompter .math-text { color:#e2e8f0 }
+.ppt-cinema .btn { color:#f1f5f9;background:#ffffff15;border-color:#ffffff30;white-space:normal;height:auto }
+@media(max-width:1080px){.ppt-filmstrip{flex-direction:row;max-height:none}.ppt-film{width:140px}}
+@media(max-width:680px){.ppt-cinema{padding:10px}.ppt-cinema header{font-size:12px}.ppt-cinema footer{gap:6px;padding:8px}.ppt-cinema footer .btn{font-size:12px;padding:5px}.ppt-prompter{font-size:13px}.ppt-film{width:125px}}
+.ppt-cinema footer .btn[aria-pressed=true] { background:#36537f;color:#fff;border-color:#81a5db }
+.pane-stage:has(.ppt-filmstrip) .stage-inner { min-width:0;max-width:100% }
+.ppt-stage-layout > * { min-width:0 }
+@media(max-width:680px){
+ .pane-stage:has(.ppt-filmstrip) .hk-liquid-tabs { max-width:100%;flex-wrap:wrap;border-radius:15px }
+ .pane-stage:has(.ppt-filmstrip) .paper-folio { min-width:0;padding:12px !important }
+ .pane-stage:has(.ppt-filmstrip) .folio-strip { max-width:100%;box-sizing:border-box }
+ .pane-stage:has(.ppt-filmstrip) .slide-stage-frame { min-width:0 }
+}

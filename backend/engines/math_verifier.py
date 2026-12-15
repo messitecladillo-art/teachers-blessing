@@ -101,6 +101,48 @@ def safe_parse(expr_str: str) -> sp.Expr:
     return parse_expr(cleaned, local_dict=_SAFE_LOCALS, transformations=_TRANSFORMS, evaluate=True)
 
 
+def _real_points(expr, var, domain):
+    region = sp.S.Reals
+    if domain and str(domain).strip() not in {"R", "ℝ", "实数"}:
+        condition = safe_parse(str(domain))
+        if condition.free_symbols != {var}:
+            raise ValueError("定义域变量不匹配")
+        region = sp.solve_univariate_inequality(condition, var, relational=False)
+    points = sp.solveset(expr, var, domain=region)
+    if points is sp.S.EmptySet:
+        return []
+    if not isinstance(points, sp.FiniteSet):
+        raise ValueError(f"未能确定有限实数解集 {points}")
+    return list(points)
+
+
+def _same_points(actual, expected):
+    def contains_all(a, b):
+        return all(any(sp.simplify(x - y) == 0 for y in b) for x in a)
+    return contains_all(actual, expected) and contains_all(expected, actual)
+
+
+def _spot_check(diff):
+    symbols = sorted(diff.free_symbols, key=str)
+    if not symbols:
+        return False
+    samples = (1.2345, 2.3456, 3.4567, 0.7891)
+    valid = 0
+    for i in range(len(samples)):
+        # Keep variables distinct so x == y cannot pass on the diagonal.
+        values = {v: samples[(i + j) % 4] + j // 4 for j, v in enumerate(symbols)}
+        try:
+            value = diff.subs(values).evalf()
+            if value.is_real is not True or value.is_finite is not True:
+                continue
+            if abs(float(value)) >= 1e-9:
+                return False
+            valid += 1
+        except (ValueError, TypeError, ArithmeticError):
+            continue
+    return valid >= 2
+
+
 def run_symbolic_checks(
     check_specs: list[dict[str, Any]],
     evidence_checks: list[dict[str, Any]] | None = None,
@@ -109,6 +151,7 @@ def run_symbolic_checks(
     results: list[dict[str, Any]] = []
     passed_count = 0
     failed_count = 0
+    parse_error = False
 
     valid_specs = [c for c in (check_specs if isinstance(check_specs, list) else []) if isinstance(c, dict)]
     valid_evidence = [c for c in (evidence_checks if isinstance(evidence_checks, list) else []) if isinstance(c, dict)]
@@ -116,10 +159,12 @@ def run_symbolic_checks(
     for idx, spec in enumerate(valid_specs, start=1):
         ctype = str(spec.get("type", "evaluate")).strip().lower()
         label = str(spec.get("label") or f"核验项 #{idx}")
+        ok = None
+        expected_str = "" if spec.get("expected") is None else str(spec["expected"]).strip()
         try:
             if ctype == "equality":
-                lhs_raw = str(spec.get("lhs") or "").strip()
-                rhs_raw = str(spec.get("rhs") or spec.get("expected") or "").strip()
+                lhs_raw = str(spec.get("lhs", "")).strip()
+                rhs_raw = str(spec.get("rhs", expected_str)).strip()
                 if not lhs_raw:
                     raw_eq = str(spec.get("expr") or spec.get("equation") or "").strip()
                     if "=" in raw_eq and "==" not in raw_eq:
@@ -129,51 +174,41 @@ def run_symbolic_checks(
                 lhs = safe_parse(lhs_raw)
                 rhs = safe_parse(rhs_raw)
                 diff_expr = sp.simplify(lhs - rhs)
-                ok = diff_expr == 0
-                if not ok:
-                    try:
-                        # Numeric spot test if symbolic trig/log didn't simplify directly
-                        free = list(diff_expr.free_symbols)
-                        if free:
-                            val = complex(diff_expr.subs({s: 1.2345 for s in free}).evalf())
-                            ok = abs(val) < 1e-9
-                    except Exception:
-                        pass
+                ok = diff_expr == 0 or _spot_check(diff_expr)
                 detail = f"{lhs} == {rhs} -> 差值化简={diff_expr}"
 
             elif ctype == "derivative":
                 expr = safe_parse(str(spec.get("expr", "")))
                 var = _SAFE_LOCALS.get(str(spec.get("var", "x")), sp.Symbol("x", real=True))
                 computed = sp.simplify(sp.diff(expr, var))
-                expected_str = str(spec.get("expected", "")).strip()
                 if expected_str:
                     expected = safe_parse(expected_str)
                     ok = sp.simplify(computed - expected) == 0
                     detail = f"d/d{var}({expr}) = {computed} (预期 {expected})"
                 else:
-                    ok = True
-                    detail = f"d/d{var}({expr}) = {computed}"
+                    detail = f"仅符号计算（未提供预期断言）：{computed}"
 
             elif ctype == "integral":
                 expr = safe_parse(str(spec.get("expr", "")))
                 var = _SAFE_LOCALS.get(str(spec.get("var", "x")), sp.Symbol("x", real=True))
                 lower = spec.get("lower")
                 upper = spec.get("upper")
-                if lower is not None and upper is not None and str(lower) != "" and str(upper) != "":
+                bounded = [v is not None and bool(str(v).strip()) for v in (lower, upper)]
+                if any(bounded) and not all(bounded):
+                    raise ValueError("定积分缺少上限或下限")
+                if all(bounded):
                     computed = sp.simplify(sp.integrate(expr, (var, safe_parse(str(lower)), safe_parse(str(upper)))))
                 else:
                     computed = sp.simplify(sp.integrate(expr, var))
-                expected_str = str(spec.get("expected", "")).strip()
                 if expected_str:
                     expected = safe_parse(expected_str)
-                    if lower is not None and upper is not None and str(lower) != "":
+                    if all(bounded):
                         ok = sp.simplify(computed - expected) == 0
                     else:
                         ok = sp.simplify(sp.diff(computed - expected, var)) == 0
                     detail = f"∫({expr})d{var} = {computed} (预期 {expected})"
                 else:
-                    ok = True
-                    detail = f"∫({expr})d{var} = {computed}"
+                    detail = f"仅符号计算（未提供预期断言）：{computed}"
 
             elif ctype == "solve":
                 eq_str = str(spec.get("equation") or spec.get("expr") or "").strip()
@@ -183,48 +218,49 @@ def run_symbolic_checks(
                     eq_expr = safe_parse(left_s) - safe_parse(right_s)
                 else:
                     eq_expr = safe_parse(eq_str)
-                roots = sp.solve(eq_expr, var)
-                expected_roots = spec.get("expected_roots")
-                if expected_roots is None and spec.get("expected") is not None:
-                    raw_exp = spec.get("expected")
-                    if isinstance(raw_exp, list):
-                        expected_roots = raw_exp
-                    else:
-                        exp_txt = str(raw_exp).strip().strip("[](){}")
-                        expected_roots = [
-                            re.sub(r"^[a-zA-Z_]\w*\s*=\s*", "", item.strip())
-                            for item in exp_txt.split(",")
-                            if item.strip()
-                        ]
-                expected_roots = expected_roots or []
-                if expected_roots:
-                    exp_vals = [safe_parse(str(r)) for r in expected_roots]
-                    ok = all(any(sp.simplify(r - er) == 0 for r in roots) for er in exp_vals)
-                    detail = f"方程 {eq_expr}=0 解集={roots} (核对预期 {exp_vals})"
-                else:
-                    ok = len(roots) > 0
-                    detail = f"方程 {eq_expr}=0 解集={roots}"
+                roots = _real_points(eq_expr, var, spec.get("domain"))
+                raw = spec.get("expected_roots")
+                if raw is None and expected_str:
+                    raw = spec["expected"]
+                detail = f"方程 {eq_expr}=0 解集={roots}"
+                if raw is not None and str(raw).strip():
+                    if not isinstance(raw, list):
+                        raw = [v for v in str(raw).strip("[](){}").split(",") if v.strip()]
+                    expected = [safe_parse(re.sub(r"^[a-zA-Z_]\w*\s*=\s*", "", str(v).strip())) for v in raw]
+                    ok = _same_points(roots, expected)
+                    detail += f" (核对预期 {expected})"
 
             elif ctype == "extrema":
                 expr = safe_parse(str(spec.get("expr", "")))
                 var = _SAFE_LOCALS.get(str(spec.get("var", "x")), sp.Symbol("x", real=True))
                 d1 = sp.diff(expr, var)
                 d2 = sp.diff(d1, var)
-                crit_points = sp.solve(d1, var)
-                summary = []
-                for cp in crit_points:
-                    try:
-                        val = sp.simplify(expr.subs(var, cp))
-                        sec = d2.subs(var, cp)
-                        kind = "极小" if sec.is_positive else ("极大" if sec.is_negative else "驻点")
-                        summary.append(f"{var}={cp}({kind}={val})")
-                    except Exception:
-                        summary.append(f"{var}={cp}")
-                ok = True
-                detail = f"f'={sp.factor(d1)}；临界点：{', '.join(summary) if summary else '无实驻点'}"
+                points = _real_points(d1, var, spec.get("domain"))
+                summary = {}
+                for cp in points:
+                    sec = sp.simplify(d2.subs(var, cp))
+                    kind = "极小" if sec.is_positive else ("极大" if sec.is_negative else "驻点")
+                    summary[cp] = (kind, sp.simplify(expr.subs(var, cp)))
+                detail = f"驻点与性质：{summary}"
+                extrema = spec.get("expected_extrema")
+                expected = spec.get("expected_points")
+                if expected is not None:
+                    if not isinstance(expected, list):
+                        raise ValueError("expected_points 必须为列表")
+                    ok = _same_points(points, [safe_parse(str(x)) for x in expected])
+                if extrema is not None:
+                    xs = [safe_parse(str(item["x"])) for item in extrema]
+                    ok = ok is not False and _same_points(points, xs)
+                    for x, item in zip(xs, extrema):
+                        if not ok:
+                            break
+                        cp = next(pt for pt in points if sp.simplify(pt - x) == 0)
+                        kind, value = summary[cp]
+                        ok = (kind == str(item["kind"]).removesuffix("值")
+                              and sp.simplify(value - safe_parse(str(item["value"]))) == 0)
 
-            else:
-                expr = safe_parse(str(spec.get("expr") or spec.get("equation") or ""))
+            elif ctype == "evaluate":
+                expr = safe_parse(str(spec.get("expr", spec.get("equation", ""))))
                 raw_subs = spec.get("subs")
                 subs_raw = dict(raw_subs) if isinstance(raw_subs, dict) else {}
                 if not subs_raw:
@@ -235,57 +271,44 @@ def run_symbolic_checks(
                             break
                 subs_map = {_SAFE_LOCALS.get(str(k), sp.Symbol(str(k))): safe_parse(str(v)) for k, v in subs_raw.items()}
                 computed = sp.simplify(expr.subs(subs_map))
-                expected_str = str(spec.get("expected", "")).strip()
                 if expected_str:
                     expected = safe_parse(expected_str)
                     ok = sp.simplify(computed - expected) == 0
                     detail = f"代入计算 {expr} = {computed} (预期 {expected})"
                 else:
-                    ok = True
-                    detail = f"计算结果 {expr} = {computed}"
+                    detail = f"仅符号计算（未提供预期断言）：{computed}"
 
-            if ok:
-                passed_count += 1
             else:
-                failed_count += 1
-            results.append({"label": label, "type": ctype, "passed": bool(ok), "detail": detail})
+                raise ValueError(f"未知核验类型 {ctype}")
         except Exception as exc:
-            results.append({"label": label, "type": ctype, "passed": False, "detail": f"符号解析提示（需人工复核）：{exc}"})
+            parse_error = True
+            ok = None
+            detail = f"符号解析提示（需人工复核）：{exc}"
 
+        results.append({"label": label, "type": ctype, "passed": ok, "asserted": ok is not None, "detail": detail})
+        passed_count += int(ok is True)
+        failed_count += int(ok is False)
+
+    asserted = passed_count + failed_count
     if not results and valid_evidence:
-        ev_results: list[dict[str, Any]] = []
-        for idx, ev in enumerate(valid_evidence[:5], start=1):
-            ev_label = str(ev.get("label") or ev.get("criterion") or f"思辨/史料核验 #{idx}")
-            ev_detail = str(ev.get("detail") or ev.get("basis") or "已完成文本/概念边界校验")
-            ev_results.append({"label": ev_label, "type": "evidence", "passed": True, "detail": ev_detail})
-        return {
-            "status": "verified",
-            "badge": f"文本与条件核查通过 ({len(ev_results)}/{len(ev_results)})",
-            "passed": len(ev_results),
-            "total": len(ev_results),
-            "checks": ev_results,
-        }
-
-    if not results:
-        status = "needs_review"
-        badge = "概念与定性题 · 建议人工核对"
-    elif failed_count > 0:
-        status = "mismatch"
-        badge = f"部分结果不一致 ({passed_count}/{len(results)}) · 请人工复核"
-    elif passed_count == len(results):
-        status = "verified"
-        badge = f"计算结果核对通过 ({passed_count}/{len(results)})"
+        for i, ev in enumerate(valid_evidence, 1):
+            results.append({"label": ev.get("label") or ev.get("criterion") or f"依据 #{i}",
+                            "detail": ev.get("detail") or ev.get("basis") or "待复核",
+                            "type": "evidence", "asserted": False, "passed": None})
+        status, tier = "needs_review", "ai_self_checked"
+        badge = f"AI 自检要点 ({len(results)}项) · 建议教师复核"
+    elif failed_count:
+        status = tier = "mismatch"
+        badge = f"部分结果不一致 ({passed_count}/{asserted}) · 请人工复核"
+    elif asserted and passed_count == asserted and not parse_error:
+        status, tier = "verified", "symbolic_verified"
+        badge = f"计算结果核对通过 ({passed_count}/{asserted})"
     else:
-        status = "needs_review"
-        badge = f"部分计算已核对 ({passed_count}/{len(results)})"
+        status = tier = "needs_review"
+        badge = "缺少可核验断言或无法解析 · 建议人工核对"
 
-    return {
-        "status": status,
-        "badge": badge,
-        "passed": passed_count,
-        "total": len(results),
-        "checks": results,
-    }
+    return {"status": status, "verification_tier": tier, "badge": badge,
+            "passed": passed_count, "asserted_total": asserted, "total": len(results), "checks": results}
 
 
 def verify_freeform_expression(expr_or_eq: str) -> dict[str, Any]:
@@ -299,11 +322,18 @@ def verify_freeform_expression(expr_or_eq: str) -> dict[str, Any]:
             diff_val = sp.simplify(lhs - rhs)
             if diff_val == 0:
                 return {"status": "verified", "badge": "恒等式成立", "detail": f"${sp.latex(lhs)} \\equiv {sp.latex(rhs)}$（差值化简为 $0$）"}
-            roots = sp.solve(lhs - rhs)
+            if not diff_val.free_symbols:
+                return {"status": "mismatch", "verification_tier": "mismatch",
+                        "badge": "等式不成立", "detail": "两端差值不为零。"}
+            roots = sp.solve(diff_val)
+            if not roots:
+                return {"status": "mismatch", "verification_tier": "mismatch",
+                        "badge": "方程无解（恒不成立）", "detail": "解集为空。"}
             roots_tex = ", ".join(sp.latex(r) for r in roots) if roots else "\\varnothing"
             return {
                 "status": "verified",
-                "badge": "方程求解完成",
+                "verification_tier": "symbolic_verified",
+                "badge": "条件方程求解完成",
                 "detail": f"化简方程：${sp.latex(diff_val)} = 0$；实/复解集：$\\{{ {roots_tex} \\}}$",
             }
         except Exception as exc:

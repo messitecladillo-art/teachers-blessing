@@ -1,9 +1,14 @@
+import { ScoreDistributionChart } from '../components/analytics/ScoreDistributionChart';
+import { ItemQuadrantChart } from '../components/analytics/ItemQuadrantChart';
+import { PsychometricGaugeCard } from '../components/analytics/PsychometricGaugeCard';
+import { StudentCohortDrawer } from '../components/analytics/StudentCohortDrawer';
+import { ActionOverflowMenu } from '../components/ActionOverflowMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
 import { buildAnalyticsPdfBlob, triggerPdfBlobDownload } from '../utils/pdfExporter';
 import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '../types';
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
-import { CopyActionBtn } from '../components/CopyActionBtn';
+import { CopyActionBtn, copyPlainText } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
 import { cleanUserFacingText, isAbortError, scrollStageToTop, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
 import {
@@ -23,6 +28,9 @@ import {
 } from '../components/EduIcons';
 
 interface AnalyticsWorkspaceProps {
+  onTutorStudent?: (prompt:string)=>void;
+  externalFile?: File | null;
+  onConsumeFile?: () => void;
   externalReportId?: string | null;
   onConsumeExternalReport?: () => void;
   onArtifactsChanged: () => void;
@@ -145,6 +153,7 @@ interface DesensPreview {
 }
 
 export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
+  externalFile, onConsumeFile, onTutorStudent,
   externalReportId,
   onConsumeExternalReport,
   onArtifactsChanged,
@@ -204,8 +213,14 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     []
   );
 
+  const initialSheet = useRef(Boolean(externalFile));
   const loadInitial = async () => {
     try {
+      if (initialSheet.current) {
+        const { reports } = await apiJson<{ reports: AnalyticsReport[] }>('/api/analytics/reports');
+        setReports(reports);
+        return;
+      }
       const [repRes, sampleRes] = await Promise.all([
         apiJson<{ reports: AnalyticsReport[] }>('/api/analytics/reports'),
         apiJson<{ dataset_name: string; csv_text: string }>('/api/analytics/sample-csv'),
@@ -348,8 +363,20 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
 
   const [draggingCsv, setDraggingCsv] = useState(false);
   const [mobilePane, setMobilePane] = useState<'stage' | 'input'>('stage');
+  const [studentAlias,setStudentAlias]=useState<string|null>(null);
   const [selectedBucket, setSelectedBucket] = useState<string | null>(null);
   const [itemSortMode, setItemSortMode] = useState<'order' | 'weak_first'>('order');
+
+  const consumedFile = useRef<File | null>(null);
+  useEffect(() => {
+    if (!externalFile || consumedFile.current === externalFile) return;
+    consumedFile.current = externalFile;
+    setMobilePane('input');
+    setDatasetName(externalFile.name);
+    setTitle(externalFile.name.replace(/\.[^.]+$/, '') + '学情诊断');
+    void ingestCsvFile(externalFile);
+    onConsumeFile?.();
+  }, [externalFile, onConsumeFile]);
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -488,7 +515,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const handleRemediationQuiz = async () => {
     if (!activeReport || creatingRemediation) return;
     const weakTopics = activeReport.stats.item_metrics
-      .filter((m) => m.mastery_pct < 75)
+      .filter((m) => m.mastery_pct < 70)
       .map((m) => m.item);
     const targetTopics =
       weakTopics.length > 0
@@ -519,7 +546,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
   const handleRunDiagnosticLoop = async () => {
     if (!activeReport || runningDiagLoop) return;
     const weakTopics = activeReport.stats.item_metrics
-      .filter((m) => m.mastery_pct < 75)
+      .filter((m) => m.mastery_pct < 70)
       .map((m) => m.item);
     const targetTopics =
       weakTopics.length > 0
@@ -646,6 +673,17 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeReport, isReviewDirty, savingReview, reviewChecked, teacherNote]);
+
+  async function transferReport(kind: 'lesson' | 'ppt', item?: string) {
+    if (!activeReport || savingReview || (isReviewDirty && !(await handleSaveReview()))) return;
+    const info = inferReportSubjectAndGrade(activeReport.title, activeReport.dataset_name || datasetName);
+    const transfer = kind === 'lesson' ? onExportAnalyticsToLesson : onExportAnalyticsToPpt;
+    const metrics=activeReport.stats.item_metrics;
+    const focus=item?metrics.find(m=>m.item===item):[...metrics].sort((a,b)=>a.mastery_pct-b.mastery_pct)[0];
+    const context=focus?'学情'+(item?'选题':'薄弱点')+'：'+focus.item+'（掌握度 '+focus.mastery_pct+'%）':'';
+    transfer?.((focus?.item||activeReport.title) + (kind === 'lesson' ? '·讲评教案' : '·讲评课件'),
+      info.subject, info.gradeLevel, [context,formatAnalyticsForPpt(activeReport)].filter(Boolean).join('\n'), info.domain, info.branch);
+  }
 
   return (
     <>
@@ -963,6 +1001,10 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       {/* Right Stage: Diagnostic Dossier */}
       <div ref={stageRef} className={`pane-stage ${mobilePane === 'stage' ? '' : 'mobile-hidden-pane'}`}>
         <div className="stage-inner" style={{ maxWidth: 960 }}>
+          {activeReport && studentAlias && <StudentCohortDrawer alias={studentAlias} stats={activeReport.stats}
+            onClose={()=>setStudentAlias(null)}
+            onPractice={topics=>{setStudentAlias(null);if(onCreateRemediationQuiz)void Promise.resolve(onCreateRemediationQuiz(topics)).catch(e=>setErrorMsg(String(e)))}}
+            onTutor={prompt=>{setStudentAlias(null);onTutorStudent?.(prompt)}}/>}
           <AgentStreamTrace
             isStreaming={isStreaming}
             stageMessage={stageMsg}
@@ -1015,9 +1057,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 transition: 'opacity 180ms var(--ease-out-expo)',
               }}
             >
-              {/* Executive Report Header + Structured Teaching-Loop Dock */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 16, borderBottom: '1px solid var(--border-hairline)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+              <div className="hk-stage-toolbar hk-report-toolbar">
                   <div>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span className="stamp-badge stamp-accent mono-num">样本 {activeReport.stats.student_count} 人</span>
@@ -1031,155 +1071,53 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                       )}
                     </div>
                     <h2 className="serif-heading" style={{ margin: '10px 0 0', fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>
-                      <MathText inline text={activeReport.title} />
+                      <MathText inline text={activeReport.title.replace(/\s+/g, ' ').trim()} />
                     </h2>
                   </div>
 
-                  <div className="no-print" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <CopyActionBtn
-                      label="复制摘要"
-                      className="btn btn-surface btn-sm"
-                      getText={() => formatAnalyticsForPpt(activeReport)}
-                    />
-                    {activeReport.artifact_id && (
-                      <a
-                        href={resolveApiUrl(`/api/artifacts/${activeReport.artifact_id}/download?format=pdf`)}
-                        download
-                        onClick={async (e) => {
-                          const url = `/api/artifacts/${activeReport.artifact_id}/download?format=pdf`;
-                          const fname = `${activeReport.title || '成绩分析报告'}.pdf`;
-                          if (savingReview) {
-                            e.preventDefault();
-                            return;
-                          }
-                          if (isStaticDemoMode() || !activeReport.artifact_id) {
-                            e.preventDefault();
-                            triggerPdfBlobDownload(buildAnalyticsPdfBlob(activeReport), fname);
-                            setToastMsg('已导出学情脱敏诊断报告 PDF。');
-                            return;
-                          }
-                          if (isReviewDirty) {
-                            e.preventDefault();
-                            const ok = await handleSaveReview();
-                            if (!ok) return;
-                            await triggerArtifactDownload(url, fname);
-                            return;
-                          }
-                          handleSafeDownload(e, url, fname);
-                        }}
-                        className="btn btn-surface btn-sm"
-                        style={{ textDecoration: 'none' }}
-                        data-testid="btn-download-analytics-pdf"
-                      >
-                        <IconDownloadBox size={13} color="var(--accent)" />
-                        <span>导出报告 PDF</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                {/* Clean 1-Row Teaching Follow-up Dock (Single Primary CTA on trailing edge) */}
-                <div
-                  className="no-print"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 10,
-                    padding: '10px 14px',
-                    borderRadius: 14,
-                    background: 'var(--bg-subtle)',
-                    border: '1px solid var(--border-hairline)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>诊后讲评流转：</span>
-                    {onExportAnalyticsToLesson && (
-                      <button
-                        type="button"
-                        className="btn btn-surface btn-sm"
-                        disabled={savingReview}
-                        onClick={async () => {
-                          if (isReviewDirty) {
-                            if (savingReview) return;
-                            const ok = await handleSaveReview();
-                            if (!ok) return;
-                          }
-                          const inferred = inferReportSubjectAndGrade(
-                            activeReport.title,
-                            activeReport.dataset_name || datasetName
-                          );
-                          onExportAnalyticsToLesson(
-                            `${activeReport.title}·讲评教案`,
-                            inferred.subject,
-                            inferred.gradeLevel,
-                            formatAnalyticsForPpt(activeReport),
-                            inferred.domain,
-                            inferred.branch
-                          );
-                        }}
+                  <div className="no-print hk-stage-actions">
+                    {onExportAnalyticsToLesson ? (
+                      <button type="button" className="btn btn-primary btn-sm"
+                        disabled={savingReview} onClick={() => transferReport('lesson')}
                         data-testid="btn-analytics-to-lesson"
                       >
-                        <IconLessonDoc size={13} color="var(--accent)" />
-                        <span>生成讲评教案</span>
+                        <IconLessonDoc size={13} />
+                        <span>针对薄弱点备课</span>
                       </button>
+                    ) : (
+                      <button type="button" className="btn btn-primary btn-sm" onClick={handleRunDiagnosticLoop}
+                        disabled={runningDiagLoop}>生成讲评与巩固包</button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-surface btn-sm"
-                      disabled={savingReview}
-                      onClick={async () => {
-                        if (isReviewDirty) {
-                          if (savingReview) return;
-                          const ok = await handleSaveReview();
-                          if (!ok) return;
-                        }
-                        const inferred = inferReportSubjectAndGrade(
-                          activeReport.title,
-                          activeReport.dataset_name || datasetName
-                        );
-                        onExportAnalyticsToPpt(
-                          `${activeReport.title}·讲评课件`,
-                          inferred.subject,
-                          inferred.gradeLevel,
-                          formatAnalyticsForPpt(activeReport),
-                          inferred.domain,
-                          inferred.branch
-                        );
-                      }}
-                    >
-                      <IconSlideDeck size={13} color="var(--accent)" />
-                      <span>生成讲评课件</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-surface btn-sm"
-                      disabled={creatingRemediation}
-                      onClick={handleRemediationQuiz}
-                      data-testid="btn-analytics-remediation-quiz"
-                    >
-                      <IconExamPaper size={13} color="var(--accent)" />
-                      <span>{creatingRemediation ? '组卷中…' : '生成靶向巩固卷'}</span>
-                    </button>
+                    <ActionOverflowMenu label="流转与导出" groups={[
+                      { title: '诊后讲评', items: [
+                        { id: 'analytics-ppt', label: '生成讲评 PPT', icon: <IconSlideDeck size={15} />, disabled: savingReview,
+                          onClick: () => transferReport('ppt') },
+                        { id: 'btn-analytics-remediation-quiz', label: creatingRemediation ? '组卷中…' : '生成靶向巩固卷',
+                          icon: <IconExamPaper size={15} />, disabled: creatingRemediation, onClick: handleRemediationQuiz },
+                        { id: 'btn-analytics-agent-loop', label: runningDiagLoop ? '正在生成…' : '启动智能体闭环',
+                          description: '生成巩固卷、讲评课件与 7 日计划', icon: <IconSparkPulse size={15} />,
+                          disabled: runningDiagLoop, onClick: handleRunDiagnosticLoop },
+                      ] },
+                      { title: '报告', items: [
+                        { id: 'btn-download-analytics-pdf', label: '导出 PDF 报告', icon: <IconDownloadBox size={15} />,
+                          disabled: savingReview, onClick: async () => {
+                            const filename = (activeReport.title || '成绩分析报告') + '.pdf';
+                            if (isStaticDemoMode() || !activeReport.artifact_id) {
+                              triggerPdfBlobDownload(buildAnalyticsPdfBlob(activeReport), filename);
+                              setToastMsg('已导出学情脱敏诊断报告 PDF。');
+                            } else if (!isReviewDirty || await handleSaveReview()) {
+                              await triggerArtifactDownload('/api/artifacts/' + activeReport.artifact_id + '/download?format=pdf', filename);
+                            }
+                          } },
+                        { id: 'copy-report', label: '复制摘要', onClick: async () => {
+                          try {
+                            await copyPlainText(formatAnalyticsForPpt(activeReport).trim());
+                            setToastMsg('已复制摘要');
+                          } catch { setErrorMsg('复制失败，请允许访问剪贴板。'); }
+                        } },
+                      ] },
+                    ]} />
                   </div>
-
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    style={{ height: 32, padding: '0 15px' }}
-                    disabled={runningDiagLoop}
-                    onClick={handleRunDiagnosticLoop}
-                    data-testid="btn-analytics-agent-loop"
-                  >
-                    <IconSparkPulse size={14} />
-                    <span>
-                      {runningDiagLoop
-                        ? '正在生成讲评与巩固包…'
-                        : '一键生成讲评与巩固套包'}
-                    </span>
-                  </button>
-                </div>
               </div>
 
               {toastMsg && (
@@ -1266,11 +1204,11 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               )}
 
               {/* 5 Psychometric KPI Tiles */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))', gap: 10 }}>
+              <div className="analytics-kpis">
                 {[
-                  { label: '班级平均分', val: animMean, sub: '整体得分中枢', color: 'var(--accent)', bar: 'var(--accent)' },
-                  { label: '得分中位数', val: animMedian, sub: '中位样本水平', color: 'var(--ink-primary)', bar: '#64748b' },
-                  { label: '离散标准差', val: animStd, sub: '班内分化程度', color: 'var(--ink-secondary)', bar: '#94a3b8' },
+                  { label: '班级平均分', val: animMean.toFixed(2), sub: '整体得分中枢', color: 'var(--accent)', bar: 'var(--accent)' },
+                  { label: '得分中位数', val: animMedian.toFixed(2), sub: '中位样本水平', color: 'var(--ink-primary)', bar: '#64748b' },
+                  { label: '离散标准差', val: animStd.toFixed(2), sub: '班内分化程度', color: 'var(--ink-secondary)', bar: '#94a3b8' },
                   { label: '总体及格率', val: `${animPassRate}%`, sub: '达标样本占比', color: 'var(--success)', bar: 'var(--success)' },
                   { label: '高分优秀率', val: `${animExcRate}%`, sub: '拔尖样本占比', color: 'var(--accent)', bar: '#6366f1' },
                 ].map((kpi) => (
@@ -1288,7 +1226,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   >
                     <div style={{ position: 'absolute', inset: '0 0 auto 0', height: 3, background: kpi.bar, opacity: 0.78 }} />
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>{kpi.label}</div>
-                    <div className="mono-num tabular-nums" style={{ fontSize: 25, fontWeight: 800, color: kpi.color, marginTop: 4, letterSpacing: '-0.02em' }}>
+                    <div className="mono-num tabular-nums hk-kpi-value" style={{ fontSize: 25, fontWeight: 800, color: kpi.color, marginTop: 4, letterSpacing: '-0.02em' }}>
                       {kpi.val}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 2 }}>{kpi.sub}</div>
@@ -1296,129 +1234,15 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                 ))}
               </div>
 
+              <div className="an-top-grid">
+                <ScoreDistributionChart stats={activeReport.stats} selected={selectedBucket}
+                  onSelect={bucket=>setSelectedBucket(cur=>cur===bucket?null:bucket)}/>
+                <PsychometricGaugeCard summary={activeReport.stats.summary}/>
+              </div>
               {/* Distribution + Item Mastery Charts */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-                <div
-                  style={{
-                    padding: '16px 18px',
-                    border: '1px solid var(--border-hairline)',
-                    borderRadius: 16,
-                    background: 'var(--bg-elevated)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, marginBottom: 14 }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>分数段人数分布</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>点击任意分段柱形可生成对应分层巩固卷</div>
-                    </div>
-                    <span className="mono-num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                      单位：人 / 占比
-                    </span>
-                  </div>
-
-                  <div
-                    style={{
-                      position: 'relative',
-                      display: 'flex',
-                      alignItems: 'flex-end',
-                      gap: 10,
-                      height: 184,
-                      padding: '12px 4px 0',
-                      borderBottom: '1px solid var(--border-strong)',
-                    }}
-                  >
-                    {/* Subtle horizontal guide lines */}
-                    {[0.28, 0.56, 0.84].map((gl) => (
-                      <div
-                        key={gl}
-                        aria-hidden="true"
-                        style={{
-                          position: 'absolute',
-                          left: 0,
-                          right: 0,
-                          bottom: `${Math.round(gl * 140) + 26}px`,
-                          borderTop: '1px dashed var(--border-hairline)',
-                          pointerEvents: 'none',
-                        }}
-                      />
-                    ))}
-
-                    {activeReport.stats.distribution.map((d) => {
-                      const ratio = Math.max(0.1, Math.min(1, d.count / Math.max(1, maxBucketCount)));
-                      const pctShare = Math.round((d.count / totalStudents) * 100);
-                      const isSelected = selectedBucket === d.bucket;
-                      const barHeightPx = Math.round(ratio * 108);
-                      const barFill =
-                        d.bucket === '<60'
-                          ? 'linear-gradient(180deg, #dc2626 0%, #b43b2a 100%)'
-                          : d.bucket === '60-69'
-                            ? 'linear-gradient(180deg, #d97706 0%, #9a5b13 100%)'
-                            : 'linear-gradient(180deg, #4b649e 0%, #344773 100%)';
-                      return (
-                        <button
-                          key={d.bucket}
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() => setSelectedBucket((cur) => (cur === d.bucket ? null : d.bucket))}
-                          data-testid={`analytics-bar-${d.bucket}`}
-                          style={{
-                            position: 'relative',
-                            zIndex: 1,
-                            flex: 1,
-                            height: '100%',
-                            border: 'none',
-                            background: isSelected ? 'var(--accent-soft)' : 'transparent',
-                            borderRadius: '10px 10px 0 0',
-                            padding: '6px 4px 6px',
-                            cursor: 'pointer',
-                            fontFamily: 'inherit',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'flex-end',
-                            alignItems: 'center',
-                            gap: 5,
-                            transition: 'background-color 160ms var(--ease-out-expo)',
-                          }}
-                        >
-                          {/* Stacked non-colliding label anchored directly above each bar cap */}
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.18 }}>
-                            <span className="mono-num tabular-nums" style={{ fontSize: 12, fontWeight: 800, color: 'var(--ink-primary)' }}>
-                              {d.count}人
-                            </span>
-                            <span className="mono-num tabular-nums" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                              {pctShare}%
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              width: '68%',
-                              maxWidth: 44,
-                              height: barHeightPx,
-                              background: barFill,
-                              borderRadius: '7px 7px 2px 2px',
-                              boxShadow: isSelected
-                                ? '0 0 0 2px var(--accent), 0 4px 12px rgba(59, 79, 125, 0.24)'
-                                : 'inset 0 1px 0 rgba(255,255,255,0.28)',
-                              transition: 'height 340ms var(--ease-out-expo), box-shadow 180ms ease',
-                            }}
-                          />
-                          <span
-                            className="mono-num"
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: isSelected ? 800 : 600,
-                              color: isSelected ? 'var(--accent)' : 'var(--ink-secondary)',
-                              marginTop: 2,
-                            }}
-                          >
-                            {d.bucket}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 16 }}>
+                <div className="an-quadrant-group">
+              <ItemQuadrantChart items={activeReport.stats.item_metrics} onSelect={item=>void transferReport('ppt',item)}/>
                   <div className={`hk-accordion-wrap ${selectedBucket ? 'open' : ''}`}>
                     <div className="hk-accordion-inner">
                       {selectedBucket && (() => {
@@ -1491,7 +1315,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                     <div>
                       <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>各题知识点掌握率</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>掌握率低于 75% 的薄弱题支持一键生成专项练习</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>掌握率低于 70% 的薄弱题支持一键生成专项练习</div>
                     </div>
                     <button
                       type="button"
@@ -1551,7 +1375,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                                 style={{
                                   fontWeight: 700,
                                   whiteSpace: 'nowrap',
-                                  color: m.mastery_pct < 70 ? 'var(--seal)' : m.mastery_pct < 80 ? 'var(--warn)' : 'var(--success)',
+                                  color: m.mastery_pct < 70 ? 'var(--seal)' : m.mastery_pct < 85 ? 'var(--warn)' : 'var(--success)',
                                 }}
                               >
                                 {m.mastery_pct}%
@@ -1564,9 +1388,9 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                                   whiteSpace: 'nowrap',
                                 }}
                               >
-                                D={Number(m.discrimination).toFixed(2)}
+                                D={Number(m.discrimination).toFixed(3)}
                               </span>
-                              {m.mastery_pct < 75 && onCreateRemediationQuiz && (
+                              {m.mastery_pct < 70 && onCreateRemediationQuiz && (
                                 <button
                                   type="button"
                                   className="btn btn-surface btn-sm"
@@ -1596,7 +1420,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                               style={{
                                 width: '100%',
                                 height: '100%',
-                                background: m.mastery_pct < 70 ? 'var(--danger)' : m.mastery_pct < 82 ? 'var(--warn)' : 'var(--success)',
+                                background: m.mastery_pct < 70 ? 'var(--danger)' : m.mastery_pct < 85 ? 'var(--warn)' : 'var(--success)',
                                 borderRadius: 999,
                                 transform: `scaleX(${Math.max(0, Math.min(1, m.mastery_pct / 100))})`,
                                 transformOrigin: 'left',
@@ -1634,7 +1458,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                     重点跟进脱敏代号（{activeReport.stats.cohorts.attention_count} 人）：
                   </strong>
                   {(activeReport.stats.cohorts.attention_aliases || []).map((al) => (
-                    <span key={al} className="stamp-badge stamp-seal mono-num">{al}</span>
+                    <button type="button" key={al} className="stamp-badge stamp-seal mono-num an-student-chip" onClick={()=>setStudentAlias(al)}>{al}</button>
                   ))}
                   {(activeReport.stats.cohorts.attention_aliases || []).length > 0 && (
                     <CopyActionBtn

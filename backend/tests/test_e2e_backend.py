@@ -106,7 +106,7 @@ def test_ppt_inline_canvas_edit_and_theme_switch() -> None:
 
         # Check all themes use custom Chinese aesthetics without Apple/Google wording
         themes = client.get("/api/ppt/themes").json()["themes"]
-        assert len(themes) == 5
+        assert len(themes) == 6
         for th in themes:
             assert "Apple" not in th["name"] and "Google" not in th["name"]
             assert th.get("short_name")
@@ -956,7 +956,8 @@ def test_v50_round2_verifier_grading_and_tts_edges() -> None:
     assert safe_parse(r"\frac{\sqrt{3}}{2}。") == safe_parse("√3 / 2")
     assert safe_parse("√(x + 1)") == safe_parse(r"\sqrt{x + 1}")
     guarded_checks = run_symbolic_checks(["not_a_dict", None], evidence_checks=["bad_ev", {"label": "条件核验", "detail": "成立"}])  # type: ignore[list-item]
-    assert guarded_checks["status"] == "verified" and guarded_checks["total"] == 1
+    assert guarded_checks["status"] == "needs_review" and guarded_checks["total"] == 1
+    assert guarded_checks["verification_tier"] == "ai_self_checked"
 
     # 2. Exam algebraic equation, multi-blank, interval/set & single-choice prefix grading
     assert _answers_match("1 = 2", "3 = 5") is False

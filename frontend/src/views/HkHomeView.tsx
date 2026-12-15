@@ -1,3 +1,8 @@
+import { HomeAcademicPulseStrip, type HomePulseProps } from '../components/home/HomeAcademicPulseStrip';
+import { HomeFileIntentBanner, detectIntent, type FileIntent, type IntentTarget } from '../components/home/HomeFileIntentBanner';
+import { HomeQuickWorkflowCards } from '../components/home/HomeQuickWorkflowCards';
+import { buildInstantFollowupChips, homeCopy } from '../components/home/homeCopy';
+import '../components/home/home.css';
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { apiJson, handleSafeDownload, postEventStream, resolveApiUrl, uploadSourceFile } from '../services/api';
 import {
@@ -31,7 +36,9 @@ const FunctionPlotCard = lazy(() =>
   import('../components/FunctionPlotCard').then((m) => ({ default: m.FunctionPlotCard }))
 );
 
-interface HkHomeViewProps {
+interface HkHomeViewProps extends HomePulseProps {
+  onStartCraft: () => void;
+  onFileRoute: (target: Exclude<IntentTarget, 'craft' | 'attach'>, intent: FileIntent) => void;
   homeTab: HomeTab;
   activeThreadId: string | null;
   courses?: CourseRecord[];
@@ -57,26 +64,6 @@ function normHomeCourseTitle(s: string): string {
   return (s || '').replace(/[\s的·：:—\-()（）]/g, '').toLowerCase();
 }
 
-const CRAFT_SUGGESTIONS = [
-  '系统梳理《函数单调性与导数》，配齐直观切线演示与含参分类易错点',
-  '从零掌握《线性代数：特征值与二次型对角化》，附带速查表与自测卷',
-  '按《集合与常用逻辑用语》讲义备一节 15 分钟示范课，含随堂检测题',
-  '梳理《行星运动与天体测距阶梯》，适合通识选修自学与课堂启发',
-];
-
-const INSTANT_HEADLINES = [
-  '攻克导数压轴题？',
-  '筹备 15 分钟微格试讲？',
-  '理解群论与商群构造？',
-  '把长讲义拆解成复习卡片？',
-];
-
-const INSTANT_PLACEHOLDERS = [
-  '帮我分步梳理函数 f(x) = x³ - 3x² + 2 的单调性与极值，并验证驻点结果',
-  '根据我的薄弱点出一份 4 题巩固卷，考后直接在线作答批改',
-  '把刚上传的讲义提炼成一页重点速查表和思维导图',
-];
-
 function isAbortError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === 'AbortError') return true;
   if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
@@ -97,37 +84,8 @@ function formatDurationMs(ms?: number): string | null {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function buildInstantFollowupChips(items?: AgentLinkedItem[]): { label: string; prompt: string }[] {
-  const kinds = new Set((items || []).map((it) => it.kind));
-  if (kinds.has('lesson') && !kinds.has('ppt')) {
-    return [
-      { label: '转为演示课件', prompt: '请把这份教案同步转为配套的 16:9 演示课件' },
-      { label: '配 3 道随堂题', prompt: '围绕本节重难点再补充 3 道随堂巩固测验题' },
-      { label: '精修板书布局', prompt: '请进一步细化本节课的主副板书布局与各环节时间分配' },
-    ];
-  }
-  if (kinds.has('ppt') && !kinds.has('exam')) {
-    return [
-      { label: '配随堂测验卷', prompt: '请根据这套演示课件出一份 4 题随堂测验卷' },
-      { label: '精简页面文字', prompt: '请精简课件每页要点文字并突出核心结论' },
-      { label: '补齐配套教案', prompt: '请为这套演示课件生成配套的标准教学教案' },
-    ];
-  }
-  if (kinds.has('exam')) {
-    return [
-      { label: '提炼考点速查表', prompt: '请把这份试卷覆盖的核心公式与易错点提炼成一页速查表' },
-      { label: '生成讲评课件', prompt: '请围绕这份试卷生成一套重难点讲评演示课件' },
-      { label: '排 7 日复习计划', prompt: '请围绕本卷考查专题制定一份 7 日分层复习打卡计划' },
-    ];
-  }
-  return [
-    { label: '出变式练习题', prompt: '请围绕刚才梳理的核心要点出 3 道梯度变式练习题' },
-    { label: '提炼重点速查表', prompt: '请将以上核心结论、适用前提与易错反例整理成一页速查表' },
-    { label: '绘制知识导图', prompt: '请把刚才讨论的知识脉络与跨分支联系绘制成思维导图' },
-  ];
-}
-
 export const HkHomeView: React.FC<HkHomeViewProps> = ({
+  userRole, artifacts, weeklyTracker, onOpenVault, onOpenMistakes, onStartCraft, onFileRoute,
   homeTab,
   activeThreadId,
   courses = [],
@@ -150,7 +108,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
 }) => {
   // Craft state
   const [craftPrompt, setCraftPrompt, clearCraftDraft] = usePersistedDraft('eduforge_draft_craft_v1', '');
-  const [craftMode, setCraftMode] = useState<'self_study' | 'teaching'>('self_study');
+  const [intent, setIntent] = useState<FileIntent | null>(null);
+  const [modeOverride, setCraftMode] = useState<'self_study' | 'teaching'>();
+  const craftMode = modeOverride ?? (userRole === 'teacher' ? 'teaching' : 'self_study');
   const [craftDepth, setCraftDepth] = useState<'deep' | 'fast'>('deep');
   const [craftModelMenu, setCraftModelMenu] = useState(false);
   const [craftSourceIds, setCraftSourceIds] = useState<string[]>([]);
@@ -526,9 +486,10 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     }
   }, [homeTab, runningAgent, liveStages.length, livePlanSteps.length, liveTraces.length, thread?.messages?.length]);
 
-  const currentCraftHint = CRAFT_SUGGESTIONS[suggestIdx % CRAFT_SUGGESTIONS.length];
-  const currentHeadline = INSTANT_HEADLINES[suggestIdx % INSTANT_HEADLINES.length];
-  const currentInstantHint = INSTANT_PLACEHOLDERS[suggestIdx % INSTANT_PLACEHOLDERS.length];
+  const copy = homeCopy[userRole];
+  const currentCraftHint = copy.craft[suggestIdx % copy.craft.length];
+  const currentHeadline = copy.headlines[suggestIdx % copy.headlines.length];
+  const currentInstantHint = copy.instant[suggestIdx % copy.instant.length];
 
   const feedTopics = useMemo(() => {
     if (!topics.length) return [];
@@ -539,15 +500,21 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     return out;
   }, [topics, topicOffset]);
 
-  const ingestComposerFile = async (f: File) => {
+  const ingestComposerFile = async (f: File, asAttachment = false) => {
+    if (uploadingFileName) return;
+    const detected = asAttachment ? null : detectIntent(f);
+    setIntent(detected);
     const targetTab = homeTabRef.current;
     setErrorMsg('');
     setUploadNotice('');
+    if (detected && detected.kind !== 'material') return;
     setUploadingFileName(f.name);
     try {
       const up = await uploadSourceFile(f);
       const list = await apiJson<{ documents: SourceDocMeta[] }>('/api/sources/list');
       setDocs(list.documents || []);
+      setIntent(prev => prev?.kind === 'material' && prev.file === f
+        ? { ...prev, source: { id: up.source_id, preview: up.markdown_preview || '' } } : prev);
       setUploadNotice(`✓ 已附入资料《${up.filename}》`);
       if (targetTab === 'craft') {
         setCraftSourceIds((prev) => Array.from(new Set([...prev, up.source_id])));
@@ -566,6 +533,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
         }
       }
     } catch (err) {
+      setIntent(null);
       setErrorMsg(err instanceof Error ? err.message : '文件解析失败');
     } finally {
       setUploadingFileName('');
@@ -593,8 +561,11 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     }
   };
 
-  const submitCraftCourse = async () => {
-    const promptVal = craftPrompt.trim();
+  const submitCraftCourse = async (material?: { id: string; name: string }) => {
+    const fromInstant = material && homeTab === 'instant';
+    const promptVal = (fromInstant ? '' : craftPrompt.trim()) || (material ? '依据《' + material.name + '》生成互动白板课' : '');
+    const sources = new Set(fromInstant ? [] : craftSourceIds);
+    if (material) sources.add(material.id);
     if (!promptVal || crafting) return;
     const prevCraft = craftAbortRef.current;
     craftAbortRef.current = null;
@@ -612,7 +583,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           prompt: promptVal,
           mode: craftMode,
           depth: craftDepth,
-          source_doc_ids: craftSourceIds,
+          source_doc_ids: [...sources],
         },
         (evt, data) => {
           if (craftAbortRef.current !== controller) return;
@@ -943,13 +914,28 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
     prevConvThreadIdRef.current = effectiveTid;
   }
 
+  const pulse = <HomeAcademicPulseStrip {...{ userRole, artifacts, weeklyTracker, courses, weakTopics, onOpenVault, onOpenMistakes, onNavigate }} />;
+  const flows = <HomeQuickWorkflowCards userRole={userRole} onNavigate={onNavigate} />;
+  const clearSuggestion = (id: string) => {
+    if (intent?.kind === 'material' && intent.source?.id === id) setIntent(null);
+  };
+  const banner = intent && <HomeFileIntentBanner intent={intent} busy={crafting || runningAgent}
+    onDismiss={() => setIntent(null)} onChoose={target => {
+      if (target === 'attach') void ingestComposerFile(intent.file, true);
+      else if (target === 'craft') {
+        if (intent.kind !== 'material' || !intent.source) return;
+        onStartCraft();
+        void submitCraftCourse({ id: intent.source.id, name: intent.file.name });
+      } else onFileRoute(target, intent);
+    }} />;
+
   return (
     <div className="hk-home-stage">
       <OpticalBackdrop variant={inInstantConv ? 'compact' : 'hero'} />
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.docx,.pptx,.xlsx,.md,.txt,.csv,.tex,.html,.zip"
+        accept=".pdf,.docx,.pptx,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.md,.txt,.csv,.tex,.html,.zip"
         style={{ display: 'none' }}
         onChange={handleUploadTrigger}
       />
@@ -1463,6 +1449,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                 }}
               />
             </div>
+            {banner}
             <div className="hk-composer-toolbar" style={{ paddingTop: 0 }}>
               <div className="hk-composer-tools-left">
                 <button type="button" className="hk-circle-btn" onClick={() => fileInputRef.current?.click()} title="上传补充资料">
@@ -1626,14 +1613,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
            =========================== */
         <>
           <h1 className="hk-hero-heading">
-            <span>使用</span>
-            <HkMascot state={crafting ? 'thinking' : 'welcome'} size={52} />
-            <span>知学打造你的</span>
-            <span className="hk-brush-blue">专属课程</span>
+            <span>{copy.intro}</span>
+            <HkMascot state={crafting ? 'thinking' : 'welcome'} size={48} />
+            <span className="hk-brush-blue">{copy.focus}</span>
           </h1>
-          <p className="hk-hero-sub">
-            输入学习目标或上传讲义，自动梳理单元结构、白板板书、速查表与配套测验
-          </p>
+          <p className="hk-hero-sub">{copy.subtitle}</p>
+          {pulse}
 
           {!crafting && stopNote && (
             <div
@@ -1651,7 +1636,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           )}
 
           <div
-            className="hk-composer-card"
+            className="hk-composer-card home-enter"
             style={draggingFile ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : undefined}
             onMouseEnter={() => setComposerActive(true)}
             onMouseLeave={() => setComposerActive(false)}
@@ -1716,6 +1701,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                           type="button"
                           style={{ border: 'none', background: 'transparent', cursor: 'pointer', marginLeft: 4, color: 'inherit' }}
                           onClick={() => {
+                            clearSuggestion(sid);
                             const next = craftSourceIds.filter((x) => x !== sid);
                             setCraftSourceIds(next);
                             if (next.length === 0 && craftPrompt === autoCraftTemplateRef.current) {
@@ -1733,6 +1719,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               )}
             </div>
 
+            {banner}
             <div className="hk-composer-toolbar">
               <div className="hk-composer-tools-left">
                 <div style={{ position: 'relative' }} data-hk-popover-root="true">
@@ -1778,6 +1765,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                                   style={checked ? { color: 'var(--accent)', fontWeight: 700, background: 'var(--accent-soft)' } : undefined}
                                   onClick={() => {
                                     if (checked) {
+                                      clearSuggestion(d.id);
                                       const next = craftSourceIds.filter((x) => x !== d.id);
                                       setCraftSourceIds(next);
                                       if (next.length === 0 && craftPrompt === autoCraftTemplateRef.current) {
@@ -1906,7 +1894,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     disabled={!craftPrompt.trim() || Boolean(uploadingFileName)}
                     title="开始生成课程 (Ctrl+Enter)"
                     aria-label="开始生成课程"
-                    onClick={submitCraftCourse}
+                    onClick={() => void submitCraftCourse()}
                   >
                     {craftPrompt.trim() && <GlassLayer material="tinted" pull />}
                     <span className="relative z-10">↑</span>
@@ -1924,10 +1912,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     key={d.id}
                     type="button"
                     className="hk-tray-link"
+                    title={d.title}
                     aria-pressed={attached}
                     style={attached ? { color: 'var(--accent)', fontWeight: 700 } : undefined}
                     onClick={() => {
                       if (attached) {
+                        clearSuggestion(d.id);
                         setCraftSourceIds((arr) => arr.filter((x) => x !== d.id));
                         if (craftPrompt === autoCraftTemplateRef.current) {
                           autoCraftTemplateRef.current = '';
@@ -1943,7 +1933,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                       }
                     }}
                   >
-                    {attached ? `✓ ${d.title.slice(0, 12)}` : d.title.slice(0, 12)}
+                    {attached ? `✓ ${d.title}` : d.title}
                   </button>
                 );
               })}
@@ -2060,8 +2050,9 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
           </div>
 
+          {flows}
           {/* Marketplace 3-card preview below the fold */}
-          <div style={{ width: '100%', maxWidth: 920, marginTop: 44 }}>
+          <div className="home-market home-enter">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 700 }}>
                 <HkIcon name="market" size={18} />
@@ -2147,10 +2138,12 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
            MODE 2: INSTANT ASSIST
            =========================== */
         <>
-          <h1 className="hk-hero-heading" style={{ marginBottom: 22 }}>
+          <h1 className="hk-hero-heading">
             <HkMascot state="welcome" size={50} />
             <span key={suggestIdx} className="hk-stage-swap">{currentHeadline}</span>
           </h1>
+          <p className="hk-hero-sub">{userRole === 'teacher' ? '从学情分析到课堂设计，随时讨论教学难点。' : '上传题目截图或输入问题，逐步找到解题思路。'}</p>
+          {pulse}
 
           {!runningAgent && stopNote && (
             <div
@@ -2168,7 +2161,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           )}
 
           <div
-            className="hk-composer-card"
+            className="hk-composer-card home-enter"
             style={draggingFile ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 3px var(--accent-soft)' } : undefined}
             onMouseEnter={() => setComposerActive(true)}
             onMouseLeave={() => setComposerActive(false)}
@@ -2249,6 +2242,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
               )}
             </div>
 
+            {banner}
             <div className="hk-composer-toolbar">
               <div className="hk-composer-tools-left">
                 {/* + Upload (direct 1-click file picker) */}
@@ -2622,6 +2616,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
             </div>
           </div>
 
+          {flows}
           {/* Worth Learning Today + Swap Batch */}
           <div className="hk-feed-box">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>

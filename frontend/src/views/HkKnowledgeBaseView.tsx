@@ -1,3 +1,4 @@
+import { KbCitationWorkbench } from '../components/kb/KbCitationWorkbench';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, uploadSourceFile } from '../services/api';
@@ -22,6 +23,8 @@ import { latexToSpokenZh } from '../utils/speechMath';
 import { neuralSpeech, useNeuralSpeech } from '../services/neuralSpeechPlayer';
 
 interface HkKnowledgeBaseViewProps {
+  inspectFirst?: boolean;
+  onInspectStarted?:()=>void;
   externalDocId?: string | null;
   onConsumeExternalDoc?: () => void;
   onBuildCourseFromDoc: (doc: SourceDocMeta) => void;
@@ -170,7 +173,7 @@ function truncateMathSafe(text: string, maxChars = 260): string {
 }
 
 export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
-  externalDocId = null,
+  externalDocId = null, inspectFirst, onInspectStarted,
   onConsumeExternalDoc,
   onBuildCourseFromDoc,
   onAskFromChunk,
@@ -354,6 +357,11 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if(inspectFirst && docsLoaded){
+      if(docs[0])void handleInspectDoc(docs[0]);
+      onInspectStarted?.();
+      return;
+    }
     if (!externalDocId || !docsLoaded) return;
     const matched = docs.find((d) => d.id === externalDocId);
     if (matched) {
@@ -361,7 +369,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
     }
     onConsumeExternalDoc?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalDocId, docsLoaded, docs]);
+  }, [externalDocId, docsLoaded, docs, inspectFirst]);
 
   const handleSaveDocRename = async (doc: SourceDocMeta) => {
     const nextTitle = renameDraft.trim();
@@ -1217,7 +1225,7 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`${cachedDoc.title} · 分章内容`}
-            style={{ maxWidth: 680 }}
+            style={{ maxWidth: 1200, width: '96vw' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
@@ -1333,131 +1341,14 @@ export const HkKnowledgeBaseView: React.FC<HkKnowledgeBaseViewProps> = ({
                 暂无分章摘录内容。
               </div>
             ) : (
-              <>
-                {chunks.length > 2 && (
-                  <div className="hk-input-clear-wrap" style={{ marginBottom: 12 }}>
-                    <input
-                      className="input"
-                      style={{ height: 36, borderRadius: 999, paddingLeft: 14, paddingRight: 32, fontSize: 12.5 }}
-                      placeholder={`在本篇 ${chunks.length} 个章节中筛选关键词…`}
-                      value={chunkFilter}
-                      onChange={(e) => setChunkFilter(e.target.value)}
-                      data-testid="kb-chunk-filter-input"
-                    />
-                    {chunkFilter && (
-                      <button
-                        type="button"
-                        className="hk-input-clear-btn"
-                        aria-label="清空章节筛选"
-                        onClick={() => setChunkFilter('')}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                )}
-                {(() => {
-                  const kw = chunkFilter.trim().toLowerCase();
-                  const visibleChunks = kw
-                    ? chunks.filter(
-                        (ch) =>
-                          cleanSnippet(ch.chapter_title).toLowerCase().includes(kw) ||
-                          cleanSnippet(ch.content).toLowerCase().includes(kw)
-                      )
-                    : chunks;
-                  if (visibleChunks.length === 0) {
-                    return (
-                      <div className="card-compact hk-stage-swap" style={{ textAlign: 'center', padding: '22px 14px' }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)' }}>
-                          本篇中未找到包含「{chunkFilter.trim()}」的章节
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-surface btn-sm"
-                          style={{ marginTop: 10 }}
-                          onClick={() => setChunkFilter('')}
-                        >
-                          显示全部章节
-                        </button>
-                      </div>
-                    );
-                  }
-                  return (
-                    <div
-                      key={`${cachedDoc.id}-${Boolean(kw)}`}
-                      className="hk-stage-swap"
-                      style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                    >
-                      {kw && (
-                        <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--ink-muted)' }} data-testid="kb-chunk-match-count">
-                          匹配 {visibleChunks.length} / {chunks.length} 节
-                        </div>
-                      )}
-                      {visibleChunks.map((ch) => {
-                        const isFocused = focusChunkId === ch.id;
-                        const cleanedTitle = cleanSnippet(ch.chapter_title);
-                        const cleanedBody = cleanSnippet(ch.content);
-                        return (
-                          <div
-                            key={ch.id}
-                            ref={(el) => {
-                              chunkRefs.current[ch.id] = el;
-                            }}
-                            data-chunk-id={ch.id}
-                            className="card-compact"
-                            style={
-                              isFocused
-                                ? {
-                                    borderColor: 'var(--accent)',
-                                    background: 'var(--accent-soft)',
-                                    borderLeft: '3px solid var(--accent)',
-                                    transition: 'background-color 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo)',
-                                  }
-                                : undefined
-                            }
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-                              <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--accent)' }}>
-                                <MathText text={cleanedTitle} inline highlightQuery={chunkFilter} />
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm ${(activeKbSpeechChunkId || speakingChunkId) === ch.id ? 'btn-danger-soft' : 'btn-surface'}`}
-                                  style={{ padding: '2px 8px', fontSize: 11.5 }}
-                                  onClick={() => handleToggleSpeakChunk(ch.id, cleanedTitle, cleanedBody)}
-                                  data-testid={`kb-speak-chunk-${ch.id}`}
-                                >
-                                  {activeKbSpeechChunkId === ch.id ? <IconStopSquare size={12} /> : <IconSpeakerPlay size={13} />}
-                                  <span>{activeKbSpeechChunkId === ch.id ? '停止' : '朗读'}</span>
-                                </button>
-                                <CopyActionBtn text={`${cleanedTitle}\n${cleanedBody}`} compact />
-                                {onAskFromChunk && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-surface btn-sm"
-                                    style={{ padding: '2px 9px', fontSize: 11.5 }}
-                                    onClick={() => {
-                                      suppressModalRestoreRef.current = true;
-                                      closeActiveDoc();
-                                      onAskFromChunk(cachedDoc.title, cleanedTitle, cleanedBody);
-                                    }}
-                                  >
-                                    围绕此节提问
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.6 }}>
-                              <MathText text={cleanedBody} highlightQuery={chunkFilter} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-              </>
+              <KbCitationWorkbench key={cachedDoc.id} chunks={chunks} focusId={focusChunkId}
+                clean={cleanSnippet} speakingId={activeKbSpeechChunkId||speakingChunkId}
+                onSpeak={ch=>handleToggleSpeakChunk(ch.id,cleanSnippet(ch.chapter_title),cleanSnippet(ch.content))}
+                onAsk={onAskFromChunk ? ch=>{
+                  suppressModalRestoreRef.current=true;closeActiveDoc();
+                  onAskFromChunk(cachedDoc.title,cleanSnippet(ch.chapter_title),cleanSnippet(ch.content));
+                }:undefined}/>
+
             )}
           </div>
         </div>,

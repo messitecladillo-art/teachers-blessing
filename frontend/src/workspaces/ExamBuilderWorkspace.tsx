@@ -1,3 +1,7 @@
+import { ExamBlueprintBalanceBar } from '../components/exam/ExamBlueprintBalanceBar';
+import { MathSymbolKeyboard } from '../components/exam/MathSymbolKeyboard';
+import { RubricGradingReportCard } from '../components/exam/RubricGradingReportCard';
+import { ActionOverflowMenu } from '../components/ActionOverflowMenu';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DOMAIN_QUICK_PRESETS } from '../data/disciplineTaxonomy';
 import { apiJson, handleSafeDownload, isStaticDemoMode, postEventStream, postSseStream, resolveApiUrl, triggerArtifactDownload } from '../services/api';
@@ -46,6 +50,8 @@ interface ExamBuilderWorkspaceProps {
   transferPayload?: TeachingTransferPayload | null;
   onConsumeTransfer?: () => void;
   externalExamId?: string | null;
+  takeDemo?:boolean;
+  onDemoStarted?:()=>void;
   externalViewMode?: 'teacher' | 'student' | 'take' | 'edit';
   onConsumeExternalExam?: () => void;
   onArtifactsChanged: () => void;
@@ -67,7 +73,7 @@ interface ExamBuilderWorkspaceProps {
   ) => void;
   onOpenLinkedItem?: (item: AgentLinkedItem, mode?: 'take' | 'view') => void;
   onOpenErrorBook?: () => void;
-  onAskTutorQuestion?: (subject: string, grade: string, prompt: string) => void;
+  onAskTutorQuestion?: (subject: string, grade: string, prompt: string, draftContext?: import("../types").TutorDraftContext) => void;
 }
 
 function optionMatchesAnswer(opt: string, rawAnswer?: string): boolean {
@@ -249,7 +255,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   transferPayload,
   onConsumeTransfer,
   externalExamId,
-  externalViewMode,
+  externalViewMode, takeDemo, onDemoStarted,
   onConsumeExternalExam,
   onArtifactsChanged,
   onExportExamToPpt,
@@ -263,6 +269,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
   const [activeExam, setActiveExam] = useState<ExamRecord | null>(null);
   const [loadingExams, setLoadingExams] = useState(true);
   const [viewMode, setViewMode] = useState<'teacher' | 'student' | 'take' | 'edit'>('student');
+  useEffect(()=>{
+    if(takeDemo && activeExam){setViewMode('take');onDemoStarted?.()}
+  },[takeDemo,activeExam,onDemoStarted]);
+
   const [sourceTab, setSourceTab] = useState<'bank' | 'ai'>('bank');
 
   // Online taking & auto-grading state
@@ -622,9 +632,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
       );
       setSubmissionResult(res.submission);
       clearSavedExamAnswers(activeExam.id);
-      const wrongCount = (res.submission.item_results || []).filter((it) => !it.correct).length;
+      const pending = res.submission.item_results.filter(it => it.needs_teacher_review).length;
+      const wrongCount = res.submission.item_results.filter(it => !it.correct && !it.needs_teacher_review).length;
       setToastMsg(
-        wrongCount > 0
+        pending ? '当前为暂计分，另有 ' + pending + ' 题待教师复核。' : wrongCount > 0
           ? res.submission.logged_error_count > 0
             ? `批改完成：${res.submission.score}/${res.submission.total_score} 分，共 ${wrongCount} 题待订正（已将 ${res.submission.logged_error_count} 道新错题记入错题本）。`
             : `批改完成：${res.submission.score}/${res.submission.total_score} 分，共 ${wrongCount} 题待订正，已同步更新错题本与学情记忆。`
@@ -1029,6 +1040,10 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     if (!activeExam) return;
     const questions = [...activeExam.exam.questions];
     questions[idx] = { ...questions[idx], [field]: value };
+    if (field === 'stem' || field === 'answer') {
+      delete questions[idx].rubric_steps;
+      delete questions[idx].verification;
+    }
     setActiveExam({ ...activeExam, exam: { ...activeExam.exam, questions } });
   };
 
@@ -1131,6 +1146,45 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
     questions[qIdx] = { ...questions[qIdx], parts };
     setActiveExam({ ...activeExam, exam: { ...activeExam.exam, questions } });
   };
+
+  const taking = viewMode === 'take' && !submissionResult;
+  const savedRecord = async () => saving ? null : isExamDirty ? handleSaveExam() : activeExam;
+  async function downloadExam(edition: 'student' | 'teacher', format: 'pdf' | 'docx') {
+    const record = await savedRecord();
+    if (!record) return;
+    const teacher = edition === 'teacher';
+    const artifact = teacher ? record.teacher_artifact_id : record.student_artifact_id;
+    const filename = `${record.exam.title || '测验试卷'}_${teacher ? '教师解析卷' : '学生卷'}.${format}`;
+    try {
+      if (isStaticDemoMode() || !artifact) {
+        if (format === 'docx') {
+          const { downloadExamWord } = await import('../utils/examWord');
+          downloadExamWord(record, teacher, filename);
+        } else {
+          triggerPdfBlobDownload(buildGaokaoExamPdfBlob(record, edition), filename);
+        }
+        setToastMsg('已导出 ' + filename);
+      } else {
+        await triggerArtifactDownload('/api/artifacts/' + artifact + '/download' + (format === 'pdf' ? '?format=pdf' : ''), filename);
+      }
+    } catch {
+      setErrorMsg('试卷导出失败，请重试。');
+    }
+  }
+  async function transferExam(to: 'ppt' | 'lesson') {
+    const record = await savedRecord();
+    if (!record) return;
+    const transfer = to === 'ppt' ? onExportExamToPpt : onExportExamToLesson;
+    transfer?.(record.exam.title + (to === 'ppt' ? '·讲评课件' : '·讲评教案'),
+      record.subject, record.grade_level, formatExamForPpt(record), domainId, branch);
+  }
+  async function printExam() {
+    if (!(await savedRecord())) return;
+    if (viewMode === 'edit') {
+      setViewMode('student');
+      requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+    } else window.print();
+  }
 
   return (
     <>
@@ -1787,8 +1841,8 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
 
           {activeExam && (
             <>
-              <div className="folio-strip no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="folio-strip no-print hk-stage-toolbar hk-exam-toolbar">
+                <div className="hk-stage-scroll">
                   <LiquidSegmentedTabs<'student' | 'take' | 'teacher' | 'edit'>
                     ariaLabel="试卷视图切换"
                     size="md"
@@ -1853,187 +1907,45 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                   )}
                 </div>
 
-                <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {isExamDirty && <span className="hk-dirty-pill">● 未保存修改</span>}
-                  {isExamDirty && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm hk-stage-swap"
-                      disabled={saving}
-                      onClick={() => {
-                        if (!activeExam || !savedExamJson) return;
-                        try {
-                          setActiveExam({
-                            ...activeExam,
-                            exam: JSON.parse(savedExamJson) as ExamRecord['exam'],
-                          });
-                        } catch {
-                          /* ignore */
-                        }
-                      }}
-                      data-testid="btn-revert-exam"
-                    >
-                      还原
+                <div className="hk-stage-actions">
+                  {viewMode === 'edit' || isExamDirty ? (
+                    <button type="button" className="btn btn-primary btn-sm" disabled={saving}
+                      onClick={() => void handleSaveExam()} title="保存修改 (Ctrl+S)">
+                      <IconSaveDisc size={14} />{saving ? '保存中…' : isExamDirty ? '保存修改 •' : '保存修改'}
+                    </button>
+                  ) : taking ? (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={handleSubmitOnlineExam}
+                      disabled={submittingExam || !answeredCount}>
+                      {submittingExam ? '提交中…' : confirmUnansweredSubmit ? '确认交卷' : '提交试卷'}
+                    </button>
+                  ) : (
+                    <button className="btn btn-primary btn-sm" type="button" disabled={saving}
+                      onClick={() => downloadExam(viewMode === 'teacher' ? 'teacher' : 'student', 'pdf')}>
+                      <IconDownloadBox size={14} />导出 PDF
                     </button>
                   )}
-                  {(viewMode === 'edit' || isExamDirty) && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleSaveExam()}
-                      disabled={saving}
-                      title="快捷键 Ctrl+S"
-                    >
-                      <IconSaveDisc size={13} /> {saving ? '保存中…' : '保存修改'}
-                    </button>
-                  )}
-                  <a
-                    href={resolveApiUrl(`/api/artifacts/${activeExam.student_artifact_id}/download?format=pdf`)}
-                    download
-                    onClick={async (e) => {
-                      const dlUrl = `/api/artifacts/${activeExam.student_artifact_id}/download?format=pdf`;
-                      const fname = `${activeExam.exam.title || '测验试卷'}_学生卷.pdf`;
-                      if (saving) {
-                        e.preventDefault();
-                        return;
-                      }
-                      if (isStaticDemoMode() || !activeExam.student_artifact_id) {
-                        e.preventDefault();
-                        triggerPdfBlobDownload(buildGaokaoExamPdfBlob(activeExam, 'student'), fname);
-                        setToastMsg('已导出高考标准版式学生卷 PDF。');
-                        return;
-                      }
-                      if (isExamDirty) {
-                        e.preventDefault();
-                        const ok = await handleSaveExam();
-                        if (!ok) return;
-                        await triggerArtifactDownload(dlUrl, fname);
-                        return;
-                      }
-                      handleSafeDownload(e, dlUrl, fname);
-                    }}
-                    className={`btn btn-sm ${viewMode === 'student' ? 'btn-primary' : 'btn-surface'}`}
-                    style={{ textDecoration: 'none' }}
-                    data-testid="btn-download-student-exam"
-                  >
-                    <IconDownloadBox size={13} /> 下载学生卷 PDF
-                  </a>
-                  {!(viewMode === 'take' && !submissionResult) && (
-                    <a
-                      href={resolveApiUrl(`/api/artifacts/${activeExam.teacher_artifact_id}/download?format=pdf`)}
-                      download
-                      onClick={async (e) => {
-                        const dlUrl = `/api/artifacts/${activeExam.teacher_artifact_id}/download?format=pdf`;
-                        const fname = `${activeExam.exam.title || '测验试卷'}_解析卷.pdf`;
-                        if (saving) {
-                          e.preventDefault();
-                          return;
-                        }
-                        if (isStaticDemoMode() || !activeExam.teacher_artifact_id) {
-                          e.preventDefault();
-                          triggerPdfBlobDownload(buildGaokaoExamPdfBlob(activeExam, 'teacher'), fname);
-                          setToastMsg('已导出高考标准版式解析卷 PDF。');
-                          return;
-                        }
-                        if (isExamDirty) {
-                          e.preventDefault();
-                          const ok = await handleSaveExam();
-                          if (!ok) return;
-                          await triggerArtifactDownload(dlUrl, fname);
-                          return;
-                        }
-                        handleSafeDownload(e, dlUrl, fname);
-                      }}
-                      className={`btn btn-sm ${viewMode === 'teacher' ? 'btn-primary' : 'btn-surface'}`}
-                      style={{ textDecoration: 'none' }}
-                      data-testid="btn-download-teacher-exam"
-                    >
-                      <IconDownloadBox size={13} /> 下载解析卷 PDF
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-surface btn-sm"
-                    disabled={saving}
-                    onClick={async () => {
-                      if (isExamDirty) {
-                        if (saving) return;
-                        const ok = await handleSaveExam();
-                        if (!ok) return;
-                      }
-                      if (viewMode === 'edit') {
-                        setViewMode('student');
-                        window.requestAnimationFrame(() => {
-                          window.requestAnimationFrame(() => {
-                            window.print();
-                          });
-                        });
-                        return;
-                      }
-                      window.print();
-                    }}
-                    data-testid="btn-print-exam"
-                  >
-                    打印试卷
-                  </button>
-                  {!(viewMode === 'take' && !submissionResult) && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-surface btn-sm"
-                        disabled={saving}
-                        onClick={async () => {
-                          let currentRec = activeExam;
-                          if (isExamDirty) {
-                            if (saving) return;
-                            const saved = await handleSaveExam();
-                            if (!saved) return;
-                            currentRec = saved;
-                          }
-                          onExportExamToPpt(
-                            `${currentRec.exam.title}·讲评课件`,
-                            currentRec.subject,
-                            currentRec.grade_level,
-                            formatExamForPpt(currentRec),
-                            domainId,
-                            branch
-                          );
-                        }}
-                        data-testid="btn-exam-to-ppt"
-                      >
-                        <IconSlideDeck size={13} color="var(--accent)" /> 转讲评课件
-                      </button>
-                      {onExportExamToLesson && (
-                        <button
-                          type="button"
-                          className="btn btn-surface btn-sm"
-                          disabled={saving}
-                          onClick={async () => {
-                            let currentRec = activeExam;
-                            if (isExamDirty) {
-                              if (saving) return;
-                              const saved = await handleSaveExam();
-                              if (!saved) return;
-                              currentRec = saved;
-                            }
-                            onExportExamToLesson(
-                              `${currentRec.exam.title}·讲评教案`,
-                              currentRec.subject,
-                              currentRec.grade_level,
-                              formatExamForPpt(currentRec),
-                              domainId,
-                              branch
-                            );
-                          }}
-                          data-testid="btn-exam-to-lesson"
-                        >
-                          <IconLessonDoc size={13} /> 转讲评教案
-                        </button>
-                      )}
-                    </>
-                  )}
+                  <ActionOverflowMenu label="导出与流转" groups={[
+                    { title: '文档下载', items: (['student', 'teacher'] as const)
+                      .filter(v => v === 'student' || !taking)
+                      .flatMap(v => (['docx', 'pdf'] as const).map(format => ({
+                        id: 'btn-download-' + v + '-exam' + (format === 'pdf' ? '' : '-docx'),
+                        label: '下载' + (v === 'student' ? '学生卷 ' : '教师卷 ') + format.toUpperCase(),
+                        icon: <IconDownloadBox size={15} />, disabled: saving, onClick: () => downloadExam(v, format),
+                      }))) },
+                    { title: '试卷操作', items: [
+                      { id: 'btn-print-exam', label: '打印试卷', icon: <IconExamPaper size={15} />, disabled: saving, onClick: printExam },
+                      ...(isExamDirty ? [{ id: 'btn-revert-exam', label: '还原未保存的修改', danger: true, disabled: saving || !savedExamJson,
+                        onClick: () => setActiveExam({ ...activeExam, exam: JSON.parse(savedExamJson) }) }] : []),
+                    ] },
+                    { title: '讲评流转', items: taking ? [] : [
+                      { id: 'btn-exam-to-ppt', label: '转 PPT 讲评课件', icon: <IconSlideDeck size={15} />, disabled: saving, onClick: () => transferExam('ppt') },
+                      ...(onExportExamToLesson ? [{ id: 'btn-exam-to-lesson', label: '转讲评教案', icon: <IconLessonDoc size={15} />, disabled: saving, onClick: () => transferExam('lesson') }] : []),
+                    ] },
+                  ]} />
                 </div>
               </div>
+
+              <ExamBlueprintBalanceBar questions={activeExam.exam.questions} />
 
               {toastMsg && (
                 <div className="callout-verified hk-stage-swap" style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -2704,38 +2616,28 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                     <div style={{ fontSize: 13, marginBottom: 4 }}>
                                       （{pi + 1}）<MathText text={pt.prompt} />
                                     </div>
-                                    <input
-                                      className="input"
-                                      placeholder={`输入第（${pi + 1}）问答案或关键结论…`}
-                                      value={partMap[String(pi)] || ''}
-                                      onChange={(e) => {
+                                    <MathSymbolKeyboard part={pi+1} value={partMap[String(pi)] || ''}
+                                      locked={Boolean(submissionResult)||submittingExam} testId={'take-q'+idx+'-part-'+pi}
+                                      onChange={text=>{
                                         setConfirmUnansweredSubmit(false);
-                                        setUserAnswers((prev) => ({
-                                          ...prev,
-                                          [qid]: { ...(partMap || {}), [String(pi)]: e.target.value },
-                                        }));
-                                      }}
-                                    />
+                                        setUserAnswers(prev=>({...prev,[qid]:{...partMap,[String(pi)]:text}}));
+                                      }}/>
                                   </div>
                                 );
                               })}
                             </div>
                           ) : (
-                            <textarea
-                              className="textarea"
-                              rows={2}
-                              style={{ marginTop: 10 }}
-                              placeholder="在此输入你的答案或关键解答结论…"
-                              value={String(curVal || '')}
-                              onChange={(e) => {
+                            <MathSymbolKeyboard value={String(curVal || '')} testId={'take-q'+idx+'-input'}
+                              locked={Boolean(submissionResult)||submittingExam} onChange={text=>{
                                 setConfirmUnansweredSubmit(false);
-                                setUserAnswers((prev) => ({ ...prev, [qid]: e.target.value }));
-                              }}
-                              data-testid={`take-q${idx}-input`}
-                            />
+                                setUserAnswers(prev=>({...prev,[qid]:text}));
+                              }}/>
                           )}
 
-                          {itemGrade && (
+                          {itemGrade && !q.options?.length && <RubricGradingReportCard
+                            grade={itemGrade} question={q} answer={curVal} onOpenErrorBook={onOpenErrorBook}
+                            onReview={onAskTutorQuestion ? (prompt,context)=>onAskTutorQuestion(activeExam.subject,activeExam.grade_level,prompt,context) : undefined}/>}
+                          {itemGrade && Boolean(q.options?.length) && (
                             <div
                               className={`${itemGrade.correct ? 'callout-verified' : 'callout-danger'} hk-view-enter`}
                               style={{ marginTop: 10, fontSize: 12.5 }}
@@ -2791,7 +2693,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                   </div>
                                 )
                               )}
-                              {!itemGrade.correct && (onOpenErrorBook || onAskTutorQuestion) && (
+                              {!itemGrade.correct && !itemGrade.needs_teacher_review && (onOpenErrorBook || onAskTutorQuestion) && (
                                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                                   {onOpenErrorBook && (
                                     <button
@@ -2803,7 +2705,7 @@ export const ExamBuilderWorkspace: React.FC<ExamBuilderWorkspaceProps> = ({
                                       ✓ 已入错题本 · 查看 →
                                     </button>
                                   )}
-                                  {onAskTutorQuestion && (
+                                  {onAskTutorQuestion && Boolean(q.options?.length) && (
                                     <button
                                       type="button"
                                       className="btn btn-primary btn-sm"

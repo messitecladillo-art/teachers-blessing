@@ -1,0 +1,18 @@
+.lesson-timeline { --lesson-tone0:var(--accent);--lesson-tone1:var(--teal);--lesson-tone2:var(--warn);--lesson-tone3:var(--role-accent);color:var(--ink-primary);container-type:inline-size }
+.lesson-timeline header { display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center }
+.lesson-timeline header small { display:block;color:var(--ink-muted);font-size:12px }
+.lesson-rhythm { display:flex;gap:3px;margin:14px 0 20px;overflow-x:auto }
+.lesson-rhythm span { padding:7px 9px;color:white;border-radius:7px;font-size:12px;min-width:70px }
+.lesson-timeline-step { display:grid;grid-template-columns:120px minmax(0,1fr);gap:15px;margin-bottom:15px }
+.lesson-time { display:flex;flex-direction:column;align-items:flex-end;position:relative;font-size:11px;color:var(--ink-muted);padding:14px 16px 0 0;border-right:2px solid var(--border-strong) }
+.lesson-time b { color:var(--role-accent);white-space:nowrap;font-size:12px }
+.lesson-time > span { position:absolute;width:9px;height:9px;border-radius:50%;right:-5px;top:20px }
+.lesson-step-card { border:1px solid var(--border-strong);border-radius:15px;padding:15px;background:var(--surface-floating-glass);box-shadow:var(--elev-1);min-width:0 }
+.lesson-step-card h4 { margin:0 0 10px }
+.lesson-activities { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;font-size:13px }
+.lesson-activities b { display:block;color:var(--role-accent);font-size:12px;margin-bottom:5px }
+.lesson-step-card .math-text { min-width:0;max-width:100%;overflow-x:auto }
+.lesson-step-card details { font-size:13px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border-strong) }
+.lesson-step-card summary { color:var(--accent);font-weight:650;cursor:pointer }
+@container(max-width:650px){.lesson-activities{grid-template-columns:1fr}.lesson-timeline-step{grid-template-columns:1fr;gap:5px}.lesson-time{align-items:flex-start;border:0;padding:0}.lesson-time>span{display:none}}
+[data-presentation=on] .lesson-activities { font-size:16px }
