@@ -1,4 +1,6 @@
 import {RoleSweep} from './components/RoleSweep';
+import { flushSync } from 'react-dom';
+import { sweepFrom, sweepPage } from './components/liquid-glass/glass-sweep';
 import { DOMAIN_QUICK_PRESETS } from './data/disciplineTaxonomy';
 import type { Target } from './components/roadshow/Director';
 import './components/roadshow/director.css';
@@ -204,8 +206,40 @@ export const App: React.FC = () => {
   }, [roleNotice]);
   const onChangeRole = useCallback((role: 'teacher' | 'student') => {
     if (role === userRole) return;
-    setUserRole(role);
-    setRoleNotice(role === 'teacher' ? '已切换至教师教研视角' : '已切换至学生学习视角');
+    const commitRole = () => {
+      document.documentElement.dataset.role = role;
+      localStorage.setItem('eduforge_user_role', role);
+      setUserRole(role);
+      setRoleNotice(role === 'teacher' ? '已切换至教师教研视角' : '已切换至学生学习视角');
+    };
+    const anchor =
+      typeof document !== 'undefined'
+        ? document.querySelector<HTMLElement>('[aria-label="工作台视角"] [role="tab"][aria-selected="false"]') ??
+          document.querySelector<HTMLElement>('[aria-label="工作台视角"]')
+        : null;
+    if (anchor && typeof window !== 'undefined') {
+      const colors =
+        role === 'student'
+          ? (['#065f46', '#10b981', '#34d399', '#d1fae5'] as const)
+          : (['#1e3a8a', '#3b82f6', '#60a5fa', '#dbeafe'] as const);
+      const played = sweepPage({
+        ...sweepFrom(anchor, 'center'),
+        from: 'center',
+        colors,
+        tune: { gather: 95, snap: 135, beat: 0, run: 860, hold: 0.14, strike: 0.2 },
+        work: Promise.resolve(),
+        change: () => {
+          flushSync(() => {
+            commitRole();
+          });
+        },
+      });
+      if (!played) {
+        commitRole();
+      }
+      return;
+    }
+    commitRole();
   }, [userRole]);
   const onTogglePresentationMode = useCallback(() => setPresentationMode(v => !v), []);
   const perspective = { userRole, onChangeRole, presentationMode, onTogglePresentationMode };
