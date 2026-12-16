@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
+from contextlib import asynccontextmanager
 import json
 import re
 from typing import Any, AsyncGenerator
@@ -404,7 +407,7 @@ async def _stream_llm_once(
     }
 
 
-async def stream_llm(
+async def _stream_llm_unlimited(
     *,
     system_prompt: str,
     user_prompt: str,
@@ -479,7 +482,7 @@ async def stream_llm(
         text, thinking = "", ""
         for attempt in range(2):
             try:
-                text, thinking = await call_llm(
+                text, thinking = await _call_llm_unlimited(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     config=fallback_cfg,
@@ -501,7 +504,7 @@ async def stream_llm(
         yield {"type": "done", "thinking": thinking, "text": text}
 
 
-async def call_llm(
+async def _call_llm_unlimited(
     *,
     system_prompt: str,
     user_prompt: str,
@@ -547,7 +550,7 @@ async def call_llm(
                 data = resp.json()
         except (LLMGatewayError, httpx.HTTPError) as anth_exc:
             if cfg is not base_cfg and base_cfg.effective_api_key():
-                return await call_llm(
+                return await _call_llm_unlimited(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     config=base_cfg,
@@ -605,7 +608,7 @@ async def call_llm(
             data = resp.json()
     except (LLMGatewayError, httpx.HTTPError) as conn_exc:
         if cfg is not base_cfg and base_cfg.effective_api_key():
-            return await call_llm(
+            return await _call_llm_unlimited(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 config=base_cfg,
@@ -654,3 +657,75 @@ async def call_llm_json(
             role_hint=role_hint,
         )
         return extract_json_payload(repair_text), thinking
+
+_gate_lock = threading.Lock()
+_active_calls = 0
+
+def llm_concurrency_limit():
+    try:
+        return max(1, int(os.getenv("EDUFORGE_LLM_MAX_CONCURRENCY", "12")))
+    except ValueError:
+        return 12
+
+@asynccontextmanager
+async def llm_slot():
+    global _active_calls
+    acquired = False
+    try:
+        while not acquired:
+            with _gate_lock:
+                if _active_calls < llm_concurrency_limit():
+                    _active_calls += 1
+                    acquired = True
+            if not acquired:
+                await asyncio.sleep(.01)
+        yield
+    finally:
+        if acquired:
+            with _gate_lock:
+                _active_calls -= 1
+
+@asynccontextmanager
+async def _deadline(seconds):
+    """Timeout scope compatible with Python 3.10, without changing stream tasks."""
+    task = asyncio.current_task()
+    fired = False
+    baseline = task.cancelling() if hasattr(task, "cancelling") else 0
+    def expire():
+        nonlocal fired
+        fired = True
+        task.cancel()
+    timer = asyncio.get_running_loop().call_later(max(0, seconds), expire)
+    try:
+        yield
+    except asyncio.CancelledError:
+        if fired:
+            remaining = task.uncancel() if hasattr(task, "uncancel") else baseline
+            if remaining <= baseline:
+                raise TimeoutError("LLM deadline exceeded") from None
+        raise
+    finally:
+        timer.cancel()
+
+
+async def call_llm(**kwargs):
+    try:
+        async with _deadline(kwargs.get("timeout_sec", 180.0)):
+            async with llm_slot():
+                return await _call_llm_unlimited(**kwargs)
+    except TimeoutError as exc:
+        raise LLMGatewayError("教学服务等待或推理超时，请稍后重试。") from exc
+
+
+async def stream_llm(**kwargs):
+    try:
+        async with _deadline(kwargs.get("timeout_sec", 180.0)):
+            async with llm_slot():
+                stream = _stream_llm_unlimited(**kwargs)
+                try:
+                    async for event in stream:
+                        yield event
+                finally:
+                    await stream.aclose()
+    except TimeoutError as exc:
+        raise LLMGatewayError("教学服务等待或推理超时，请稍后重试。") from exc

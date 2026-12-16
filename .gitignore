@@ -30,3 +30,15 @@ vendor/ppt-master/docs/
 Thumbs.db
 .vscode/
 .idea/
+
+# Never version local compile caches or temporary SQLite databases
+*.tsbuildinfo
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-journal
+*.sqlite-journal
+*.sqlite3-journal

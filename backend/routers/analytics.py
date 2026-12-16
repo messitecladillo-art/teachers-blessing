@@ -1,6 +1,8 @@
 """Privacy-preserving Learning Analytics API: Local PII Desensitization + Deterministic Psychometrics + DOCX Export."""
 
 from __future__ import annotations
+from core.database import db_write_retry
+import asyncio
 
 import base64
 import csv
@@ -14,7 +16,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel
 
 from core.database import get_conn, log_telemetry, new_id, upsert_artifact
@@ -23,6 +25,7 @@ from core.sse import sse_event
 from engines.analytics_engine import (
     SAMPLE_CSV_CONTENT,
     compute_deterministic_analytics,
+    compute_analytics_async,
     desensitize_csv_text,
 )
 from engines.docx_compiler import compile_analytics_docx
@@ -72,7 +75,7 @@ class TeacherReviewReq(BaseModel):
 
 
 @router.get("/sample-csv")
-async def get_sample_csv() -> dict[str, Any]:
+def get_sample_csv() -> dict[str, Any]:
     return {
         "ok": True,
         "dataset_name": "高二数学导数与极值单元测验_48人明细",
@@ -81,7 +84,7 @@ async def get_sample_csv() -> dict[str, Any]:
 
 
 @router.get("/reports")
-async def list_analytics_reports() -> dict[str, Any]:
+def list_analytics_reports() -> JSONResponse:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM analytics_reports ORDER BY updated_at DESC").fetchall()
     reports = []
@@ -92,7 +95,8 @@ async def list_analytics_reports() -> dict[str, Any]:
         d["desensitize_summary"] = json.loads(d.pop("desensitize_summary_json") or "{}")
         d["teacher_reviewed"] = bool(d["teacher_reviewed"])
         reports.append(d)
-    return {"ok": True, "reports": reports}
+    # Build the response in this synchronous route's worker thread.
+    return JSONResponse({"ok": True, "reports": reports})
 
 
 def _col_letters_to_index(cell_ref: str) -> int | None:
@@ -267,7 +271,7 @@ def _decode_text_table_to_csv(raw_bytes: bytes) -> tuple[str, int]:
 
 
 @router.post("/parse-sheet")
-async def parse_uploaded_score_sheet(req: ParseSheetReq) -> dict[str, Any]:
+def parse_uploaded_score_sheet(req: ParseSheetReq) -> dict[str, Any]:
     fname = (req.filename or "成绩表格").strip()
     if fname.lower().endswith(".xls"):
         raise HTTPException(status_code=400, detail="暂不支持旧版 .xls 格式，请另存为 .xlsx 电子表格后导入")
@@ -307,7 +311,7 @@ async def parse_uploaded_score_sheet(req: ParseSheetReq) -> dict[str, Any]:
 @router.post("/desensitize-preview")
 async def preview_desensitize(req: DesensitizePreviewReq) -> dict[str, Any]:
     try:
-        res = desensitize_csv_text(req.csv_text)
+        res = await asyncio.to_thread(desensitize_csv_text,req.csv_text)
         return {
             "ok": True,
             "student_count": res["student_count"],
@@ -327,11 +331,11 @@ async def analyze_scores_stream(req: AnalyzeReq) -> StreamingResponse:
         t0 = time.time()
         try:
             yield sse_event("stage", {"stage": "desensitizing", "message": "正在执行本地姓名学号自动脱敏…"})
-            desens = desensitize_csv_text(req.csv_text)
+            desens = await asyncio.to_thread(desensitize_csv_text,req.csv_text)
             report_id = new_id("ana")
 
             yield sse_event("stage", {"stage": "computing", "message": "正在计算分数分布与区分度指标…"})
-            stats = compute_deterministic_analytics(desens, report_id)
+            stats = await compute_analytics_async(desens, report_id)
 
             yield sse_event("stage", {"stage": "diagnosing", "message": "正在生成薄弱点分析与教学建议…"})
             prompt = (
@@ -365,8 +369,8 @@ async def analyze_scores_stream(req: AnalyzeReq) -> StreamingResponse:
                 "teacher_reviewed": False,
                 "teacher_note": req.teacher_note,
             }
-            docx_path = compile_analytics_docx(report_obj, report_id)
-            art = upsert_artifact(
+            docx_path = await asyncio.to_thread(compile_analytics_docx,report_obj, report_id)
+            art = await asyncio.to_thread(upsert_artifact,
                 None,
                 title=f"学情报告：{req.title}",
                 category="docx_analytics",
@@ -379,32 +383,35 @@ async def analyze_scores_stream(req: AnalyzeReq) -> StreamingResponse:
                 meta={"report_id": report_id},
             )
             now = time.time()
-            with get_conn() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO analytics_reports (id, title, dataset_name, stats_json, ai_narrative_json, desensitize_summary_json, teacher_reviewed, teacher_note, artifact_id, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-                    """,
-                    (
-                        report_id,
-                        req.title,
-                        req.dataset_name,
-                        json.dumps(stats, ensure_ascii=False),
-                        json.dumps(narrative, ensure_ascii=False),
-                        json.dumps(desens_meta, ensure_ascii=False),
-                        req.teacher_note,
-                        art["id"],
-                        now,
-                        now,
-                    ),
-                )
+            @db_write_retry
+            def _db_task_383():
+                with get_conn() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO analytics_reports (id, title, dataset_name, stats_json, ai_narrative_json, desensitize_summary_json, teacher_reviewed, teacher_note, artifact_id, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                        """,
+                        (
+                            report_id,
+                            req.title,
+                            req.dataset_name,
+                            json.dumps(stats, ensure_ascii=False),
+                            json.dumps(narrative, ensure_ascii=False),
+                            json.dumps(desens_meta, ensure_ascii=False),
+                            req.teacher_note,
+                            art["id"],
+                            now,
+                            now,
+                        ),
+                    )
+            await asyncio.to_thread(_db_task_383)
 
             duration_ms = int((time.time() - t0) * 1000)
-            log_telemetry("analytics", "analyze", duration_ms=duration_ms, verified_ok=True)
+            await asyncio.to_thread(log_telemetry,"analytics", "analyze", duration_ms=duration_ms, verified_ok=True)
             report_obj["artifact_id"] = art["id"]
             yield sse_event("result", {"report": report_obj, "artifact": art, "duration_ms": duration_ms})
         except Exception as exc:
-            log_telemetry("analytics", "analyze_error", verified_ok=False, meta={"error": str(exc)})
+            await asyncio.to_thread(log_telemetry,"analytics", "analyze_error", verified_ok=False, meta={"error": str(exc)})
             yield sse_event("error", {"message": f"学情诊断失败：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
@@ -412,41 +419,47 @@ async def analyze_scores_stream(req: AnalyzeReq) -> StreamingResponse:
 
 @router.put("/{report_id}/review")
 async def teacher_sign_off_report(report_id: str, req: TeacherReviewReq) -> dict[str, Any]:
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM analytics_reports WHERE id = ?", (report_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="学情报告不存在")
-
-        report_obj = {
-            "id": report_id,
-            "title": row["title"],
-            "stats": json.loads(row["stats_json"] or "{}"),
-            "ai_narrative": json.loads(row["ai_narrative_json"] or "{}"),
-            "desensitize_summary": json.loads(row["desensitize_summary_json"] or "{}"),
-            "teacher_reviewed": req.teacher_reviewed,
-            "teacher_note": req.teacher_note,
-        }
-        docx_path = compile_analytics_docx(report_obj, report_id)
-        art = upsert_artifact(
-            row["artifact_id"] or None,
-            title=f"学情报告：{row['title']}",
-            category="docx_analytics",
-            module="analytics",
-            filename=docx_path.name,
-            file_path=str(docx_path),
-            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            size_bytes=docx_path.stat().st_size,
-            verified_status="verified" if req.teacher_reviewed else "needs_review",
-            meta={"report_id": report_id},
-        )
-        conn.execute(
-            """
-            UPDATE analytics_reports SET teacher_reviewed = ?, teacher_note = ?, artifact_id = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (1 if req.teacher_reviewed else 0, req.teacher_note, art["id"], time.time(), report_id),
-        )
-    log_telemetry("analytics", "teacher_review", verified_ok=True, human_edited=True)
+    def _load_report():
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM analytics_reports WHERE id = ?", (report_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="学情报告不存在")
+            return dict(row)
+    row = await asyncio.to_thread(_load_report)
+    report_obj = {
+        "id": report_id,
+        "title": row["title"],
+        "stats": json.loads(row["stats_json"] or "{}"),
+        "ai_narrative": json.loads(row["ai_narrative_json"] or "{}"),
+        "desensitize_summary": json.loads(row["desensitize_summary_json"] or "{}"),
+        "teacher_reviewed": req.teacher_reviewed,
+        "teacher_note": req.teacher_note,
+    }
+    docx_path = await asyncio.to_thread(compile_analytics_docx,report_obj, report_id)
+    art = await asyncio.to_thread(upsert_artifact,
+        row["artifact_id"] or None,
+        title=f"学情报告：{row['title']}",
+        category="docx_analytics",
+        module="analytics",
+        filename=docx_path.name,
+        file_path=str(docx_path),
+        mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size_bytes=docx_path.stat().st_size,
+        verified_status="verified" if req.teacher_reviewed else "needs_review",
+        meta={"report_id": report_id},
+    )
+    @db_write_retry
+    def _save_review():
+        with get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE analytics_reports SET teacher_reviewed = ?, teacher_note = ?, artifact_id = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (1 if req.teacher_reviewed else 0, req.teacher_note, art["id"], time.time(), report_id),
+            )
+    await asyncio.to_thread(_save_review)
+    await asyncio.to_thread(log_telemetry,"analytics", "teacher_review", verified_ok=True, human_edited=True)
     return {"ok": True, "artifact": art, "teacher_reviewed": req.teacher_reviewed}
 
 
@@ -471,11 +484,11 @@ def _delete_analytics_report_row(report_id: str) -> dict[str, Any]:
 
 
 @router.delete("/reports/{report_id}")
-async def delete_analytics_report_by_reports_path(report_id: str) -> dict[str, Any]:
+def delete_analytics_report_by_reports_path(report_id: str) -> dict[str, Any]:
     return _delete_analytics_report_row(report_id)
 
 
 @router.delete("/{report_id}")
-async def delete_analytics_report_direct(report_id: str) -> dict[str, Any]:
+def delete_analytics_report_direct(report_id: str) -> dict[str, Any]:
     return _delete_analytics_report_row(report_id)
 

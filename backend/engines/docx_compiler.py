@@ -15,6 +15,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Inches, Pt, RGBColor
 
 from core.config import EXPORTS_DIR
+from core.plotting import serial_plot
 from engines.math_verifier import extract_plottable_expression, sample_function_plot
 
 
@@ -240,6 +241,7 @@ def _add_section_heading(doc: Document, text: str) -> None:
     _add_cn_run(p, text, bold=True, size=13, color=(27, 77, 62), cn_font="黑体")
 
 
+@serial_plot
 def _render_lesson_plot_png(lesson: dict[str, Any], lesson_id: str) -> Path | None:
     """Render a clean Matplotlib mathematical schematic for lessons mentioning a univariate f(x)."""
     probe_text = " ".join(
@@ -259,15 +261,15 @@ def _render_lesson_plot_png(lesson: dict[str, Any], lesson_id: str) -> Path | No
         return None
 
     try:
-        import matplotlib
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.font_manager import FontProperties
+        from matplotlib.text import Text
+        from engines.analytics_engine import _cjk_path
 
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-
-        plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
-        plt.rcParams["axes.unicode_minus"] = False
-
-        fig, ax = plt.subplots(figsize=(6.4, 3.2), dpi=220)
+        fig = Figure(figsize=(6.4, 3.2), dpi=220)
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
         fig.patch.set_facecolor("#FDFCF9")
         ax.set_facecolor("#FFFFFF")
         ax.axhline(0, color="#94A3B8", linewidth=1.0)
@@ -299,10 +301,13 @@ def _render_lesson_plot_png(lesson: dict[str, Any], lesson_id: str) -> Path | No
 
         ax.set_title(f"数形结合直观示意图：f(x) = {expr_str}", fontsize=10.5, color="#14191F", pad=8)
         ax.legend(loc="upper right", frameon=True, facecolor="#FDFCF9", edgecolor="#DFD8CB", fontsize=8.5)
-        plt.tight_layout()
+        if _cjk_path:
+            for text in fig.findobj(match=Text):
+                text.set_fontproperties(FontProperties(fname=_cjk_path, size=text.get_fontsize()))
+        fig.tight_layout()
         png_path = EXPORTS_DIR / f"lesson_plot_{lesson_id}.png"
         fig.savefig(str(png_path), dpi=220)
-        plt.close(fig)
+        fig.clear()
         return png_path
     except Exception:
         return None

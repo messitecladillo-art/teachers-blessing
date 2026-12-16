@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import type { CalendarTaskItem, CourseRecord } from '../../types';
 import { apiJson } from '../../services/api';
 import './review.css';
@@ -21,8 +21,8 @@ export function EbbinghausReviewStrip({course,onWhiteboard,onCalendar,onQuiz}:{c
  const current=states.findIndex(s=>s==='due');
  return <section className="review-strip" aria-label="七天抗遗忘复习节奏">
  <header><div><h3>7 天抗遗忘复习节奏</h3><small>记忆保持曲线为示意 · 完成状态联动本课程学习与日历记录</small></div><button type="button" className="btn btn-ghost btn-sm" onClick={onCalendar}>复习日历 →</button></header>
- <svg viewBox="0 0 800 90" preserveAspectRatio="none" aria-label="复习节奏参考曲线"><path d="M20 12Q70 65 120 74L140 18Q230 60 315 69L340 18Q460 53 500 62L530 18Q660 43 780 52" fill="none" stroke="var(--role-accent)" strokeWidth="2.5"/><path d="M20 12Q70 65 120 74L140 18Q230 60 315 69L340 18Q460 53 500 62L530 18Q660 43 780 52L780 88H20Z" fill="var(--role-accent-soft)"/></svg>
- <div className="review-nodes">{milestones.map((day,i)=><button key={day} type="button" data-state={states[i]} aria-current={current===i?'step':undefined}
+ <svg key={course.id} viewBox="0 0 800 90" preserveAspectRatio="none" aria-label="复习节奏参考曲线"><path className="hk-chart-draw" pathLength="1" d="M20 12Q70 65 120 74L140 18Q230 60 315 69L340 18Q460 53 500 62L530 18Q660 43 780 52" fill="none" stroke="var(--role-accent)" strokeWidth="2.5"/><path d="M20 12Q70 65 120 74L140 18Q230 60 315 69L340 18Q460 53 500 62L530 18Q660 43 780 52L780 88H20Z" fill="var(--role-accent-soft)"/></svg>
+ <div className="review-nodes">{milestones.map((day,i)=><button key={course.id+day} className="hk-stagger-item" style={{'--stagger-index':i} as CSSProperties} type="button" data-state={states[i]} aria-current={current===i?'step':undefined}
    onClick={i===0||i===2?onWhiteboard:i===3?onQuiz:onCalendar}>
    <small>Day {day}</small><b>{['首学建构','黄金巩固','变式强化','综合检测'][i]}</b><span>{states[i]==='done'?'✓ 已完成':current===i?'今日建议复习':states[i]==='locked'?'待解锁 · 可查看安排':'待复习'}</span>
  </button>)}</div>

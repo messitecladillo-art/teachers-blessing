@@ -158,3 +158,13 @@ async def purge_privacy_data(restore_showcase: bool = False) -> dict[str, Any]:
         "removed_files": removed_files,
         "restored_showcase": restore_showcase,
     }
+
+
+@router.get("/benchmarks")
+def benchmark_summary_endpoint() -> dict[str, Any]:
+    """Read-only report projection; FastAPI dispatches sync routes to its pool."""
+    from engines.benchmark_summary import aggregate_benchmarks
+    try:
+        return aggregate_benchmarks()
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(status_code=503, detail="评测报告暂不可用，请使用已标注来源的静态快照") from None

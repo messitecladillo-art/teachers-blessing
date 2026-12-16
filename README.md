@@ -1,6 +1,28 @@
-# 知学工作台 · EduForge Studio (v4.2)
+# 知学工作台 · EduForge Studio（阶段十六）
 
 面向课程学习与教学备课的全栈工作台，基于 FastAPI 与 React 19 + TypeScript + KaTeX 构建，覆盖系统建课、白板交互课堂、个人知识库与 7 大教学研习工坊。
+
+## 阶段十一至十六集成
+
+- 保留阶段11/12/12.5的角色扫光、数字滚动、SVG绘出、Spotlight与减少动效适配。
+- SQLite重试、常驻SymPy工作池、绘图隔离与LLM并发限制；三档真实本机Uvicorn压测的原始JSON与报告位于[backend/benchmarks/results](backend/benchmarks/results)。
+- 三套教育Benchmark共74条，数学黄金自检30/30；零分安全率8/8，其中2条是待教师复核临时0分。参考分为项目合成标注，不能冒称外部教师盲评。
+- 首页、Ctrl+K、Alt+D可进入“评测与抗压基准台”。Mock分数与真实在线分数严格分开；当前交付未包含真实在线模型成绩。
+- 本轮验收：157项离线后端测试通过，亮色/暗黑投影/390px浏览器验收通过，控制台0错误。验收详情见[阶段十六记录](docs/acceptance/phase-16.md)。
+
+### 直接体验静态版本
+
+完整下载后在项目根目录执行 `python3 serve_demo.py`，或在Mac双击“打开演示.command”（需要Python3）。这只启动本机静态服务，不调用模型、不需要密钥。根目录的 `index.html`、`assets/`、`demo-data/` 已同步为阶段十六构建，保留现有GitHub Pages分支发布方式。
+
+### 接入真实模型评测
+
+在本机安全设置 `EVAL_GENERAL_BASE_URL` / `EVAL_GENERAL_API_KEY` / `EVAL_GENERAL_MODEL` 与 `EVAL_OMNIEDU_BASE_URL` / `EVAL_OMNIEDU_API_KEY` / `EVAL_OMNIEDU_MODEL` 后，从项目根目录执行：
+
+```sh
+bash backend/benchmarks/run_live_eval.sh
+```
+
+脚本先冒烟、后全量，并保留检查点；缺少配置直接退出，不回显密钥。后端读取真实live报告后，基准台刷新即可显示在线结果。静态快照始终明确其来源，不会将Mock预览冒充真实模型分数。
 
 ## 核心功能模块
 

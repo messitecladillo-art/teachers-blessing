@@ -1357,7 +1357,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       }}>影院全屏预演</button>
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-surface btn-sm hk-pressable"
                       disabled={savingSlide}
                       title="全屏课堂放映并开启激光教鞭 (F5)"
                       onClick={async () => {
@@ -1372,7 +1372,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
                       }}
                       data-testid="btn-ppt-fullscreen"
                     >
-                      <IconSpeakerPlay size={12} /> 全屏放映
+                      <IconSpeakerPlay size={12} /> 语音播讲放映
                     </button>
                     <button
                       ref={presenterBtnRef}

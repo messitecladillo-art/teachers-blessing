@@ -1,6 +1,7 @@
 """Source document upload & Markdown extraction via ppt-master's source_to_md.py."""
 
 from __future__ import annotations
+import asyncio
 
 from pathlib import Path
 from typing import Any
@@ -54,8 +55,8 @@ async def upload_and_parse_source(file: UploadFile = File(...)) -> dict[str, Any
     dest_path.write_bytes(raw_bytes)
 
     try:
-        parsed = convert_uploaded_source_to_markdown(dest_path)
-        idx_res = index_uploaded_document(uid, orig_name, dest_path)
+        parsed = await asyncio.to_thread(convert_uploaded_source_to_markdown,dest_path)
+        idx_res = await asyncio.to_thread(index_uploaded_document,uid, orig_name, dest_path)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"文档解析失败：{exc}") from exc
 
@@ -75,18 +76,18 @@ async def upload_and_parse_source(file: UploadFile = File(...)) -> dict[str, Any
 
 
 @router.get("/list")
-async def list_sources() -> dict[str, Any]:
+def list_sources() -> dict[str, Any]:
     return {"ok": True, "documents": list_indexed_documents()}
 
 
 @router.get("/search")
 async def search_sources(q: str = Query(""), doc_id: str = Query(""), limit: int = Query(5)) -> dict[str, Any]:
-    hits = search_source_chunks(q, doc_id=doc_id or None, limit=max(1, min(12, limit)))
+    hits = await asyncio.to_thread(search_source_chunks,q, doc_id=doc_id or None, limit=max(1, min(12, limit)))
     return {"ok": True, "results": hits, "total": len(hits)}
 
 
 @router.get("/{doc_id}/chunks")
-async def get_source_chunks_endpoint(doc_id: str) -> dict[str, Any]:
+def get_source_chunks_endpoint(doc_id: str) -> dict[str, Any]:
     return {"ok": True, "chunks": get_document_chunks(doc_id)}
 
 
@@ -95,7 +96,7 @@ class RenameSourceReq(BaseModel):
 
 
 @router.patch("/{doc_id}")
-async def rename_source_endpoint(doc_id: str, req: RenameSourceReq) -> dict[str, Any]:
+def rename_source_endpoint(doc_id: str, req: RenameSourceReq) -> dict[str, Any]:
     try:
         updated = rename_indexed_document(doc_id, req.title)
     except ValueError as exc:
@@ -106,7 +107,7 @@ async def rename_source_endpoint(doc_id: str, req: RenameSourceReq) -> dict[str,
 
 
 @router.delete("/{doc_id}")
-async def delete_source_endpoint(doc_id: str) -> dict[str, Any]:
+def delete_source_endpoint(doc_id: str) -> dict[str, Any]:
     deleted = delete_indexed_document(doc_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="讲义资料不存在")

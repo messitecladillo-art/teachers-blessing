@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import random
+from functools import wraps
 import time
 import uuid
 from contextlib import contextmanager
@@ -20,12 +22,32 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
+def run_with_db_retry(fn, max_retries=4):
+    """Retry a whole transaction after its connection has rolled back and closed."""
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except sqlite3.OperationalError as exc:
+            if not any(word in str(exc).lower() for word in ("locked", "busy")) or attempt >= max_retries:
+                raise
+            time.sleep(.025 * 2 ** attempt + random.uniform(0, .008))
+
+
+def db_write_retry(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        return run_with_db_retry(lambda: fn(*args, **kwargs))
+    return wrapped
+
+
 @contextmanager
 def get_conn() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(str(DB_PATH), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute("PRAGMA busy_timeout=10000;")
         conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         yield conn
         conn.commit()
@@ -33,6 +55,7 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+@db_write_retry
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(
@@ -290,6 +313,7 @@ def init_db() -> None:
         )
 
 
+@db_write_retry
 def log_telemetry(
     module: str,
     action: str,
@@ -316,6 +340,7 @@ def log_telemetry(
         )
 
 
+@db_write_retry
 def upsert_artifact(
     artifact_id: str | None,
     *,
@@ -417,6 +442,7 @@ def get_artifact(artifact_id: str) -> dict[str, Any] | None:
     return _row_to_artifact(row) if row else None
 
 
+@db_write_retry
 def delete_artifact(artifact_id: str) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM artifacts WHERE id = ?", (artifact_id,))
@@ -462,6 +488,7 @@ def get_telemetry_summary() -> dict[str, Any]:
     }
 
 
+@db_write_retry
 def unlink_course_companion(conn: sqlite3.Connection, field_key: str, target_id: str) -> int:
     """Remove deleted companion record reference (lesson_id / deck_id / exam_id / mindmap_id) from courses.linked_ids_json."""
     if not field_key or not target_id:
@@ -493,6 +520,7 @@ def unlink_course_companion(conn: sqlite3.Connection, field_key: str, target_id:
     return updated
 
 
+@db_write_retry
 def purge_all_tables() -> dict[str, int]:
     """Delete all user records and telemetry from SQLite."""
     tables = [

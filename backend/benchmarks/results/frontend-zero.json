@@ -1,0 +1,8 @@
+{
+  "baseline": "阶段12.5完整项目",
+  "files_including_build_cache": 349,
+  "acceptance_files_excluding_build_cache": 348,
+  "frontend_files_including_cache": 197,
+  "differences": [],
+  "note": "阶段十三遗留的本地 tsbuildinfo 编译缓存已恢复为阶段12.5基线字节；前端源码和静态产物未改动。"
+}

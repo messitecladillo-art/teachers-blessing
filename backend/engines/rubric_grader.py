@@ -105,11 +105,36 @@ def _score(payload, rubric, maximum):
                                scored, list(dict.fromkeys(tags)), review)
 
 
-async def grade_subjective_question(
-    q: dict[str, Any], user_val: Any, *, subject: str = "", grade_level: str = ""
-) -> DetailedGradeResult:
+def grade_local_question(q: dict[str, Any], user_val: Any) -> DetailedGradeResult | None:
+    """Return a provable local score, or None when semantic review is required.
+
+    Optional expected_answer rubric steps support explicitly structured answers.
+    Free prose is never awarded partial credit by length or keyword matching.
+    """
     maximum = float(q.get("score") or q.get("points") or 5)
     parts = q.get("parts") or []
+    rubric = q.get("rubric_steps") or []
+    if isinstance(user_val, dict) and not parts and rubric and all("expected_answer" in s for s in rubric):
+        ids = {str(s["step_id"]) for s in rubric}
+        if (len(ids) != len(rubric) or set(user_val) - ids
+                or not math.isclose(sum(_number(s["points"]) for s in rubric), maximum)
+                or any(_number(s["points"]) <= 0 for s in rubric)):
+            return None
+        scored = []
+        for step in rubric:
+            value = user_val.get(str(step["step_id"]), "")
+            if not isinstance(value, str):
+                return None
+            answer, expected = _clean(value), _clean(step["expected_answer"])
+            matched = not _empty(answer) and (answer == expected or _equivalent(answer, expected))
+            points = float(step["points"]) if matched else 0.0
+            scored.append({"step_id": step["step_id"], "criterion": step["criterion"],
+                           "earned_points": points, "max_points": float(step["points"]),
+                           "error_tag": "" if matched else "未提供或未匹配采分点",
+                           "feedback": "明确结构化采分点核对通过" if matched else "该项未获分，允许教师复核其他表述"})
+        earned = sum(s["earned_points"] for s in scored)
+        return DetailedGradeResult(earned, maximum, earned == maximum, "逐步核对显式结构化答案", "local_steps",
+                                   scored, list(dict.fromkeys(s["error_tag"] for s in scored if s["error_tag"])))
     if parts:
         data = user_val if isinstance(user_val, dict) else {"0": user_val}
         pairs = [(_clean(data.get(str(i), data.get(i))), _clean(part.get("answer")))
@@ -122,9 +147,23 @@ async def grade_subjective_question(
         return DetailedGradeResult(maximum, maximum, True, "答案核对一致", "text_exact")
     if all(a and (a == b or _equivalent(a, b)) for a, b in pairs):
         return DetailedGradeResult(maximum, maximum, True, "代数等价", "symbolic_exact")
+    return None
+
+
+async def grade_subjective_question(
+    q: dict[str, Any], user_val: Any, *, subject: str = "", grade_level: str = "", allow_llm: bool = True,
+    call_json=None,
+) -> DetailedGradeResult:
+    maximum = float(q.get("score") or q.get("points") or 5)
+    local = await asyncio.to_thread(grade_local_question, q, user_val)
+    if local is not None:
+        return local
+    if not allow_llm:
+        return DetailedGradeResult(0.0, maximum, False, "离线无法确定语义采分，待教师复核",
+                                   "pending_teacher_review", needs_teacher_review=True)
 
     try:
-        payload, _ = await asyncio.wait_for(call_llm_json(
+        payload, _ = await asyncio.wait_for((call_json or call_llm_json)(
             system_prompt=_PROMPT,
             user_prompt=json.dumps({"subject": subject, "grade_level": grade_level, "question": q,
                                     "max_points": maximum, "student_answer": user_val}, ensure_ascii=False),

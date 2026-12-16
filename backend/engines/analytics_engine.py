@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import math
@@ -13,7 +15,9 @@ from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from core.plotting import serial_plot as _serial_plot
 import numpy as np
 
 from core.config import EXPORTS_DIR
@@ -33,8 +37,8 @@ if not any(n in _available for n in _candidates) and _cjk_path:
     except (OSError, RuntimeError, TypeError, ValueError):
         pass
 _available = {f.name for f in font_manager.fontManager.ttflist}
-plt.rcParams["font.sans-serif"] = next(([n] for n in _candidates if n in _available), ["DejaVu Sans"])
-plt.rcParams["axes.unicode_minus"] = False
+matplotlib.rcParams["font.sans-serif"] = next(([n] for n in _candidates if n in _available), ["DejaVu Sans"])
+matplotlib.rcParams["axes.unicode_minus"] = False
 
 # Built-in realistic 48-student senior high math test CSV (with simulated PII fields to demonstrate local redaction)
 SAMPLE_CSV_CONTENT = """学号,姓名,班级,手机号,总分,Q1_导数几何意义(10分),Q2_切线方程(10分),Q3_单调区间求解(15分),Q4_极值与驻点辨析(15分),Q5_含参单调性讨论(25分),Q6_极值最值综合压轴(25分)
@@ -347,13 +351,16 @@ def compute_deterministic_analytics(masked_data: dict[str, Any], report_id: str)
     }
 
 
+@_serial_plot
 def _render_analytics_chart(
     scores: list[float],
     buckets: list[tuple[str, int]],
     item_metrics: list[dict[str, Any]],
     out_path: Path,
 ) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), dpi=180)
+    fig = Figure(figsize=(11, 4.2), dpi=180)
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(1, 2)
     fig.patch.set_facecolor("#FFFFFF")
 
     # Left: Score bucket bar chart
@@ -392,6 +399,18 @@ def _render_analytics_chart(
         from matplotlib.text import Text
         for _text in fig.findobj(Text):
             _text.set_fontproperties(font_manager.FontProperties(fname=_cjk_path, size=_text.get_fontsize()))
-    plt.tight_layout(pad=2.0)
-    plt.savefig(str(out_path), dpi=180)
-    plt.close(fig)
+    fig.tight_layout(pad=2.0)
+    fig.savefig(str(out_path), dpi=180)
+    fig.clear()
+
+
+# Rendering is already serial: queue these jobs in a dedicated executor rather
+# than consuming all generic I/O worker threads while waiting on the plot lock.
+_analytics_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analytics-render")
+
+
+async def compute_analytics_async(desensitized, report_id):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _analytics_executor, compute_deterministic_analytics, desensitized, report_id
+    )

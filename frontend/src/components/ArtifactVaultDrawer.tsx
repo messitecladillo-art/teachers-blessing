@@ -221,7 +221,7 @@ export const ArtifactVaultDrawer: React.FC<ArtifactVaultDrawerProps> = ({
   return createPortal(
     <div className={`drawer-backdrop ${phase}`} onClick={onClose} data-testid="artifact-vault-drawer">
       <div
-        className={`drawer-panel ${phase}`}
+        className={`drawer-panel hk-drawer-slide ${phase}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="artifact-vault-drawer-title"

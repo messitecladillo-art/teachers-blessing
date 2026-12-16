@@ -1,6 +1,7 @@
 """Courses, Marketplace, Interactive Whiteboard Classroom, and Printable Cheatsheet API."""
 
 from __future__ import annotations
+from core.database import db_write_retry
 
 import asyncio
 import datetime
@@ -695,7 +696,7 @@ class CustomCheatsheetReq(BaseModel):
 
 
 @router.get("")
-async def list_courses_endpoint(status: str = "all", q: str = "") -> dict[str, Any]:
+def list_courses_endpoint(status: str = "all", q: str = "") -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM courses ORDER BY updated_at DESC").fetchall()
     all_courses = [_row_to_course(r) for r in rows]
@@ -795,7 +796,7 @@ def _clean_mkt_phrase(raw: Any, max_len: int = 56) -> str:
 
 
 @router.get("/marketplace")
-async def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: str = "curated") -> dict[str, Any]:
+def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: str = "curated") -> dict[str, Any]:
     topics = load_pedagogy_corpus()
     items: list[dict[str, Any]] = []
     seen_titles: set[str] = set()
@@ -912,7 +913,7 @@ async def get_marketplace_endpoint(category: str = "全部", q: str = "", tab: s
 
 
 @router.post("/enroll")
-async def enroll_marketplace_course(req: EnrollReq) -> dict[str, Any]:
+def enroll_marketplace_course(req: EnrollReq) -> dict[str, Any]:
     mid = (req.market_id or "").strip()
     desired_mode = "teaching" if (req.mode or "").strip() == "teaching" else "self_study"
     spec = next((b for b in FEATURED_BENTO_SPEC if b["market_id"] == mid), None)
@@ -1026,7 +1027,7 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
                 for ch in chunks[:2]:
                     src_snippets.append(f"【{ch.get('chapter_title', '章节')}】{ch.get('content', '')[:320]}")
             if not src_snippets:
-                hits = search_source_chunks(prompt_text, limit=2)
+                hits = await asyncio.to_thread(search_source_chunks,prompt_text, limit=2)
                 for h in hits:
                     src_snippets.append(f"【{h.get('doc_title', '')} - {h.get('chapter_title', '')}】{h.get('content', '')[:320]}")
 
@@ -1272,8 +1273,8 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
                     },
                     custom_title=title,
                 )
-                xml_str, xml_path = compile_drawio_xml(mm_graph, mm_id)
-                mm_art = upsert_artifact(
+                xml_str, xml_path = await asyncio.to_thread(compile_drawio_xml,mm_graph, mm_id)
+                mm_art = await asyncio.to_thread(upsert_artifact,
                     None,
                     title=f"知识结构图：{title}",
                     category="drawio",
@@ -1284,14 +1285,17 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
                     size_bytes=xml_path.stat().st_size,
                     meta={"mindmap_id": mm_id},
                 )
-                with get_conn() as conn:
-                    conn.execute(
-                        """
-                        INSERT INTO mindmaps (id, title, subject, domain_id, branch, graph_json, drawio_xml, artifact_id, created_at, updated_at)
-                        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?)
-                        """,
-                        (mm_id, title, subject, json.dumps(mm_graph, ensure_ascii=False), xml_str, mm_art["id"], now, now),
-                    )
+                @db_write_retry
+                def _db_task_1287():
+                    with get_conn() as conn:
+                        conn.execute(
+                            """
+                            INSERT INTO mindmaps (id, title, subject, domain_id, branch, graph_json, drawio_xml, artifact_id, created_at, updated_at)
+                            VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?)
+                            """,
+                            (mm_id, title, subject, json.dumps(mm_graph, ensure_ascii=False), xml_str, mm_art["id"], now, now),
+                        )
+                await asyncio.to_thread(_db_task_1287)
             except Exception:
                 mm_id = ""
 
@@ -1301,36 +1305,40 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
             }
             first_lec_id = units_norm[0]["lectures"][0]["id"] if units_norm and units_norm[0]["lectures"] else ""
 
-            with get_conn() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO courses (
-                        id, title, subtitle, subject, grade_level, curator, source_label, cover_image,
-                        status, progress_pct, mode, description, units_json, cheatsheet_json,
-                        linked_ids_json, weekly_sessions_json, last_lecture_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, '知学工作台 · 自建课程', '我的课程生成', ?, 'in_progress', 0, ?, ?, ?, ?, ?, '{}', ?, ?, ?)
-                    """,
-                    (
-                        cid,
-                        title,
-                        f"{subject} · {grade_level}",
-                        subject,
-                        grade_level,
-                        cover,
-                        req.mode,
-                        description,
-                        json.dumps(units_norm, ensure_ascii=False),
-                        json.dumps(cheatsheet, ensure_ascii=False),
-                        json.dumps(linked_ids, ensure_ascii=False),
-                        first_lec_id,
-                        now,
-                        now,
-                    ),
-                )
-                row = conn.execute("SELECT * FROM courses WHERE id = ?", (cid,)).fetchone()
+            @db_write_retry
+            def _db_task_1304():
+                with get_conn() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO courses (
+                            id, title, subtitle, subject, grade_level, curator, source_label, cover_image,
+                            status, progress_pct, mode, description, units_json, cheatsheet_json,
+                            linked_ids_json, weekly_sessions_json, last_lecture_id, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, '知学工作台 · 自建课程', '我的课程生成', ?, 'in_progress', 0, ?, ?, ?, ?, ?, '{}', ?, ?, ?)
+                        """,
+                        (
+                            cid,
+                            title,
+                            f"{subject} · {grade_level}",
+                            subject,
+                            grade_level,
+                            cover,
+                            req.mode,
+                            description,
+                            json.dumps(units_norm, ensure_ascii=False),
+                            json.dumps(cheatsheet, ensure_ascii=False),
+                            json.dumps(linked_ids, ensure_ascii=False),
+                            first_lec_id,
+                            now,
+                            now,
+                        ),
+                    )
+                    row = conn.execute("SELECT * FROM courses WHERE id = ?", (cid,)).fetchone()
+                return row,
+            (row,) = await asyncio.to_thread(_db_task_1304)
 
             dur_ms = int((time.time() - t0) * 1000)
-            log_telemetry("course", "craft", duration_ms=dur_ms, verified_ok=True, meta={"course_id": cid})
+            await asyncio.to_thread(log_telemetry,"course", "craft", duration_ms=dur_ms, verified_ok=True, meta={"course_id": cid})
             yield sse_event("result", {"course": _row_to_course(row), "duration_ms": dur_ms})
         except Exception as exc:
             yield sse_event("error", {"message": f"课程创建失败：{sanitize_user_error(exc)}"})
@@ -1339,7 +1347,7 @@ async def craft_course_stream(req: CraftCourseReq) -> StreamingResponse:
 
 
 @router.get("/{course_id}")
-async def get_course_detail(course_id: str) -> dict[str, Any]:
+def get_course_detail(course_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
     if not row:
@@ -1358,7 +1366,7 @@ async def get_course_detail(course_id: str) -> dict[str, Any]:
 
 
 @router.patch("/{course_id}")
-async def update_course_meta(course_id: str, req: CourseUpdateReq) -> dict[str, Any]:
+def update_course_meta(course_id: str, req: CourseUpdateReq) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
         if not row:
@@ -1374,7 +1382,7 @@ async def update_course_meta(course_id: str, req: CourseUpdateReq) -> dict[str, 
 
 
 @router.delete("/{course_id}")
-async def delete_course(course_id: str) -> dict[str, Any]:
+def delete_course(course_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
     if cur.rowcount == 0:
@@ -1383,7 +1391,7 @@ async def delete_course(course_id: str) -> dict[str, Any]:
 
 
 @router.post("/{course_id}/expand")
-async def expand_course_with_material(course_id: str, req: ExpandCourseReq) -> dict[str, Any]:
+def expand_course_with_material(course_id: str, req: ExpandCourseReq) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
     if not row:
@@ -1472,7 +1480,7 @@ async def expand_course_with_material(course_id: str, req: ExpandCourseReq) -> d
 
 
 @router.patch("/{course_id}/progress")
-async def update_lecture_progress(course_id: str, req: UpdateProgressReq) -> dict[str, Any]:
+def update_lecture_progress(course_id: str, req: UpdateProgressReq) -> dict[str, Any]:
     if req.mastery not in MASTERY_WEIGHTS:
         raise HTTPException(status_code=400, detail="无效的掌握状态")
 
@@ -1698,7 +1706,7 @@ async def _run_whiteboard_chat_turn(
     from engines.credits_engine import consume_action_credits
     from engines.semantic_bank import get_omniedu_task_spec
 
-    cred_check = consume_action_credits("whiteboard_chat", f"课堂追问：{(msg_text or '配图诊断')[:16]}")
+    cred_check = await asyncio.to_thread(consume_action_credits,"whiteboard_chat", f"课堂追问：{(msg_text or '配图诊断')[:16]}")
     if not cred_check.get("ok"):
         raise HTTPException(status_code=402, detail=str(cred_check.get("message") or "学习积分不足"))
     course, units, target_lec = _load_course_and_lecture(course_id, lecture_id)
@@ -1832,7 +1840,7 @@ async def _run_whiteboard_chat_turn(
         target_lec["mastery"] = "attempted"
 
     updated_course = _save_course_units(course_id, units, last_lecture_id=lecture_id)
-    log_telemetry("course", "whiteboard_chat", verified_ok=True)
+    await asyncio.to_thread(log_telemetry,"course", "whiteboard_chat", verified_ok=True)
     return {
         "ok": True,
         "reply": a_msg,
@@ -2147,7 +2155,7 @@ async def whiteboard_teach_step_stream(course_id: str, lecture_id: str, req: Tea
                 if target_lec.get("mastery") == "unstarted":
                     target_lec["mastery"] = "attempted"
                 updated_course = _save_course_units(course_id, units, last_lecture_id=lecture_id)
-                log_telemetry("course", f"teach_step_{action}", verified_ok=True)
+                await asyncio.to_thread(log_telemetry,"course", f"teach_step_{action}", verified_ok=True)
                 yield sse_event("quiz_item", {"quiz_item": quiz_item})
                 yield sse_event(
                     "result",
@@ -2183,7 +2191,7 @@ async def whiteboard_teach_step_stream(course_id: str, lecture_id: str, req: Tea
                 target_lec["mastery"] = "attempted"
 
             updated_course = _save_course_units(course_id, units, last_lecture_id=lecture_id)
-            log_telemetry("course", f"teach_step_{action}", verified_ok=True)
+            await asyncio.to_thread(log_telemetry,"course", f"teach_step_{action}", verified_ok=True)
             yield sse_event("board_block", {"block": new_blk, "page_index": page_idx})
             yield sse_event(
                 "result",
@@ -2609,7 +2617,7 @@ async def whiteboard_lecture_agent_assist_stream(
                 cheatsheet=new_cheatsheet,
             )
             dur_total = int((time.time() - t0) * 1000)
-            log_telemetry(
+            await asyncio.to_thread(log_telemetry,
                 "course",
                 "whiteboard_agent_assist",
                 duration_ms=dur_total,
@@ -2636,7 +2644,7 @@ async def whiteboard_lecture_agent_assist_stream(
 
 
 @router.patch("/{course_id}/lectures/{lecture_id}/board")
-async def mutate_whiteboard_board(course_id: str, lecture_id: str, req: BoardMutateReq) -> dict[str, Any]:
+def mutate_whiteboard_board(course_id: str, lecture_id: str, req: BoardMutateReq) -> dict[str, Any]:
     """Create, update, reorder, or delete whiteboard pages and blocks."""
     op = (req.op or "").strip()
     if op not in ("add_block", "update_block", "delete_block", "add_page", "move_block"):
@@ -2779,7 +2787,7 @@ async def mutate_whiteboard_board(course_id: str, lecture_id: str, req: BoardMut
 
 
 @router.post("/{course_id}/lectures/{lecture_id}/quiz-submit")
-async def submit_whiteboard_lecture_quiz(
+def submit_whiteboard_lecture_quiz(
     course_id: str,
     lecture_id: str,
     req: LectureQuizSubmitReq,
@@ -2858,8 +2866,12 @@ async def submit_whiteboard_lecture_quiz(
 
 @router.post("/{course_id}/lectures/{lecture_id}/tts")
 async def whiteboard_lecture_tts(course_id: str, lecture_id: str, req: LectureTTSReq) -> FileResponse:
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+    @db_write_retry
+    def _db_task_2861():
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+        return row,
+    (row,) = await asyncio.to_thread(_db_task_2861)
     if not row:
         raise HTTPException(status_code=404, detail="课程不存在")
     course = _row_to_course(row)
@@ -2905,8 +2917,12 @@ async def generate_course_companion(course_id: str, req: GenerateCompanionReq) -
     if kind not in ("lesson", "ppt", "exam", "mindmap"):
         raise HTTPException(status_code=400, detail="不支持的配套资源类型")
 
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+    @db_write_retry
+    def _db_task_2908():
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+        return row,
+    (row,) = await asyncio.to_thread(_db_task_2908)
     if not row:
         raise HTTPException(status_code=404, detail="课程不存在")
     course = _row_to_course(row)
@@ -2961,13 +2977,17 @@ async def generate_course_companion(course_id: str, req: GenerateCompanionReq) -
     if linked_item.get("artifact_id"):
         linked_ids[key_art] = linked_item["artifact_id"]
 
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE courses SET linked_ids_json = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(linked_ids, ensure_ascii=False), time.time(), course_id),
-        )
-        updated = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
-    log_telemetry("course", f"companion_{kind}", verified_ok=True, meta={"course_id": course_id})
+    @db_write_retry
+    def _db_task_2964():
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE courses SET linked_ids_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(linked_ids, ensure_ascii=False), time.time(), course_id),
+            )
+            updated = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+        return updated,
+    (updated,) = await asyncio.to_thread(_db_task_2964)
+    await asyncio.to_thread(log_telemetry,"course", f"companion_{kind}", verified_ok=True, meta={"course_id": course_id})
     return {
         "ok": True,
         "kind": kind,
@@ -3058,12 +3078,12 @@ async def export_course_package_zip(course_id: str) -> StreamingResponse:
 
     from engines.pdf_compiler import compile_artifact_to_pdf, compile_markdown_document_pdf
 
-    outline_pdf_bytes = compile_markdown_document_pdf(
+    outline_pdf_bytes = await asyncio.to_thread(compile_markdown_document_pdf,
         title=str(course["title"]),
         subtitle=f"{course['subject']} · {course['grade_level']} · 课程大纲与逐讲板书",
         markdown_text="\n".join(outline_lines),
     )
-    cs_pdf_bytes = compile_markdown_document_pdf(
+    cs_pdf_bytes = await asyncio.to_thread(compile_markdown_document_pdf,
         title=str(cs.get("title") or f"{course['title']} · 重点速查表"),
         subtitle=str(cs.get("subtitle") or f"{course['subject']} · 核心公式定理与易错速查"),
         markdown_text="\n".join(cs_lines),
@@ -3095,7 +3115,7 @@ async def export_course_package_zip(course_id: str) -> StreamingResponse:
             used_arcnames.add(arcname)
             zf.write(fp, arcname=arcname)
             if suffix.lower() in {".docx", ".pptx"}:
-                pdf_compiled = compile_artifact_to_pdf(str(ar["id"]))
+                pdf_compiled = await asyncio.to_thread(compile_artifact_to_pdf,str(ar["id"]))
                 if pdf_compiled:
                     pdf_b, _ = pdf_compiled
                     pdf_arc = f"配套资源/{Path(cand_name).stem}.pdf"
@@ -3115,8 +3135,12 @@ async def export_course_package_zip(course_id: str) -> StreamingResponse:
 
 @router.post("/{course_id}/cheatsheet")
 async def regenerate_course_cheatsheet(course_id: str, req: CheatsheetReq) -> dict[str, Any]:
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+    @db_write_retry
+    def _db_task_3118():
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+        return row,
+    (row,) = await asyncio.to_thread(_db_task_3118)
     if not row:
         raise HTTPException(status_code=404, detail="课程不存在")
     course = _row_to_course(row)
@@ -3151,16 +3175,19 @@ async def regenerate_course_cheatsheet(course_id: str, req: CheatsheetReq) -> di
     except Exception:
         pass
 
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE courses SET cheatsheet_json = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(cs_obj, ensure_ascii=False), time.time(), course_id),
-        )
+    @db_write_retry
+    def _db_task_3154():
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE courses SET cheatsheet_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(cs_obj, ensure_ascii=False), time.time(), course_id),
+            )
+    await asyncio.to_thread(_db_task_3154)
     return {"ok": True, "cheatsheet": cs_obj}
 
 
 @router.put("/{course_id}/cheatsheet")
-async def save_course_cheatsheet(course_id: str, req: CheatsheetUpdateReq) -> dict[str, Any]:
+def save_course_cheatsheet(course_id: str, req: CheatsheetUpdateReq) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
     if not row:

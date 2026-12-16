@@ -41,6 +41,7 @@ interface CommandPaletteModalProps extends PerspectiveProps {
   onOpenErrorItem?: (errorId: string) => void;
   onOpenSettings?: (tab?: 'model' | 'memory') => void;
   onOpenInsights?: () => void;
+  onOpenBenchmarks?: () => void;
 }
 
 interface WorkbenchCmdItem {
@@ -146,6 +147,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenErrorItem,
   onOpenSettings,
   onOpenInsights,
+  onOpenBenchmarks,
 }) => {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'all' | 'cmd' | 'course' | 'topic' | 'art' | 'doc' | 'thread' | 'error'>('all');
@@ -250,6 +252,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     const rank = (id: string) => priority.includes(id) ? priority.indexOf(id) : priority.length;
     const ordered = [...WORKBENCH_COMMANDS].sort((a, b) => rank(a.id) - rank(b.id));
     const controls: WorkbenchCmdItem[] = [
+      { id: 'benchmarks', kind: 'action', label: 'Harness 评测与压测基准', sub: '教育 Benchmark · 符号核验 · 在线消融与真实压力测试', control: () => { onClose(); onOpenBenchmarks?.(); } },
       { id: 'teacher', kind: 'action', label: '切换至教师教研视角', sub: '教研工作台', control: () => onChangeRole('teacher') },
       { id: 'student', kind: 'action', label: '切换至学生学习视角', sub: '个性化学习空间', control: () => onChangeRole('student') },
       { id: 'projection', kind: 'action', label: (presentationMode ? '关闭' : '开启') + '投影大屏高对比度模式', sub: '调整字号和对比度', control: onTogglePresentationMode },
@@ -257,7 +260,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     ];
     ordered.splice(priority.length, 0, ...controls);
     return ordered.filter(c => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q));
-  }, [q, userRole, presentationMode, roadshowOpen, onChangeRole, onTogglePresentationMode, onToggleRoadshow]);
+  }, [q, userRole, presentationMode, roadshowOpen, onChangeRole, onTogglePresentationMode, onToggleRoadshow, onOpenBenchmarks, onClose]);
 
   const rawCourseItems = useMemo<CourseLectureMatch[]>(() => {
     const out: CourseLectureMatch[] = [];
@@ -637,7 +640,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   return createPortal(
     <div className={`modal-backdrop ${phase}`} onClick={onClose} data-testid="command-palette-modal">
       <div
-        className={`modal-panel ${phase}`}
+        className={`modal-panel hk-modal-scale ${phase}`}
         role="dialog"
         aria-modal="true"
         aria-label="全局搜索与快速跳转"

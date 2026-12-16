@@ -1,3 +1,4 @@
+import {prefersReducedMotion} from '../../utils/motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MathText } from '../MathText';
 import { GraphCanvas } from './GraphCanvas';
@@ -11,6 +12,14 @@ const templates = {
 };
 const limits = {log:[-1.5,3], cubic:[-1.5,2.5], sine:[.5,2.5]};
 function Panel({kind,a,w,phi,model}:{kind:Template; a:number; w:number; phi:number; model:Graph}) {
+  const activeCase=kind==='sine'?-1:Number(a>0);
+  const previous=useRef({kind,activeCase});
+  const [pulse,setPulse]=useState<number|null>(null);
+  useEffect(()=>{
+    if(previous.current.kind===kind && previous.current.activeCase!==activeCase)setPulse(activeCase);
+    else if(previous.current.kind!==kind)setPulse(null);
+    previous.current={kind,activeCase};
+  },[kind,activeCase]);
   if(kind==='sine') return <aside>
     <h4>图像变换</h4>
     <article data-active="true"><b>振幅 {fmt(a)}　初相 {fmt(phi)}</b>
@@ -36,7 +45,7 @@ function Panel({kind,a,w,phi,model}:{kind:Template; a:number; w:number; phi:numb
   ];
   return <aside><h4>分类讨论</h4>{cases.map((text,i)=>{
     const active = Number(a>0)===i;
-    return <article key={i} data-active={active}>
+    return <article key={i} data-active={active} className={active && pulse===i?'pm-case-pulse':undefined} onAnimationEnd={e=>{if(e.target===e.currentTarget)setPulse(null)}}>
       <b>{i?'②　a > 0':'①　a ≤ 0'}{active && <small>当前激活</small>}</b>
       <MathText text={text}/>
       {active && <div className="pm-reading">a = {fmt(a)} 时，{details}</div>}
@@ -53,7 +62,14 @@ export function ParametricMathLab({initialTemplate='log'}:{initialTemplate?:Temp
   const direction=useRef(-1);
   const scan=useRef(1);
   const [playing,setPlaying]=useState(false);
+  const [reduced,setReduced]=useState(prefersReducedMotion);
+  useEffect(()=>{
+    const media=window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync=()=>{setReduced(media.matches);if(media.matches)setPlaying(false)};
+    sync();media.addEventListener('change',sync);return()=>media.removeEventListener('change',sync);
+  },[]);
   const [derivative,setDerivative]=useState(true);
+  const [trails,setTrails]=useState(true);
   const [grid,setGrid]=useState(true);
   const [tangent,setTangent]=useState(false);
   const [min,max]=limits[kind];
@@ -87,7 +103,7 @@ export function ParametricMathLab({initialTemplate='log'}:{initialTemplate?:Temp
     <div className="pm-layout">
       <div>
         <div className="pm-heading"><MathText text={templates[kind][1]}/></div>
-        <GraphCanvas model={model} kind={kind} grid={grid} derivative={derivative} tangent={tangent}/>
+        <GraphCanvas trails={trails&&!reduced} model={model} kind={kind} grid={grid} derivative={derivative} tangent={tangent}/>
         {slider(sine?'A':'a',a,min,max,setA)}
         {sine ? <>{slider('ω',w,.5,3,setW)}{slider('φ',phi,-3.14,3.14,setPhi,.01)}</> :
           <div className="pm-row">{[-.5,0,1,2].map(n=><button type="button" key={n} aria-pressed={a===n}
@@ -96,12 +112,13 @@ export function ParametricMathLab({initialTemplate='log'}:{initialTemplate?:Temp
       <div className="pm-panel">
         <Panel {...{kind,a,w,phi,model}}/>
         <div className="pm-row pm-controls">
-          <button className="pm-play" type="button" onClick={()=>{scan.current=a;setPlaying(!playing)}}>{playing?'⏸ 暂停':'▶ 自动演示'}</button>
+          <button className="pm-play" disabled={reduced} title={reduced?'系统已减少动态效果，可手动调节参数':undefined} type="button" onClick={()=>{scan.current=a;setPlaying(!playing)}}>{playing?'⏸ 暂停':'▶ 自动演示'}</button>
           <select aria-label="演示倍速" value={speed} onChange={e=>setSpeed(Number(e.target.value))}>
             {[.5,1,1.5].map(n=><option value={n} key={n}>{n}x</option>)}
           </select>
           {!sine && <button type="button" aria-pressed={derivative} onClick={()=>setDerivative(!derivative)}>导函数 f′(x)</button>}
           <button type="button" aria-pressed={tangent} onClick={()=>setTangent(!tangent)}>动态切线</button>
+          <button type="button" aria-pressed={trails} onClick={()=>setTrails(!trails)}>残影轨迹</button>
           <button type="button" aria-pressed={grid} onClick={()=>setGrid(!grid)}>网格与刻度</button>
         </div>
       </div>

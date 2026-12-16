@@ -1,0 +1,48 @@
+
+:root{--motion-rise:8px;--motion-drawer:32px;--motion-lift:-2px;--motion-scale:.97;--motion-press:.985}
+:root[data-presentation="on"]{--motion-rise:4.8px;--motion-drawer:19.2px;--motion-lift:-1.2px;--motion-scale:.982;--motion-press:.991}
+@keyframes hk-route-in{from{opacity:0;transform:translateY(var(--motion-rise))}to{opacity:1;transform:none}}
+@keyframes hk-role-in{from{opacity:0;transform:translateY(var(--motion-rise))}to{opacity:1;transform:none}}
+@keyframes hk-drawer-in{from{opacity:0;transform:translateX(var(--motion-drawer))}to{opacity:1;transform:none}}
+@keyframes hk-modal-in{from{opacity:0;transform:scale(var(--motion-scale))}to{opacity:1;transform:none}}
+@keyframes hk-veil-in{from{opacity:0}to{opacity:1}}
+@keyframes hk-capsule-in{from{opacity:.4;transform:translateY(var(--motion-rise))}to{opacity:1;transform:none}}
+.hk-route-enter{animation:hk-route-in var(--motion-base) var(--ease-spring-snappy)}
+:root[data-role="student"] .hk-route-enter{animation-name:hk-role-in}
+.hk-stagger-item{animation:hk-route-in var(--motion-base) var(--ease-spring-snappy) both;animation-delay:min(120ms,calc(clamp(0,var(--stagger-index,0),7) * var(--stagger-step)))}
+.home-pulse>.hk-stagger-item:nth-child(2){--stagger-index:1}.home-pulse>.hk-stagger-item:nth-child(3){--stagger-index:2}.home-pulse>.hk-stagger-item:nth-child(4){--stagger-index:3}
+.hk-hover-lift{transition:translate var(--motion-base) var(--ease-spring-snappy),box-shadow var(--motion-base) var(--ease-spring-snappy),border-color var(--motion-base)}
+@media(hover:hover){.hk-hover-lift:hover{translate:0 var(--motion-lift);box-shadow:0 8px 24px #172c4d16,inset 0 1px 0 #ffffff65;border-color:var(--accent-ring)}}
+.hk-pressable,.btn,.hk-segmented button,.final-dock button{transition:scale var(--motion-fast) var(--ease-spring-snappy)}
+:is(.hk-pressable,.btn,.hk-segmented button,.final-dock button):active:not(:disabled){scale:var(--motion-press)}
+:root .hk-drawer-slide[open],:root .hk-drawer-slide.enter{animation:hk-drawer-in var(--motion-slow) var(--ease-spring-gentle)}
+:root .hk-modal-scale[open],:root .hk-modal-scale.enter{animation:hk-modal-in var(--motion-slow) var(--ease-spring-gentle)}
+:is(.hk-drawer-slide,.hk-modal-scale)::backdrop,.drawer-backdrop.enter,.modal-backdrop.enter{animation:hk-veil-in var(--motion-base) var(--ease-spring-gentle)}
+.final-dock{animation:hk-route-in var(--motion-base) var(--ease-spring-snappy)}.final-dock.mini{animation-name:hk-capsule-in}
+.hk-route-enter:has(dialog[open]){animation:none}
+
+/* Data-keyed academic charts. Hover and scrolling never change the keys. */
+@keyframes hk-bar-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes hk-stroke-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes hk-bubble-in{from{opacity:0;transform:scale(var(--motion-bubble,.72))}to{opacity:1;transform:scale(1)}}
+.hk-bar-grow{transform-box:fill-box;transform-origin:center bottom;animation:hk-bar-grow var(--motion-chart) var(--ease-spring-snappy) both;animation-delay:calc(var(--stagger-index,0)*var(--stagger-step))}
+.hk-chart-draw{stroke-dasharray:1;stroke-dashoffset:0;animation:hk-stroke-draw var(--motion-slow) var(--ease-spring-gentle) both}
+.hk-trend-draw{animation-delay:calc(var(--motion-chart) + 4 * var(--stagger-step))}
+.hk-bubble-enter{transform-box:fill-box;transform-origin:center;animation:hk-bubble-in var(--motion-chart) var(--ease-spring-snappy) both;animation-delay:calc(var(--stagger-index,0)*var(--stagger-step))}
+@keyframes hk-live-halo{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--role-accent) var(--motion-halo-alpha,15%),transparent)}}
+@keyframes hk-live-beam{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+:root .hk-live-pipeline li[aria-current]>span{animation:hk-live-halo calc(var(--motion-slow)*4) var(--ease-spring-gentle) infinite}
+.hk-live-pipeline li[aria-current]:not(:first-child)::before{content:'';position:absolute;left:-12px;top:20px;width:22px;height:2px;background:linear-gradient(90deg,transparent,var(--role-accent),transparent);animation:hk-live-beam calc(var(--motion-slow)*3) linear infinite;pointer-events:none}
+.hk-live-pipeline li{position:relative}
+@keyframes hk-case-highlight{0%,100%{box-shadow:0 0 0 0 transparent}35%{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--role-accent) 65%,transparent)}}
+.pm-case-pulse{animation:hk-case-highlight var(--motion-chart) var(--ease-spring-snappy)}
+.hk-repair-sequence .vr-diff article,.hk-repair-sequence .vr-check{animation:hk-route-in var(--motion-base) var(--ease-spring-gentle) both}
+.hk-repair-sequence .vr-diff article:nth-child(2){animation-delay:calc(2 * var(--stagger-step))}
+.hk-repair-sequence .vr-check{animation-delay:calc(2 * var(--stagger-step) + min(120ms,clamp(0,var(--stagger-index,0),7) * var(--stagger-step)))}
+:root[data-presentation="on"]{--motion-bubble:.832}
+:root[data-presentation="on"] .hk-live-pipeline{--motion-halo-alpha:8%}
+@media(prefers-reduced-motion:reduce){
+:root{--motion-fast:0ms;--motion-base:0ms;--motion-slow:0ms;--motion-chart:0ms;--stagger-step:0ms}
+:root,:root::before,:root::after,:root *,:root *::before,:root *::after,:root *::backdrop{animation:none!important;animation-delay:0ms!important;animation-duration:0ms!important;transition:none!important;transition-delay:0ms!important;transition-duration:0ms!important;scroll-behavior:auto!important}
+:root .spin{animation:none!important}
+}

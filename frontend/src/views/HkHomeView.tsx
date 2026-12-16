@@ -1,3 +1,4 @@
+import {SpotlightCard} from '../components/SpotlightCard';
 import { HomeAcademicPulseStrip, type HomePulseProps } from '../components/home/HomeAcademicPulseStrip';
 import { HomeFileIntentBanner, detectIntent, type FileIntent, type IntentTarget } from '../components/home/HomeFileIntentBanner';
 import { HomeQuickWorkflowCards } from '../components/home/HomeQuickWorkflowCards';
@@ -37,6 +38,7 @@ const FunctionPlotCard = lazy(() =>
 );
 
 interface HkHomeViewProps extends HomePulseProps {
+  onOpenBenchmarks: () => void;
   onStartCraft: () => void;
   onFileRoute: (target: Exclude<IntentTarget, 'craft' | 'attach'>, intent: FileIntent) => void;
   homeTab: HomeTab;
@@ -85,7 +87,7 @@ function formatDurationMs(ms?: number): string | null {
 }
 
 export const HkHomeView: React.FC<HkHomeViewProps> = ({
-  userRole, artifacts, weeklyTracker, onOpenVault, onOpenMistakes, onStartCraft, onFileRoute,
+  userRole, artifacts, weeklyTracker, onOpenVault, onOpenMistakes, onStartCraft, onFileRoute, onOpenBenchmarks,
   homeTab,
   activeThreadId,
   courses = [],
@@ -1619,6 +1621,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           </h1>
           <p className="hk-hero-sub">{copy.subtitle}</p>
           {pulse}
+          <button className="eh-home-entry" onClick={onOpenBenchmarks}><span>◈</span><span><strong>Harness 评测与压测基准</strong><small>三大教育场景 · 真实符号核验 · 并发工程证据</small></span><span>查看证据 ↗</span></button>
 
           {!crafting && stopNote && (
             <div
@@ -2076,7 +2079,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                     (c.mode || 'self_study') === 'self_study'
                 );
                 return (
-                  <button
+                  <SpotlightCard as="button"
                     key={item.market_id}
                     type="button"
                     className="hk-market-preview-card"
@@ -2127,7 +2130,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
                         <MathText inline text={item.description} />
                       </div>
                     </div>
-                  </button>
+                  </SpotlightCard>
                 );
               })}
             </div>
@@ -2144,6 +2147,7 @@ export const HkHomeView: React.FC<HkHomeViewProps> = ({
           </h1>
           <p className="hk-hero-sub">{userRole === 'teacher' ? '从学情分析到课堂设计，随时讨论教学难点。' : '上传题目截图或输入问题，逐步找到解题思路。'}</p>
           {pulse}
+          <button className="eh-home-entry" onClick={onOpenBenchmarks}><span>◈</span><span><strong>Harness 评测与压测基准</strong><small>三大教育场景 · 真实符号核验 · 并发工程证据</small></span><span>查看证据 ↗</span></button>
 
           {!runningAgent && stopNote && (
             <div

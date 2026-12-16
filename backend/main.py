@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
+
+from core.symbolic_limits import warm_pool, shutdown_pool
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,9 +17,13 @@ from routers import agent, analytics, artifacts, courses, exam, lesson, mindmap,
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    ensure_showcase_data()
-    yield
+    await asyncio.to_thread(warm_pool)
+    try:
+        await asyncio.to_thread(init_db)
+        await asyncio.to_thread(ensure_showcase_data)
+        yield
+    finally:
+        await asyncio.to_thread(shutdown_pool)
 
 
 app = FastAPI(

@@ -1,4 +1,6 @@
-import { useId, useMemo, useState } from 'react';
+import {GhostTrails} from './GhostTrails';
+import {prefersReducedMotion} from '../../utils/motion';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fmt, type Graph, type Template } from './graph';
 
 const width = 540, height = 346;
@@ -9,9 +11,23 @@ function ticks(min: number, max: number) {
   return out;
 }
 
-export function GraphCanvas({ model, kind, derivative, grid, tangent }: {
-  model: Graph; kind: Template; derivative: boolean; grid: boolean; tangent: boolean;
+export function GraphCanvas({ model, kind, derivative, grid, tangent, trails=false }: {
+  trails?:boolean; model: Graph; kind: Template; derivative: boolean; grid: boolean; tangent: boolean;
 }) {
+  const previousCase=useRef({kind,count:model.points.length});
+  const [ripple,setRipple]=useState<number|null>(null);
+  const serial=useRef(0);
+  useEffect(()=>{
+    const old=previousCase.current;
+    if(old.kind!==kind)setRipple(null);
+    if(old.kind===kind&&kind!=='sine'&&old.count!==model.points.length&&!prefersReducedMotion())setRipple(++serial.current);
+    previousCase.current={kind,count:model.points.length};
+  },[kind,model.points.length]);
+  useEffect(()=>{
+    const media=window.matchMedia('(prefers-reduced-motion: reduce)');
+    const change=()=>{if(media.matches)setRipple(null)};
+    media.addEventListener('change',change);return()=>media.removeEventListener('change',change);
+  },[]);
   const [hover, setHover] = useState<number>();
   const id = useId();
   const { f,d,xmin,xmax,ymin,ymax,points } = model;
@@ -46,8 +62,9 @@ export function GraphCanvas({ model, kind, derivative, grid, tangent }: {
     </g>}
     <g stroke="var(--ink-muted)"><line y1={Y(0)} y2={Y(0)} x2={width}/><line x1={X(0)} x2={X(0)} y2={height}/></g>
     <g fill="none" clipPath={'url(#'+id+')'}>
+      <GhostTrails model={model} kind={kind} enabled={trails}/>
       {curves[1] && <path d={curves[1]} stroke="var(--teal)" strokeWidth="2" strokeDasharray="7 5"/>}
-      <path d={curves[0]} stroke="var(--pm-line)" strokeWidth="3"/>
+      <path className="pm-live-curve" d={curves[0]} stroke="var(--pm-line)" strokeWidth="3"/>
       {kind==='log' && points.length>0 && <line x2={width} y1={Y(points[0][1])} y2={Y(points[0][1])} stroke="var(--warn)" strokeDasharray="4 4"/>}
       {hit && <>
         <path d={'M'+X(hit.x)+' 0V346M0 '+Y(hit.y)+'H540'} stroke="var(--ink-muted)" strokeDasharray="4 3"/>
@@ -55,6 +72,7 @@ export function GraphCanvas({ model, kind, derivative, grid, tangent }: {
         <circle cx={X(hit.x)} cy={Y(hit.y)} r={5} fill="var(--seal)"/>
       </>}
     </g>
+    {ripple!==null&&<g clipPath={'url(#'+id+')'} aria-hidden="true" pointerEvents="none"><circle key={ripple} className="pm-critical-ripple" cx={X(0)} cy={Y(0)} r="23" fill="none" stroke="var(--role-accent)" strokeWidth="2" onAnimationEnd={()=>setRipple(null)}/></g>}
     {points.map(([px,py],i)=><g key={i} className="pm-extreme">
       <circle cx={X(px)} cy={Y(py)} r={5} fill="var(--warn)" stroke="var(--bg-paper)" strokeWidth="2"/>
       {kind!=='sine' && <text x={Math.max(70,Math.min(470,X(px)))} y={Y(py)+(i?25:-14)} textAnchor="middle">({fmt(px)}, {fmt(py)})</text>}

@@ -94,8 +94,57 @@ def _normalize_expr_text(expr_str: str) -> str:
     return s.strip().rstrip("。.;；,").strip()
 
 
+def _guard_expression(text):
+    import ast
+    text = str(text)
+    if len(text) > 1200:
+        raise ValueError("表达式过长")
+    if "__" in text or re.search(r"[A-Za-z_)]\s*\.", text):
+        raise ValueError("表达式含不支持的符号")
+    if re.search(r"(?:\*\*|\^)\s*\(?\s*\d+\s*(?:\*\*|\^)", text):
+        raise ValueError("指数规模超出安全算力范围")
+    try:
+        tree = ast.parse(text.replace("^", "**"), mode="eval")
+    except SyntaxError:
+        tree = None
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+                if any(isinstance(n, ast.BinOp) and isinstance(n.op, ast.Pow) for n in ast.walk(node.right)):
+                    raise ValueError("指数规模超出安全算力范围")
+                try:
+                    exponent = ast.literal_eval(node.right)
+                except (ValueError, TypeError):
+                    exponent = None
+                if not any(isinstance(n, ast.Name) for n in ast.walk(node.left)) and isinstance(exponent, (int,float)) and abs(exponent)>1000:
+                    raise ValueError("指数规模超出安全算力范围")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id in {"Pow", "pow"} and len(node.args)>=2:
+                    if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in {"Pow","pow"} for n in ast.walk(node.args[1])):
+                        raise ValueError("指数规模超出安全算力范围")
+                    try:
+                        exp = ast.literal_eval(node.args[1])
+                    except (ValueError, TypeError):
+                        exp = None
+                    if isinstance(exp,(int,float)) and abs(exp)>1000:
+                        raise ValueError("指数规模超出安全算力范围")
+                if node.func.id=="factorial" and node.args and isinstance(node.args[0],ast.Constant) and isinstance(node.args[0].value,int) and node.args[0].value>1000:
+                    raise ValueError("指数规模超出安全算力范围")
+
+    if re.search(r"(?:\*\*|\^)\s*\(?\s*\d{5,}", text) or re.search(r"factorial\(\s*\d{5,}",text):
+        raise ValueError("指数规模超出安全算力范围")
+
+
+def _limited_review(detail=""):
+    return {"status":"needs_review","verification_tier":"needs_review",
+            "badge":"算式复杂度超出限时 · 建议人工核对","detail":detail,
+            "passed":0,"asserted_total":0,"total":0,"checks":[]}
+
+
 def safe_parse(expr_str: str) -> sp.Expr:
+    _guard_expression(expr_str)
     cleaned = _normalize_expr_text(expr_str)
+    _guard_expression(cleaned)
     if not cleaned:
         raise ValueError("Empty expression")
     return parse_expr(cleaned, local_dict=_SAFE_LOCALS, transformations=_TRANSFORMS, evaluate=True)
@@ -143,7 +192,7 @@ def _spot_check(diff):
     return valid >= 2
 
 
-def run_symbolic_checks(
+def _run_symbolic_checks_unbounded(
     check_specs: list[dict[str, Any]],
     evidence_checks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -311,7 +360,7 @@ def run_symbolic_checks(
             "passed": passed_count, "asserted_total": asserted, "total": len(results), "checks": results}
 
 
-def verify_freeform_expression(expr_or_eq: str) -> dict[str, Any]:
+def _verify_freeform_unbounded(expr_or_eq: str) -> dict[str, Any]:
     """Quick standalone symbolic verifier endpoint helper returning KaTeX-ready LaTeX."""
     raw = re.sub(r"(?<![<>!])={2,}", "=", (expr_or_eq or "").strip())
     if re.search(r"(?<![<>!])=(?!=)", raw):
@@ -766,3 +815,52 @@ def sample_surface_3d(
         "z_grid": z_grid,
         "z_domain": [round(z_lo, 2), round(z_hi, 2)],
     }
+
+def verify_freeform_expression(expr_or_eq):
+    from core.symbolic_limits import run_isolated
+    try:
+        _guard_expression(expr_or_eq)
+        return run_isolated(__name__, "_verify_freeform_unbounded", (expr_or_eq,), 2.5)
+    except (ValueError, TimeoutError, EOFError, OSError) as exc:
+        return _limited_review(str(exc))
+
+
+def run_symbolic_checks(check_specs, evidence_checks=None):
+    from core.symbolic_limits import run_isolated
+    try:
+        if len(check_specs or []) > 64:
+            raise ValueError("批量断言过多")
+        expression_fields = {
+            "expr", "lhs", "rhs", "equation", "expected", "domain", "lower",
+            "upper", "var", "point", "at", "value", "x", "y",
+        }
+        containers = {"subs", "expected_roots", "expected_points", "expected_extrema"}
+
+        def inspect(value, formula=False, depth=0):
+            if depth > 12:
+                raise ValueError("核验字段嵌套过深")
+            if isinstance(value, str):
+                if formula:
+                    _guard_expression(value)
+                elif len(value) > 2000:
+                    raise ValueError("核验说明过长")
+            elif isinstance(value, dict):
+                for key, item in value.items():
+                    # Substitution maps use arbitrary variable names; extrema
+                    # records also contain human-readable kind/label metadata.
+                    inspect(item, formula and key not in {
+                        "label", "type", "criterion", "basis", "kind", "note", "detail"
+                    }, depth + 1)
+            elif isinstance(value, (list, tuple)):
+                if len(value) > 2000:
+                    raise ValueError("核验字段列表过长")
+                for item in value:
+                    inspect(item, formula, depth + 1)
+
+        for spec in check_specs or []:
+            if isinstance(spec, dict):
+                for key, value in spec.items():
+                    inspect(value, key in expression_fields or key in containers)
+        return run_isolated(__name__, "_run_symbolic_checks_unbounded", (check_specs,evidence_checks), 4.0)
+    except (ValueError, TimeoutError, EOFError, OSError) as exc:
+        return _limited_review(str(exc))

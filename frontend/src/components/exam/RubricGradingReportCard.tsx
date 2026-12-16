@@ -1,3 +1,6 @@
+import {useEffect,useRef,useState} from 'react';
+import {prefersReducedMotion} from '../../utils/motion';
+import type {CSSProperties} from 'react';
 import type { ExamQuestion, ExamSubmissionResult, GradingMode } from '../../types';
 import { MathText } from '../MathText';
 
@@ -10,6 +13,13 @@ export function RubricGradingReportCard({grade,question,answer,onReview,onOpenEr
   onOpenErrorBook?:()=>void;
   grade:ExamSubmissionResult['item_results'][number];question:ExamQuestion;answer:unknown;onReview?:(prompt:string,context:import("../../types").TutorDraftContext)=>void;
 }){
+  const ref=useRef<HTMLElement>(null);
+  const [ready,setReady]=useState(prefersReducedMotion);
+  useEffect(()=>{
+    if(ready||prefersReducedMotion()){setReady(true);return}
+    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){setReady(true);observer.disconnect()}},{threshold:.1});
+    if(ref.current)observer.observe(ref.current);return()=>observer.disconnect();
+  },[ready]);
   const pending=grade.needs_teacher_review || grade.grading_mode==='pending_teacher_review';
   const mode=grade.grading_mode;
   const steps=grade.step_scores?.length ? grade.step_scores :
@@ -27,18 +37,18 @@ export function RubricGradingReportCard({grade,question,answer,onReview,onOpenEr
       errorTags:tags,
     });
   }
-  return <section className="ex-report" aria-label="分步采分诊断">
+  return <section ref={ref} data-score-ready={ready} className="ex-report" aria-label="分步采分诊断">
     <div className="ex-row">
       <b>分步采分</b><strong>{grade.earned} / {grade.max_score} 分</strong>
       <span className="ex-badge" data-mode={pending?'pending_teacher_review':mode}>
         {pending?modes.pending_teacher_review:mode?modes[mode]:'判分记录'}
       </span>
     </div>
-    {steps.map(s=>{
+    {steps.map((s,i)=>{
       const full=s.earned_points>=s.max_points;
       const state=full?'full':s.earned_points>0?'partial':'missed';
-      return <div key={s.step_id} className="ex-step" data-status={state}>
-        <b>{full?'✓':state==='partial'?'△':'✕'} 第 {s.step_id} 步</b>
+      return <div key={s.step_id} className="ex-step" style={{'--score-index':Math.min(i,7)} as CSSProperties} data-status={state}>
+        <b><span className="ex-step-mark">{full?'✓':state==='partial'?'△':'✕'}</span> 第 {s.step_id} 步</b>
         <div><MathText text={s.criterion}/>
           {(s.comment||s.feedback) && <small><MathText text={s.comment||s.feedback||''}/></small>}
         </div>

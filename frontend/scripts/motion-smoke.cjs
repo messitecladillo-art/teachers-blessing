@@ -1,0 +1,62 @@
+const {chromium}=require('playwright')
+const fs=require('fs'),assert=require('assert')
+const pathUtil=require('node:path');process.chdir(pathUtil.resolve(__dirname,'..'));const dir=pathUtil.resolve(process.env.MOTION_OUTPUT||'motion-results')+pathUtil.sep;fs.mkdirSync(dir,{recursive:true})
+const log=console.log; fs.writeFileSync(dir+'motion.log','')
+console.log=(...args)=>{fs.appendFileSync(dir+'motion.log',args.join(' ')+'\n');log(...args)}
+;(async()=>{
+const b=await chromium.launch({headless:true})
+const p=await b.newPage({viewport:{width:1600,height:960},recordVideo:{dir:dir+'video',size:{width:1280,height:768}},reducedMotion:'no-preference'})
+p.on('pageerror',e=>console.log('PageError',e.message.slice(0,160)))
+p.setDefaultTimeout(8000)
+await p.route('**/*',async r=>{
+ const url=new URL(r.request().url())
+ if(url.host!=='localhost:4173')return r.abort()
+ const path='dist'+(url.pathname==='/'?'/index.html':decodeURIComponent(url.pathname))
+ if(fs.existsSync(path))return r.fulfill({path})
+ errors.push(url.pathname);return r.fulfill({status:404,body:''})
+})
+const errors=[];p.on('console',m=>{if(m.type()==='error')errors.push(m.text())});p.on('pageerror',e=>errors.push(e.message));try{
+
+await p.goto('http://localhost:4173/#/home')
+const wait=ms=>p.waitForTimeout(ms||400)
+const click=async s=>{await p.locator(s).first().click()}
+const go=async route=>{await p.evaluate(r=>location.hash=r,route)}
+const btn=async name=>{await p.getByRole('button',{name,exact:true}).first().click()}
+await p.waitForSelector('.home-metric');await wait(1000)
+await p.getByRole('tab',{name:'学生学习'}).click();await wait(1000)
+await p.getByRole('tab',{name:'教师教研'}).click();await wait(700)
+await go('/tool/analytics')
+await p.waitForSelector('.analytics-kpis')
+await wait(650)
+assert.deepEqual(await p.locator('.analytics-kpis .hk-animated-number').allTextContents(),['75.50','77.00','14.13','83.3%','33.3%'])
+assert.equal(await p.locator('.an-gauge-value').textContent(),'0.961')
+await p.screenshot({path:dir+'p11_analytics_after_motion.png'})
+await click('.an-student-chip');assert.equal(await p.locator('.an-drawer').evaluate(e=>getComputedStyle(e).animationName),'hk-drawer-in');await wait(900);await btn('关闭学生抽屉');await wait(400)
+await p.keyboard.press('Alt+d');await wait(250)
+await click('[data-act="2"]')
+await btn('自修复对比');await p.waitForSelector('.vr-diff');assert.equal(await p.locator('.vr-drawer').evaluate(e=>getComputedStyle(e).animationName),'hk-drawer-in');await wait(800);await p.keyboard.press('Escape')
+await p.screenshot({path:dir+'p11_tutor.png'})
+await click('[data-act="2"]');await p.waitForSelector('[data-testid=btn-ppt-cinema]')
+await click('[data-testid=btn-ppt-cinema]');await wait(700)
+await btn('演讲提词器');await wait(2400)
+await p.screenshot({path:dir+'p11_cinema.png'})
+await p.keyboard.press('Escape')
+const video=p.video();await p.context().close();await video.saveAs(dir+'p11_motion_demo.webm')
+console.log('video saved')
+const q=await b.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'})
+q.on('console',m=>{if(m.type()==='error')errors.push(m.text())});q.on('pageerror',e=>errors.push(e.message))
+await q.route('**/*',async r=>{const url=new URL(r.request().url());if(url.host!=='localhost:4173')return r.abort();const f='dist'+(url.pathname==='/'?'/index.html':url.pathname);return fs.existsSync(f)?r.fulfill({path:f}):r.fulfill({status:404,body:''})})
+await q.goto('http://localhost:4173/#/tool/analytics');await q.waitForSelector('.analytics-kpis')
+assert.deepEqual(await q.locator('.analytics-kpis .hk-animated-number').allTextContents(),['75.50','77.00','14.13','83.3%','33.3%'])
+assert.equal(await q.locator('.an-gauge-value').textContent(),'0.961')
+assert(await q.evaluate(()=>[...document.querySelectorAll('*')].every(e=>{const s=getComputedStyle(e);return s.animationDuration.split(',').every(v=>parseFloat(v)===0)&&s.transitionDuration.split(',').every(v=>parseFloat(v)===0)})))
+await q.screenshot({path:dir+'p11_reduced_motion.png'})
+await q.setViewportSize({width:390,height:844})
+for(const route of ['/home','/tool/analytics','/tool/ppt']){
+ await q.evaluate(r=>location.hash=r,route);await q.waitForTimeout(500)
+ assert(await q.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+}
+await q.screenshot({path:dir+'p11_mobile.png'})
+console.log('reduced motion and mobile OK',errors);assert.deepEqual(errors,[])
+} catch(e){console.log(e.stack);process.exitCode=1}finally{await b.close()}
+})()

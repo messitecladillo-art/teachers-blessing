@@ -43,7 +43,7 @@ function Pipeline({ stageMessage, activeStepIndex, stageDurations, onStop }: Age
     });
   }, [step]);
 
-  return <div className="vr-pipeline">
+  return <div className="vr-pipeline hk-live-pipeline" data-live="true">
     <div className="vr-row">
       <strong>教研进度 · {step + 1}/4</strong>
       <span data-testid="stream-trace-elapsed">已用 {Math.floor((now-start)/1000)}s</span>

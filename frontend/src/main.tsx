@@ -4,6 +4,8 @@ import App from './App';
 import { setGlassTempo } from './components/liquid-glass';
 import './styles/tailwind-glass.css';
 import './styles/design-system.css';
+import './styles/motion-system.css';
+import './styles/flagship-motion.css';
 
 setGlassTempo('quick');
 

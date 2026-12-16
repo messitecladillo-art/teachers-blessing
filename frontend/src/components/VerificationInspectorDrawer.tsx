@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { VerificationReport } from '../types';
@@ -58,7 +59,7 @@ export function CheckList({ report }: { report: VerificationReport }) {
     {report.detail && <Text value={report.detail} />}
     {report.checks?.map((c, i) => {
       const info = c.asserted === false || c.passed == null;
-      return <div className="vr-check" key={i} data-tone={info ? 'source' : c.passed ? 'verified' : 'danger'}>
+      return <div className="vr-check" style={{'--stagger-index':i} as CSSProperties} key={i} data-tone={info ? 'source' : c.passed ? 'verified' : 'danger'}>
         <div className="vr-row">
           <span className="vr-tag">{labels[c.type || ''] || '核对记录'}</span>
           <b className="vr-title">{info ? <>ⓘ 仅参考 / 未断言</> : c.passed
@@ -84,7 +85,7 @@ export function VerificationInspectorDrawer({ report, note, onClose }: {
   const { title, tone, passed, total, rounds, method } = describeReport(report);
   const history = report.repair_history ?? [];
   const timed = history.length > 0 && history.every(h => h.elapsed_ms != null);
-  return createPortal(<dialog className="vr-drawer" ref={ref} aria-label="神经符号核验透视"
+  return createPortal(<dialog className="vr-drawer hk-drawer-slide hk-repair-sequence" ref={ref} aria-label="神经符号核验透视"
     onCancel={e => { e.preventDefault(); onClose(); }}
     onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
     <div className="vr-sheet">

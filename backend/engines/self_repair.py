@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import re
 import time
 from collections import Counter
@@ -28,9 +29,11 @@ def _preserves_checks(before, after):
     return asserted(before) <= asserted(after)
 
 
-async def _repair(draft, context, *, exam, max_retries):
+async def _repair(draft, context, *, exam, max_retries, call_json=None, verifier=None):
+    generate = call_json or call_llm_json
+    verify = verifier or _verify
     current = dict(draft)
-    verification = _verify(current)
+    verification = await asyncio.to_thread(verify, current)
     history = []
     accepted = 0
     key = "answer" if exam else "final_answer"
@@ -42,7 +45,8 @@ async def _repair(draft, context, *, exam, max_retries):
 
     for n in range(1, max_retries + 1):
         problem = issue(current)
-        if not problem and verification["status"] != "mismatch":
+        complete = verification["status"] == "verified" if verifier else verification["status"] != "mismatch"
+        if not problem and complete:
             break
         failures = [c["detail"] for c in verification["checks"] if c["passed"] is False]
         if problem:
@@ -51,7 +55,7 @@ async def _repair(draft, context, *, exam, max_retries):
                  "failed_checks": failures, "repaired_final_answer": ""}
         start = time.monotonic()
         try:
-            fixed, _ = await call_llm_json(
+            fixed, _ = await generate(
                 system_prompt=(
                     "你是学科内容校对助手。以 SymPy 实算结果和完整解集为基准重写推导与结论。"
                     "严禁通过删除 sympy_checks 或清空 expected、expected_roots、expected_points 逃避核验。"
@@ -65,7 +69,7 @@ async def _repair(draft, context, *, exam, max_retries):
                 entry["rejected"] = "返回格式错误"
                 continue
             entry["repaired_final_answer"] = str(fixed.get(key, ""))[:300]
-            candidate = _verify(fixed)
+            candidate = await asyncio.to_thread(verify, fixed)
             if issue(fixed) or not _preserves_checks(verification, candidate):
                 entry["rejected"] = "结构不完整或删除了核验项"
                 continue
@@ -89,9 +93,11 @@ async def _repair(draft, context, *, exam, max_retries):
 
 async def verify_and_repair_tutor_solution(
     *, question: str, subject: str, parsed: dict[str, Any], max_retries: int = 2,
+    call_json=None, verifier=None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     current, verification, _ = await _repair(
-        parsed, f"原问题（{subject}）：{question}", exam=False, max_retries=max_retries
+        parsed, f"原问题（{subject}）：{question}", exam=False, max_retries=max_retries,
+        call_json=call_json, verifier=verifier,
     )
     return current, verification
 

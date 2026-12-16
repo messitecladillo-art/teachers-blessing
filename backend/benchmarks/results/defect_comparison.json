@@ -1,0 +1,771 @@
+{
+  "before": {
+    "label_check": {
+      "status": "needs_review",
+      "verification_tier": "needs_review",
+      "badge": "算式复杂度超出限时 · 建议人工核对",
+      "detail": "表达式含不支持的符号",
+      "passed": 0,
+      "asserted_total": 0,
+      "total": 0,
+      "checks": []
+    },
+    "concurrency": 40,
+    "verified": 36,
+    "seconds": 2.506428417051211,
+    "samples": [
+      {
+        "status": "verified",
+        "ms": 293.471832992509
+      },
+      {
+        "status": "verified",
+        "ms": 293.16037509124726
+      },
+      {
+        "status": "verified",
+        "ms": 293.36216603405774
+      },
+      {
+        "status": "verified",
+        "ms": 293.1480829138309
+      },
+      {
+        "status": "verified",
+        "ms": 563.021874986589
+      },
+      {
+        "status": "verified",
+        "ms": 562.5324590364471
+      },
+      {
+        "status": "verified",
+        "ms": 558.6838749004528
+      },
+      {
+        "status": "verified",
+        "ms": 558.8725000852719
+      },
+      {
+        "status": "verified",
+        "ms": 834.4569170149043
+      },
+      {
+        "status": "verified",
+        "ms": 832.3562920559198
+      },
+      {
+        "status": "verified",
+        "ms": 828.1429579947144
+      },
+      {
+        "status": "verified",
+        "ms": 841.3687919965014
+      },
+      {
+        "status": "verified",
+        "ms": 1107.8788749873638
+      },
+      {
+        "status": "verified",
+        "ms": 1107.7846660045907
+      },
+      {
+        "status": "verified",
+        "ms": 1108.2066250965
+      },
+      {
+        "status": "verified",
+        "ms": 1120.373290963471
+      },
+      {
+        "status": "verified",
+        "ms": 1400.953375035897
+      },
+      {
+        "status": "verified",
+        "ms": 1423.3914579963312
+      },
+      {
+        "status": "verified",
+        "ms": 1427.2745419293642
+      },
+      {
+        "status": "verified",
+        "ms": 1430.7317500934005
+      },
+      {
+        "status": "verified",
+        "ms": 1678.4253329969943
+      },
+      {
+        "status": "verified",
+        "ms": 1696.0162499453872
+      },
+      {
+        "status": "verified",
+        "ms": 1699.1629999829456
+      },
+      {
+        "status": "verified",
+        "ms": 1698.653541970998
+      },
+      {
+        "status": "verified",
+        "ms": 1937.6059580827132
+      },
+      {
+        "status": "verified",
+        "ms": 1960.6757500441745
+      },
+      {
+        "status": "verified",
+        "ms": 1960.7735829195008
+      },
+      {
+        "status": "verified",
+        "ms": 1961.0248749377206
+      },
+      {
+        "status": "verified",
+        "ms": 2206.0869589913636
+      },
+      {
+        "status": "verified",
+        "ms": 2226.8941659713164
+      },
+      {
+        "status": "verified",
+        "ms": 2227.012790972367
+      },
+      {
+        "status": "verified",
+        "ms": 2231.6757910884917
+      },
+      {
+        "status": "verified",
+        "ms": 2464.8202090756968
+      },
+      {
+        "status": "verified",
+        "ms": 2488.9886250020936
+      },
+      {
+        "status": "verified",
+        "ms": 2488.818167010322
+      },
+      {
+        "status": "verified",
+        "ms": 2493.5546669876203
+      },
+      {
+        "status": "needs_review",
+        "ms": 2502.7242499636486
+      },
+      {
+        "status": "needs_review",
+        "ms": 2502.4612919660285
+      },
+      {
+        "status": "needs_review",
+        "ms": 2502.593166078441
+      },
+      {
+        "status": "needs_review",
+        "ms": 2502.4422500282526
+      }
+    ]
+  },
+  "after": {
+    "label_check": {
+      "status": "verified",
+      "verification_tier": "symbolic_verified",
+      "badge": "计算结果核对通过 (1/1)",
+      "passed": 1,
+      "asserted_total": 1,
+      "total": 1,
+      "checks": [
+        {
+          "label": "Eq. 1: Check f(x).",
+          "type": "derivative",
+          "passed": true,
+          "asserted": true,
+          "detail": "d/dx(x**2) = 2*x (预期 2*x)"
+        }
+      ]
+    },
+    "concurrency": 40,
+    "verified": 40,
+    "seconds": 0.07857854093890637,
+    "samples": [
+      {
+        "status": "verified",
+        "ms": 66.88341603148729
+      },
+      {
+        "status": "verified",
+        "ms": 67.48533400241286
+      },
+      {
+        "status": "verified",
+        "ms": 65.92483294662088
+      },
+      {
+        "status": "verified",
+        "ms": 4.9183330265805125
+      },
+      {
+        "status": "verified",
+        "ms": 7.553249946795404
+      },
+      {
+        "status": "verified",
+        "ms": 10.519332950934768
+      },
+      {
+        "status": "verified",
+        "ms": 13.208167045377195
+      },
+      {
+        "status": "verified",
+        "ms": 15.672167064622045
+      },
+      {
+        "status": "verified",
+        "ms": 17.99233304336667
+      },
+      {
+        "status": "verified",
+        "ms": 20.401541027240455
+      },
+      {
+        "status": "verified",
+        "ms": 22.70174992736429
+      },
+      {
+        "status": "verified",
+        "ms": 25.327584007754922
+      },
+      {
+        "status": "verified",
+        "ms": 28.153875027783215
+      },
+      {
+        "status": "verified",
+        "ms": 30.71804193314165
+      },
+      {
+        "status": "verified",
+        "ms": 33.27783301938325
+      },
+      {
+        "status": "verified",
+        "ms": 35.64779204316437
+      },
+      {
+        "status": "verified",
+        "ms": 37.97775006387383
+      },
+      {
+        "status": "verified",
+        "ms": 40.400207974016666
+      },
+      {
+        "status": "verified",
+        "ms": 43.55345910880715
+      },
+      {
+        "status": "verified",
+        "ms": 46.16408294532448
+      },
+      {
+        "status": "verified",
+        "ms": 48.661999986507
+      },
+      {
+        "status": "verified",
+        "ms": 51.062791026197374
+      },
+      {
+        "status": "verified",
+        "ms": 53.42783301603049
+      },
+      {
+        "status": "verified",
+        "ms": 55.7771660387516
+      },
+      {
+        "status": "verified",
+        "ms": 58.92233399208635
+      },
+      {
+        "status": "verified",
+        "ms": 61.72512506600469
+      },
+      {
+        "status": "verified",
+        "ms": 64.59412490949035
+      },
+      {
+        "status": "verified",
+        "ms": 65.50591601990163
+      },
+      {
+        "status": "verified",
+        "ms": 66.05845794547349
+      },
+      {
+        "status": "verified",
+        "ms": 66.77445909008384
+      },
+      {
+        "status": "verified",
+        "ms": 66.75133295357227
+      },
+      {
+        "status": "verified",
+        "ms": 67.55841698031873
+      },
+      {
+        "status": "verified",
+        "ms": 68.15991702023894
+      },
+      {
+        "status": "verified",
+        "ms": 69.02608298696578
+      },
+      {
+        "status": "verified",
+        "ms": 69.00299992412329
+      },
+      {
+        "status": "verified",
+        "ms": 69.60516702383757
+      },
+      {
+        "status": "verified",
+        "ms": 70.45783300418407
+      },
+      {
+        "status": "verified",
+        "ms": 71.71845796983689
+      },
+      {
+        "status": "verified",
+        "ms": 72.04174995422363
+      },
+      {
+        "status": "verified",
+        "ms": 72.89570802822709
+      }
+    ],
+    "sequential_100_hot": {
+      "mean_ms": 2.619660407071933,
+      "p95_ms": 2.816250082105398,
+      "verified": 100,
+      "samples": [
+        {
+          "status": "verified",
+          "ms": 2.7473749360069633
+        },
+        {
+          "status": "verified",
+          "ms": 2.5900410255417228
+        },
+        {
+          "status": "verified",
+          "ms": 2.557332976721227
+        },
+        {
+          "status": "verified",
+          "ms": 2.5725000305101275
+        },
+        {
+          "status": "verified",
+          "ms": 2.588041010312736
+        },
+        {
+          "status": "verified",
+          "ms": 2.6144160656258464
+        },
+        {
+          "status": "verified",
+          "ms": 2.7179999742656946
+        },
+        {
+          "status": "verified",
+          "ms": 2.6707079960033298
+        },
+        {
+          "status": "verified",
+          "ms": 2.627416979521513
+        },
+        {
+          "status": "verified",
+          "ms": 2.645124914124608
+        },
+        {
+          "status": "verified",
+          "ms": 2.695083967410028
+        },
+        {
+          "status": "verified",
+          "ms": 2.5223749689757824
+        },
+        {
+          "status": "verified",
+          "ms": 2.4586250074207783
+        },
+        {
+          "status": "verified",
+          "ms": 2.450083033181727
+        },
+        {
+          "status": "verified",
+          "ms": 2.421375014819205
+        },
+        {
+          "status": "verified",
+          "ms": 2.4210410192608833
+        },
+        {
+          "status": "verified",
+          "ms": 2.3488750448450446
+        },
+        {
+          "status": "verified",
+          "ms": 2.3982080165296793
+        },
+        {
+          "status": "verified",
+          "ms": 2.5341250002384186
+        },
+        {
+          "status": "verified",
+          "ms": 2.80904199462384
+        },
+        {
+          "status": "verified",
+          "ms": 2.7445409214124084
+        },
+        {
+          "status": "verified",
+          "ms": 2.8540410567075014
+        },
+        {
+          "status": "verified",
+          "ms": 2.816250082105398
+        },
+        {
+          "status": "verified",
+          "ms": 2.6485000271350145
+        },
+        {
+          "status": "verified",
+          "ms": 2.6273749535903335
+        },
+        {
+          "status": "verified",
+          "ms": 2.8251250041648746
+        },
+        {
+          "status": "verified",
+          "ms": 2.643834101036191
+        },
+        {
+          "status": "verified",
+          "ms": 2.6242079911753535
+        },
+        {
+          "status": "verified",
+          "ms": 2.5506250094622374
+        },
+        {
+          "status": "verified",
+          "ms": 2.515374915674329
+        },
+        {
+          "status": "verified",
+          "ms": 2.5194580666720867
+        },
+        {
+          "status": "verified",
+          "ms": 2.76308401953429
+        },
+        {
+          "status": "verified",
+          "ms": 2.685750019736588
+        },
+        {
+          "status": "verified",
+          "ms": 2.6690829545259476
+        },
+        {
+          "status": "verified",
+          "ms": 2.6757499435916543
+        },
+        {
+          "status": "verified",
+          "ms": 2.5738340336829424
+        },
+        {
+          "status": "verified",
+          "ms": 2.45291693136096
+        },
+        {
+          "status": "verified",
+          "ms": 2.637874917127192
+        },
+        {
+          "status": "verified",
+          "ms": 2.688166918233037
+        },
+        {
+          "status": "verified",
+          "ms": 2.593624987639487
+        },
+        {
+          "status": "verified",
+          "ms": 2.5504999794065952
+        },
+        {
+          "status": "verified",
+          "ms": 2.544792019762099
+        },
+        {
+          "status": "verified",
+          "ms": 2.5239590322598815
+        },
+        {
+          "status": "verified",
+          "ms": 2.5718340184539557
+        },
+        {
+          "status": "verified",
+          "ms": 2.6861249934881926
+        },
+        {
+          "status": "verified",
+          "ms": 2.695166040211916
+        },
+        {
+          "status": "verified",
+          "ms": 2.689167042262852
+        },
+        {
+          "status": "verified",
+          "ms": 2.576416009105742
+        },
+        {
+          "status": "verified",
+          "ms": 2.4965419434010983
+        },
+        {
+          "status": "verified",
+          "ms": 2.5295409141108394
+        },
+        {
+          "status": "verified",
+          "ms": 2.687416970729828
+        },
+        {
+          "status": "verified",
+          "ms": 2.6623749872669578
+        },
+        {
+          "status": "verified",
+          "ms": 2.5596250779926777
+        },
+        {
+          "status": "verified",
+          "ms": 2.5934589793905616
+        },
+        {
+          "status": "verified",
+          "ms": 2.52679199911654
+        },
+        {
+          "status": "verified",
+          "ms": 2.6180000277236104
+        },
+        {
+          "status": "verified",
+          "ms": 2.7049159398302436
+        },
+        {
+          "status": "verified",
+          "ms": 2.8227079892531037
+        },
+        {
+          "status": "verified",
+          "ms": 2.722625038586557
+        },
+        {
+          "status": "verified",
+          "ms": 2.5956659810617566
+        },
+        {
+          "status": "verified",
+          "ms": 2.5318750413134694
+        },
+        {
+          "status": "verified",
+          "ms": 2.578374929726124
+        },
+        {
+          "status": "verified",
+          "ms": 2.5527909165248275
+        },
+        {
+          "status": "verified",
+          "ms": 2.782332943752408
+        },
+        {
+          "status": "verified",
+          "ms": 2.665207954123616
+        },
+        {
+          "status": "verified",
+          "ms": 2.592250006273389
+        },
+        {
+          "status": "verified",
+          "ms": 2.591417054645717
+        },
+        {
+          "status": "verified",
+          "ms": 2.9343750793486834
+        },
+        {
+          "status": "verified",
+          "ms": 2.8070409316569567
+        },
+        {
+          "status": "verified",
+          "ms": 3.0714169843122363
+        },
+        {
+          "status": "verified",
+          "ms": 2.6960830437019467
+        },
+        {
+          "status": "verified",
+          "ms": 2.6220420841127634
+        },
+        {
+          "status": "verified",
+          "ms": 2.5511670392006636
+        },
+        {
+          "status": "verified",
+          "ms": 2.550667035393417
+        },
+        {
+          "status": "verified",
+          "ms": 2.633000025525689
+        },
+        {
+          "status": "verified",
+          "ms": 2.4872079957276583
+        },
+        {
+          "status": "verified",
+          "ms": 2.4147500516846776
+        },
+        {
+          "status": "verified",
+          "ms": 2.440833952277899
+        },
+        {
+          "status": "verified",
+          "ms": 2.4598330492153764
+        },
+        {
+          "status": "verified",
+          "ms": 2.4882089346647263
+        },
+        {
+          "status": "verified",
+          "ms": 2.508459030650556
+        },
+        {
+          "status": "verified",
+          "ms": 2.635709010064602
+        },
+        {
+          "status": "verified",
+          "ms": 2.747833961620927
+        },
+        {
+          "status": "verified",
+          "ms": 2.7315421029925346
+        },
+        {
+          "status": "verified",
+          "ms": 2.5749580236151814
+        },
+        {
+          "status": "verified",
+          "ms": 2.5907079689204693
+        },
+        {
+          "status": "verified",
+          "ms": 2.6747919619083405
+        },
+        {
+          "status": "verified",
+          "ms": 2.589415991678834
+        },
+        {
+          "status": "verified",
+          "ms": 2.7516670525074005
+        },
+        {
+          "status": "verified",
+          "ms": 2.6746250223368406
+        },
+        {
+          "status": "verified",
+          "ms": 2.6377500034868717
+        },
+        {
+          "status": "verified",
+          "ms": 2.677624928764999
+        },
+        {
+          "status": "verified",
+          "ms": 2.514958963729441
+        },
+        {
+          "status": "verified",
+          "ms": 2.6742079062387347
+        },
+        {
+          "status": "verified",
+          "ms": 2.6134579675272107
+        },
+        {
+          "status": "verified",
+          "ms": 2.714207977987826
+        },
+        {
+          "status": "verified",
+          "ms": 2.5692919734865427
+        },
+        {
+          "status": "verified",
+          "ms": 2.566833049058914
+        },
+        {
+          "status": "verified",
+          "ms": 2.633332973346114
+        },
+        {
+          "status": "verified",
+          "ms": 2.576958970166743
+        }
+      ]
+    }
+  },
+  "method": "标签样例 + 40线程直接调用复现；after为常驻池，另采100次顺序热调用。非HTTP容量指标。"
+}

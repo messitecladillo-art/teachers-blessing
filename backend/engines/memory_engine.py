@@ -1,6 +1,7 @@
 """Persistent learner mastery memory, teacher style preferences, and proactive remediation quiz generator."""
 
 from __future__ import annotations
+from core.database import db_write_retry
 
 import json
 import time
@@ -23,6 +24,7 @@ DEFAULT_TEACHER_PREFERENCES: dict[str, str] = {
 }
 
 
+@db_write_retry
 def sync_error_book_to_memory() -> int:
     """Seed learner_memory records from existing error_book items if not yet tracked."""
     now = time.time()
@@ -62,6 +64,7 @@ def sync_error_book_to_memory() -> int:
     return added
 
 
+@db_write_retry
 def record_learning_outcome(
     *,
     topic_tag: str,
@@ -146,6 +149,7 @@ def get_teacher_preferences() -> dict[str, str]:
     return merged
 
 
+@db_write_retry
 def update_teacher_preferences(updates: dict[str, str]) -> dict[str, str]:
     now = time.time()
     with get_conn() as conn:
@@ -164,6 +168,7 @@ def update_teacher_preferences(updates: dict[str, str]) -> dict[str, str]:
     return get_teacher_preferences()
 
 
+@db_write_retry
 def dismiss_weak_topic(item_id: str) -> bool:
     """Mark a learner_memory weak topic as mastered so sync_error_book_to_memory does not resurrect it."""
     now = time.time()

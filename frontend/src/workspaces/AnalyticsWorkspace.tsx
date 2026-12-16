@@ -1,3 +1,5 @@
+import {SpotlightCard} from '../components/SpotlightCard';
+import {AnimatedNumber} from '../components/AnimatedNumber';
 import { ScoreDistributionChart } from '../components/analytics/ScoreDistributionChart';
 import { ItemQuadrantChart } from '../components/analytics/ItemQuadrantChart';
 import { PsychometricGaugeCard } from '../components/analytics/PsychometricGaugeCard';
@@ -10,7 +12,7 @@ import { AgentLinkedItem, AgentToolTrace, AnalyticsReport, ArtifactItem } from '
 import { AgentStreamTrace } from '../components/AgentStreamTrace';
 import { CopyActionBtn, copyPlainText } from '../components/CopyActionBtn';
 import { MathText } from '../components/MathText';
-import { cleanUserFacingText, isAbortError, scrollStageToTop, useAnimatedNumber, useAutoDismiss } from '../utils/motion';
+import { cleanUserFacingText, isAbortError, scrollStageToTop, useAutoDismiss } from '../utils/motion';
 import {
   IconAlertWarn,
   IconAnalyticsRadar,
@@ -628,12 +630,6 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
       (reviewChecked !== activeReport.teacher_reviewed || teacherNote !== (activeReport.teacher_note || ''))
   );
 
-  const { value: animMean } = useAnimatedNumber(activeReport?.stats.summary.mean ?? 0, 380);
-  const { value: animMedian } = useAnimatedNumber(activeReport?.stats.summary.median ?? 0, 380);
-  const { value: animStd } = useAnimatedNumber(activeReport?.stats.summary.std ?? 0, 380);
-  const { value: animPassRate } = useAnimatedNumber(activeReport?.stats.summary.pass_rate ?? 0, 380);
-  const { value: animExcRate } = useAnimatedNumber(activeReport?.stats.summary.excellent_rate ?? 0, 380);
-
   const applySwitchReport = (rep: AnalyticsReport) => {
     const prevCtrl = streamAbortRef.current;
     streamAbortRef.current = null;
@@ -1206,15 +1202,17 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
               {/* 5 Psychometric KPI Tiles */}
               <div className="analytics-kpis">
                 {[
-                  { label: '班级平均分', val: animMean.toFixed(2), sub: '整体得分中枢', color: 'var(--accent)', bar: 'var(--accent)' },
-                  { label: '得分中位数', val: animMedian.toFixed(2), sub: '中位样本水平', color: 'var(--ink-primary)', bar: '#64748b' },
-                  { label: '离散标准差', val: animStd.toFixed(2), sub: '班内分化程度', color: 'var(--ink-secondary)', bar: '#94a3b8' },
-                  { label: '总体及格率', val: `${animPassRate}%`, sub: '达标样本占比', color: 'var(--success)', bar: 'var(--success)' },
-                  { label: '高分优秀率', val: `${animExcRate}%`, sub: '拔尖样本占比', color: 'var(--accent)', bar: '#6366f1' },
-                ].map((kpi) => (
-                  <div
+                  { label: '班级平均分', val: <AnimatedNumber value={activeReport.stats.summary.mean} decimals={2} suffix="" />, sub: '整体得分中枢', color: 'var(--accent)', bar: 'var(--accent)' },
+                  { label: '得分中位数', val: <AnimatedNumber value={activeReport.stats.summary.median} decimals={2} suffix="" />, sub: '中位样本水平', color: 'var(--ink-primary)', bar: '#64748b' },
+                  { label: '离散标准差', val: <AnimatedNumber value={activeReport.stats.summary.std} decimals={2} suffix="" />, sub: '班内分化程度', color: 'var(--ink-secondary)', bar: '#94a3b8' },
+                  { label: '总体及格率', val: <AnimatedNumber value={activeReport.stats.summary.pass_rate} decimals={1} suffix="%" />, sub: '达标样本占比', color: 'var(--success)', bar: 'var(--success)' },
+                  { label: '高分优秀率', val: <AnimatedNumber value={activeReport.stats.summary.excellent_rate} decimals={1} suffix="%" />, sub: '拔尖样本占比', color: 'var(--accent)', bar: '#6366f1' },
+                ].map((kpi,i) => (
+                  <SpotlightCard
                     key={kpi.label}
+                    className="hk-stagger-item hk-hover-lift"
                     style={{
+                      '--stagger-index':i,
                       position: 'relative',
                       overflow: 'hidden',
                       background: 'var(--bg-elevated)',
@@ -1222,7 +1220,7 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                       borderRadius: 14,
                       padding: '14px 16px 12px',
                       boxShadow: 'var(--shadow-paper)',
-                    }}
+                    } as React.CSSProperties}
                   >
                     <div style={{ position: 'absolute', inset: '0 0 auto 0', height: 3, background: kpi.bar, opacity: 0.78 }} />
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>{kpi.label}</div>
@@ -1230,19 +1228,19 @@ export const AnalyticsWorkspace: React.FC<AnalyticsWorkspaceProps> = ({
                       {kpi.val}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 2 }}>{kpi.sub}</div>
-                  </div>
+                  </SpotlightCard>
                 ))}
               </div>
 
               <div className="an-top-grid">
-                <ScoreDistributionChart stats={activeReport.stats} selected={selectedBucket}
+                <ScoreDistributionChart key={activeReport.id} stats={activeReport.stats} selected={selectedBucket}
                   onSelect={bucket=>setSelectedBucket(cur=>cur===bucket?null:bucket)}/>
                 <PsychometricGaugeCard summary={activeReport.stats.summary}/>
               </div>
               {/* Distribution + Item Mastery Charts */}
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 16 }}>
                 <div className="an-quadrant-group">
-              <ItemQuadrantChart items={activeReport.stats.item_metrics} onSelect={item=>void transferReport('ppt',item)}/>
+              <ItemQuadrantChart key={activeReport.id} items={activeReport.stats.item_metrics} onSelect={item=>void transferReport('ppt',item)}/>
                   <div className={`hk-accordion-wrap ${selectedBucket ? 'open' : ''}`}>
                     <div className="hk-accordion-inner">
                       {selectedBucket && (() => {

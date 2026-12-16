@@ -1,3 +1,4 @@
+import {SpotlightCard} from '../components/SpotlightCard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MathText } from '../components/MathText';
@@ -450,7 +451,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
               (it as unknown as { status?: string; progress_pct?: number }).status === 'completed' ||
               ((it as unknown as { progress_pct?: number }).progress_pct ?? 0) >= 100;
             return (
-              <div
+              <SpotlightCard
                 key={it.market_id}
                 className="hk-market-card"
                 role="button"
@@ -540,7 +541,7 @@ export const HkMarketplaceView: React.FC<HkMarketplaceViewProps> = ({
                     预览
                   </button>
                 </div>
-              </div>
+              </SpotlightCard>
             );
           })}
           </div>

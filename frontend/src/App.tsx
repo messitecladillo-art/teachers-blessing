@@ -1,6 +1,8 @@
+import {RoleSweep} from './components/RoleSweep';
 import { DOMAIN_QUICK_PRESETS } from './data/disciplineTaxonomy';
 import type { Target } from './components/roadshow/Director';
 import './components/roadshow/director.css';
+import './components/edu-harness-benchmark.css';
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { apiJson } from './services/api';
 import {
@@ -27,6 +29,9 @@ import { HkTopBar } from './components/HkTopBar';
 import { NeuralVoiceDock } from './components/NeuralVoiceDock';
 import { HkHomeView } from './views/HkHomeView';
 
+const EduHarnessBenchmarkDrawer = lazy(() =>
+  import('./components/EduHarnessBenchmarkDrawer').then(m => ({ default: m.EduHarnessBenchmarkDrawer }))
+);
 const HkSettingsModal = lazy(() =>
   import('./components/HkSettingsModal').then((m) => ({ default: m.HkSettingsModal }))
 );
@@ -244,6 +249,7 @@ export const App: React.FC = () => {
   // Modals & Drawers
   const [vaultOpen, setVaultOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [benchmarkOpen, setBenchmarkOpen] = useState(false);
   const [pedagogyOpen, setPedagogyOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'memory' | 'model'>('general');
@@ -849,6 +855,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="hk-shell">
+      <RoleSweep role={userRole}/>
       {roleNotice && <div role="status" className="hk-role-notice">{roleNotice}</div>}
       {showSidebarShell && (
         <HkSidebar
@@ -955,7 +962,7 @@ export const App: React.FC = () => {
         )}
 
         {notice && (route==='tool_lesson'||route==='tool_ppt') && <div className="final-context no-print" role="status">已带入{notice}<button aria-label="关闭学情提示" onClick={()=>setNotice('')}>×</button></div>}
-        <main key={route} className="hk-view-enter" style={{ flex: 1, minHeight: 0 }}>
+        <main key={route} className="hk-route-enter" style={{ flex: 1, minHeight: 0 }}>
           {restoringDeepRoute && (route === 'course_space' || route === 'whiteboard') && !activeCourse && (
             <div className="hk-page-wrap">
               <div className="paper-folio" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)' }}>
@@ -966,6 +973,7 @@ export const App: React.FC = () => {
 
           {route === 'home' && (
             <HkHomeView
+              onOpenBenchmarks={() => setBenchmarkOpen(true)}
               userRole={userRole}
               artifacts={artifacts}
               weeklyTracker={weeklyTracker}
@@ -1719,6 +1727,7 @@ export const App: React.FC = () => {
           />
         )}
 
+        {(benchmarkOpen || idleModalsWarm) && <EduHarnessBenchmarkDrawer open={benchmarkOpen} onClose={() => setBenchmarkOpen(false)}/> }
         {(insightsOpen || idleModalsWarm) && (
           <SurveyInsightsModal
             open={insightsOpen}
@@ -1811,6 +1820,7 @@ export const App: React.FC = () => {
 
         {(cmdkOpen || idleModalsWarm) && (
           <CommandPaletteModal
+            onOpenBenchmarks={() => setBenchmarkOpen(true)}
           {...perspective}
             roadshowOpen={roadshowOpen}
             onToggleRoadshow={() => setRoadshowOpen(v => !v)}
@@ -1923,7 +1933,7 @@ export const App: React.FC = () => {
         )}
 
         {(roadshowOpen || idleModalsWarm) && (
-          <RoadshowDirectorDock go={direct} projection={presentationMode} toggle={onTogglePresentationMode}
+          <RoadshowDirectorDock onOpenBenchmarks={() => setBenchmarkOpen(true)} go={direct} projection={presentationMode} toggle={onTogglePresentationMode}
             open={roadshowOpen}
             onClose={() => setRoadshowOpen(false)}
             courses={courses}

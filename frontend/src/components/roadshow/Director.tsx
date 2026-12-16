@@ -11,14 +11,14 @@ const acts = [
 ];
 const tabs:Target[][]=[['学情'],['影院 PPT','时间轴教案','自修复对比'],['含参白板'],['公式键盘与分步阅卷','双栏溯源知识库','艾宾浩斯复习']];
 export type Target='学情'|'影院 PPT'|'时间轴教案'|'自修复对比'|'含参白板'|'公式键盘与分步阅卷'|'双栏溯源知识库'|'艾宾浩斯复习';
-type Props=ComponentProps<typeof LegacyDirector>&{go:(target:Target)=>void;projection:boolean;toggle:()=>void};
+type Props=ComponentProps<typeof LegacyDirector>&{go:(target:Target)=>void;projection:boolean;toggle:()=>void;onOpenBenchmarks:()=>void};
 export function RoadshowDirectorDock(props:Props){
  const [legacy,setLegacy]=useState(false);
  if(!props.open)return null;
  if(legacy)return <LegacyDirector {...props} onClose={()=>setLegacy(false)}/>;
  return <Console {...props} legacy={()=>setLegacy(true)}/>;
 }
-function Console({go,onClose,projection,toggle,legacy}:Props&{legacy:()=>void}){
+function Console({go,onClose,projection,toggle,legacy,onOpenBenchmarks}:Props&{legacy:()=>void}){
  const [act,setAct]=useState(0),[mini,minimize]=useState(false),[notes,show]=useState(false);
  const [left,setLeft]=useState(240000),[end,setEnd]=useState(0);
  const dock=useRef<HTMLDivElement>(null);
@@ -46,6 +46,7 @@ function Console({go,onClose,projection,toggle,legacy}:Props&{legacy:()=>void}){
  <button onClick={()=>{setEnd(0);setLeft(240000)}}>↺ 重置</button>
  <button onClick={()=>minimize(true)}>收起</button><button aria-label="关闭导演台" onClick={onClose}>×</button></div>
  <div className="final-row">{tabs[act].length>1&&tabs[act].map(t=><button key={t} className="final-link" onClick={()=>go(t)}>{t}</button>)}
+ <button className="final-link" onClick={()=>{onClose();onOpenBenchmarks()}}>Harness 评测与压测基准</button>
  <button aria-pressed={notes} onClick={()=>show(!notes)}>提词</button>
  <button aria-pressed={projection} onClick={toggle}>投影大屏高对比度</button>
  <button onClick={()=>applyThemePreference(document.documentElement.dataset.theme==='dark'?'light':'dark')}>暗黑 / 亮色</button>

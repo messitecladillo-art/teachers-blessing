@@ -1,3 +1,5 @@
+import {SpotlightCard} from '../SpotlightCard';
+import type { CSSProperties } from 'react';
 import type { HkRoute, PerspectiveProps } from '../../types';
 import { IconAnalyticsRadar, IconExamPaper, IconSlideDeck, IconTutorPrism, IconCalendarPlan, IconCompassBook } from '../EduIcons';
 
@@ -25,8 +27,8 @@ export function HomeQuickWorkflowCards({ userRole, onNavigate }: {
   onNavigate: (route: HkRoute) => void;
 }) {
   return <section className="home-workflows home-enter" aria-label="快捷工作流">
-    {workflows[userRole].map(({ title, icon: Icon, target, ...detail }) =>
-      <button key={target} type="button" className="home-flow" onClick={() => onNavigate(target)}>
+    {workflows[userRole].map(({ title, icon: Icon, target, ...detail },i) =>
+      <SpotlightCard as="button" tilt key={target} type="button" className="home-flow hk-stagger-item hk-hover-lift hk-pressable" style={{'--stagger-index':i} as CSSProperties} onClick={() => onNavigate(target)}>
         <span className="home-flow-top">
           <span className="home-flow-icon"><Icon size={20} color="currentColor" /></span>
           {'steps' in detail && <span className="home-demo-tag">示范闭环</span>}
@@ -35,7 +37,7 @@ export function HomeQuickWorkflowCards({ userRole, onNavigate }: {
         <strong>{title}</strong>
         {'steps' in detail ? <span className="home-steps">{detail.steps.map(step => <span key={step}>{step}</span>)}</span>
           : <span className="home-description">{detail.text}</span>}
-      </button>
+      </SpotlightCard>
     )}
   </section>;
 }

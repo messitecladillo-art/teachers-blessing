@@ -1,6 +1,7 @@
 """Subscription plans, credit wallet, daily check-in, and per-action credit ledger."""
 
 from __future__ import annotations
+from core.database import db_write_retry
 
 import datetime
 import time
@@ -67,6 +68,7 @@ DAILY_CHECKIN_REWARD = 30
 INITIAL_FREE_CREDITS = 360
 
 
+@db_write_retry
 def ensure_billing_tables() -> None:
     with get_conn() as conn:
         conn.execute(
@@ -160,6 +162,7 @@ def get_billing_summary(include_ledger: bool = True) -> dict[str, Any]:
     }
 
 
+@db_write_retry
 def claim_daily_checkin() -> dict[str, Any]:
     ensure_billing_tables()
     today_str = datetime.date.today().isoformat()
@@ -188,6 +191,7 @@ def claim_daily_checkin() -> dict[str, Any]:
     return {"ok": True, "already_checked_in": False, "added": DAILY_CHECKIN_REWARD, "billing": get_billing_summary()}
 
 
+@db_write_retry
 def subscribe_or_topup(item_id: str) -> dict[str, Any]:
     ensure_billing_tables()
     clean_id = (item_id or "").strip()
@@ -247,6 +251,7 @@ def subscribe_or_topup(item_id: str) -> dict[str, Any]:
     }
 
 
+@db_write_retry
 def consume_action_credits(action_key: str, custom_reason: str = "") -> dict[str, Any]:
     """Deduct credits for an AI operation (or 0 if covered by active subscription)."""
     ensure_billing_tables()

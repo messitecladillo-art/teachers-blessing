@@ -1,6 +1,7 @@
 """Full-document chapter indexing and lexical/math-token retrieval across uploaded course packs."""
 
 from __future__ import annotations
+from core.database import db_write_retry
 
 import math
 import re
@@ -29,6 +30,7 @@ def _tokenize_mixed(text: str) -> set[str]:
     return tokens
 
 
+@db_write_retry
 def index_markdown_document(
     *,
     doc_id: str,
@@ -69,6 +71,7 @@ def index_markdown_document(
     }
 
 
+@db_write_retry
 def index_uploaded_document(doc_id: str, filename: str, file_path: Path) -> dict[str, Any]:
     """Extract all chapters from an uploaded single file or ZIP archive and index into SQLite."""
     extracted = extract_structured_chapters(file_path)
@@ -163,6 +166,7 @@ def search_source_chunks(query: str, doc_id: str | None = None, limit: int = 5) 
     return [item for _, item in scored[:limit]]
 
 
+@db_write_retry
 def rename_indexed_document(doc_id: str, new_title: str) -> dict[str, Any] | None:
     """Rename an indexed document and keep source_chunks.doc_title synchronized."""
     clean = (new_title or "").strip()[:80]
@@ -178,6 +182,7 @@ def rename_indexed_document(doc_id: str, new_title: str) -> dict[str, Any] | Non
     return dict(updated) if updated else None
 
 
+@db_write_retry
 def delete_indexed_document(doc_id: str) -> bool:
     """Delete an indexed document, its chunks, course source_doc_ids references, and its uploaded file."""
     import json

@@ -1,0 +1,74 @@
+
+:root{--aurora-drift:24px;--cinema-shift:28px;--motion-pop-rise:6px;--wave-color:#5879d7}
+:root[data-presentation="on"]{--aurora-drift:14.4px;--cinema-shift:16.8px;--motion-pop-rise:3.6px}
+@keyframes hk-aurora-flow{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(var(--aurora-drift),calc(var(--aurora-drift)*-.6),0) scale(1.08)}}
+.hk-optical-orb{animation:hk-aurora-flow var(--motion-aurora-a) ease-in-out infinite;will-change:transform}
+.hk-optical-orb-b{animation-duration:var(--motion-aurora-b);animation-direction:reverse}
+.hk-optical-orb-c{animation-duration:var(--motion-aurora-c);animation-delay:-7s}
+.hk-spotlight{position:relative;isolation:isolate}
+.hk-spotlight::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;background:radial-gradient(340px circle at var(--spot-x,50%) var(--spot-y,50%),color-mix(in srgb,var(--role-accent) 14%,transparent),transparent 70%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--role-accent) 30%,transparent),inset 0 1px 0 #ffffff90;transition:opacity var(--motion-base)}
+@media(hover:hover) and (pointer:fine){
+ .hk-spotlight[data-spot-active]::after{opacity:1}
+ .hk-spot-tilt{transform:perspective(850px) rotateX(var(--spot-rx,0deg)) rotateY(var(--spot-ry,0deg));transition:transform var(--motion-fast) var(--ease-spring-snappy),translate var(--motion-base),box-shadow var(--motion-base)}
+ .hk-spot-tilt[data-spot-active]{animation-fill-mode:backwards}
+}
+.hk-role-wave-wrap{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:205}
+.hk-role-wave{opacity:0;color:#6b8ce3;animation:hk-role-wave var(--motion-wave) var(--ease-spring-gentle) both;transform-box:fill-box;transform-origin:center}
+.hk-role-wave[data-wave-role="student"]{color:#4dbda9}
+@keyframes hk-role-wave{0%{opacity:0;transform:scale(.015)}18%{opacity:.32}100%{opacity:0;transform:scale(var(--wave-scale))}}
+:root[data-role="teacher"] .hk-nav-list{animation:hk-route-in var(--motion-base) var(--ease-spring-snappy)}
+:root[data-role="student"] .hk-nav-list{animation:hk-role-in var(--motion-base) var(--ease-spring-snappy)}
+:root[data-role="teacher"] .hk-nav-list .hk-nav-item{animation:hk-route-in var(--motion-base) var(--ease-spring-snappy) backwards;animation-delay:calc(var(--nav-stagger-index,0)*var(--stagger-step))}
+:root[data-role="student"] .hk-nav-list .hk-nav-item{animation:hk-role-in var(--motion-base) var(--ease-spring-snappy) backwards;animation-delay:calc(var(--nav-stagger-index,0)*var(--stagger-step))}
+.hk-nav-list .hk-nav-item:nth-of-type(1){--nav-stagger-index:0}
+.hk-nav-list .hk-nav-item:nth-of-type(2){--nav-stagger-index:1}
+.hk-nav-list .hk-nav-item:nth-of-type(3){--nav-stagger-index:2}
+.hk-nav-list .hk-nav-item:nth-of-type(4){--nav-stagger-index:3}
+.hk-nav-list .hk-nav-item:nth-of-type(5){--nav-stagger-index:4}
+.hk-nav-list .hk-nav-item:nth-of-type(6){--nav-stagger-index:5}
+.pm-critical-ripple{transform-box:fill-box;transform-origin:center;pointer-events:none;opacity:0;animation:hk-critical-ripple var(--motion-wave) var(--ease-spring-gentle)}
+@keyframes hk-critical-ripple{0%{opacity:.7;transform:scale(.45)}100%{opacity:0;transform:scale(3.2)}}
+.pm-case-pulse{position:relative;overflow:hidden;animation-duration:var(--motion-wave)}
+.pm-case-pulse::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,transparent 25%,color-mix(in srgb,var(--role-accent) 18%,transparent) 50%,transparent 75%);animation:hk-case-sheen var(--motion-wave) var(--ease-spring-snappy)}
+@keyframes hk-case-highlight{0%{transform:translateY(var(--motion-pop-rise));box-shadow:0 0 0 0 transparent}35%{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--role-accent) 65%,transparent)}100%{transform:none;box-shadow:0 0 0 0 transparent}}
+@keyframes hk-case-sheen{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.hk-repair-sequence .vr-diff article{position:relative;overflow:hidden}
+.hk-repair-sequence .vr-diff article:first-child{animation:hk-route-in var(--motion-base) var(--ease-spring-snappy) both}
+.hk-repair-sequence .vr-diff article:first-child::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 25%,color-mix(in srgb,var(--seal) 13%,transparent),transparent 75%);animation:hk-case-sheen var(--motion-chart) var(--ease-spring-snappy) both}
+.hk-repair-sequence .vr-node{animation:hk-reflect-node var(--motion-base) var(--ease-spring-gentle) 180ms both}
+@keyframes hk-reflect-node{from{opacity:.3;box-shadow:inset 0 -2px 0 transparent}to{opacity:1;box-shadow:inset 0 -2px 0 var(--role-accent)}}
+.hk-repair-sequence .vr-diff article:nth-child(2){animation-delay:calc(var(--motion-narrative) - var(--motion-base))}
+.hk-repair-sequence .vr-diff article:nth-child(2) .vr-tag{animation:hk-academic-stamp var(--motion-base) var(--ease-spring-snappy) calc(var(--motion-narrative) - var(--motion-base)) both}
+@keyframes hk-academic-stamp{0%{opacity:0;transform:scale(1.35)}65%{opacity:1;transform:scale(.96)}100%{opacity:1;transform:scale(1)}}
+.ex-step progress{appearance:none;border:0;border-radius:8px;overflow:hidden;background:var(--bg-muted)}
+.ex-step progress::-webkit-progress-bar{background:var(--bg-muted);border-radius:8px}
+.ex-step progress::-webkit-progress-value{background:var(--step);transform-origin:left;animation:hk-score-fill var(--motion-slide) var(--ease-spring-snappy) calc(var(--score-index,0)*var(--motion-score-step)) both}
+.ex-step progress::-moz-progress-bar{background:var(--step);transform-origin:left;animation:hk-score-fill var(--motion-slide) var(--ease-spring-snappy) calc(var(--score-index,0)*var(--motion-score-step)) both}
+@keyframes hk-score-fill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.ex-step-mark{display:inline-block}
+.ex-step[data-status="full"] .ex-step-mark{animation:hk-academic-stamp var(--motion-base) var(--ease-spring-snappy) calc(var(--score-index,0)*var(--motion-score-step)) both}
+.ex-step .ex-error{animation:hk-modal-in var(--motion-base) var(--ease-spring-gentle) calc(var(--score-index,0)*var(--motion-score-step)) both}
+.cinema-depth{position:relative;perspective:1100px}
+.ppt-cinema-layer{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
+.cinema-enter{animation:hk-cinema-enter var(--motion-slide) var(--ease-spring-snappy) both}
+.cinema-exit{pointer-events:none;animation:hk-cinema-exit var(--motion-slide) var(--ease-spring-snappy) both}
+@keyframes hk-cinema-enter{from{opacity:0;transform:translateX(calc(var(--slide-direction)*var(--cinema-shift))) scale(.97)}to{opacity:1;transform:none}}
+@keyframes hk-cinema-exit{from{opacity:1;transform:none}to{opacity:0;transform:translateZ(-70px) translateX(calc(var(--slide-direction)*var(--cinema-shift)*-.5)) scale(.97)}}
+.cinema-notes{position:relative}
+.cinema-note-stack{position:relative}
+.cinema-note-enter{animation:hk-veil-in var(--motion-slide) var(--ease-spring-gentle)}
+.cinema-note-exit{position:absolute;inset:0;pointer-events:none;animation:hk-note-out var(--motion-slide) var(--ease-spring-gentle) both}
+@keyframes hk-note-out{to{opacity:0}}
+.ex-report[data-score-ready="false"] .ex-step-mark,.ex-report[data-score-ready="false"] .ex-error{animation-play-state:paused}
+.ex-report[data-score-ready="false"] progress::-webkit-progress-value{animation-play-state:paused}
+.ex-report[data-score-ready="false"] progress::-moz-progress-bar{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){
+ :root{--motion-wave:0ms;--motion-narrative:0ms;--motion-slide:0ms;--motion-score-step:0ms;--motion-aurora-a:0ms;--motion-aurora-b:0ms;--motion-aurora-c:0ms}
+ :root,:root::before,:root::after,:root *,:root *::before,:root *::after{animation:none!important;animation-duration:0ms!important;animation-delay:0ms!important;transition:none!important;transition-duration:0ms!important;transition-delay:0ms!important}
+ .hk-optical-orb{will-change:auto}
+ .hk-spot-tilt{transform:none!important}
+ .hk-spotlight::after,.hk-role-wave,.pm-critical-ripple{opacity:0!important}
+ .pm-ghosts,.cinema-exit,.cinema-note-exit{display:none!important}
+ .ex-step progress::-webkit-progress-value{animation:none!important;transform:none}
+ .ex-step progress::-moz-progress-bar{animation:none!important;transform:none}
+}

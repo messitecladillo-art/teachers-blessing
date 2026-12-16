@@ -14,7 +14,7 @@ VENDOR_DIR = PROJECT_ROOT / "vendor"
 PPT_MASTER_DIR = VENDOR_DIR / "ppt-master"
 PPT_MASTER_SCRIPTS_DIR = PPT_MASTER_DIR / "skills" / "ppt-master" / "scripts"
 
-STORAGE_DIR = BACKEND_DIR / "storage"
+STORAGE_DIR = Path(os.environ.get("EDUFORGE_STORAGE_DIR", str(BACKEND_DIR / "storage"))).expanduser().resolve()
 UPLOADS_DIR = STORAGE_DIR / "uploads"
 PPT_PROJECTS_DIR = STORAGE_DIR / "ppt_projects"
 EXPORTS_DIR = STORAGE_DIR / "exports"

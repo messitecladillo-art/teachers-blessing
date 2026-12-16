@@ -1,6 +1,8 @@
 """Learning Center API: Progressive 5-step tutoring, SymPy verification, Error Book, and Study Plans."""
 
 from __future__ import annotations
+from core.database import db_write_retry
+import asyncio
 
 import datetime
 import json
@@ -178,7 +180,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
 
     async def event_gen():
         t0 = time.time()
-        cred_check = consume_action_credits("tutor_solve", f"分步答疑：{effective_question[:18]}")
+        cred_check = await asyncio.to_thread(consume_action_credits,"tutor_solve", f"分步答疑：{effective_question[:18]}")
         if not cred_check.get("ok"):
             yield sse_event("error", {"message": str(cred_check.get("message") or "学习积分不足")})
             return
@@ -210,7 +212,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
             )
         if rag_block:
             user_prompt += f"\n{rag_block}\n"
-        mem_ctx = build_memory_context_text("learner")
+        mem_ctx = await asyncio.to_thread(build_memory_context_text,"learner")
         if mem_ctx:
             user_prompt += f"\n{mem_ctx}\n"
         if req.student_attempt.strip() or valid_imgs:
@@ -267,7 +269,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
                     diag_text = raw_diag.strip()
                 else:
                     diag_text = ""
-                record_learning_outcome(
+                await asyncio.to_thread(record_learning_outcome,
                     topic_tag=str(parsed.get("topic_tag") or effective_question[:24]),
                     subject=req.subject,
                     grade_level=req.grade_level,
@@ -279,29 +281,32 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
             plottable = extract_plottable_expression(effective_question, checks)
             if plottable:
                 p_expr, (px0, px1) = plottable
-                cand_plot = sample_function_plot(p_expr, x_min=px0, x_max=px1)
+                cand_plot = await asyncio.to_thread(sample_function_plot,p_expr, x_min=px0, x_max=px1)
                 if cand_plot.get("ok"):
                     plot_data = cand_plot
 
             session_id = new_id("tut")
             duration_ms = int((time.time() - t0) * 1000)
-            with get_conn() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO tutor_sessions (id, subject, grade_level, question_text, result_json, verification_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        session_id,
-                        req.subject,
-                        req.grade_level,
-                        effective_question,
-                        json.dumps(parsed, ensure_ascii=False),
-                        json.dumps(verification, ensure_ascii=False),
-                        time.time(),
-                    ),
-                )
-            log_telemetry(
+            @db_write_retry
+            def _db_task_289():
+                with get_conn() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO tutor_sessions (id, subject, grade_level, question_text, result_json, verification_json, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            session_id,
+                            req.subject,
+                            req.grade_level,
+                            effective_question,
+                            json.dumps(parsed, ensure_ascii=False),
+                            json.dumps(verification, ensure_ascii=False),
+                            time.time(),
+                        ),
+                    )
+            await asyncio.to_thread(_db_task_289)
+            await asyncio.to_thread(log_telemetry,
                 "tutor",
                 "solve",
                 duration_ms=duration_ms,
@@ -319,7 +324,7 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
                 },
             )
         except Exception as exc:
-            log_telemetry("tutor", "solve_error", verified_ok=False, meta={"error": str(exc)})
+            await asyncio.to_thread(log_telemetry,"tutor", "solve_error", verified_ok=False, meta={"error": str(exc)})
             yield sse_event("error", {"message": f"解题分析遇到异常：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
@@ -327,17 +332,17 @@ async def solve_question_stream(req: SolveRequest) -> StreamingResponse:
 
 @router.post("/verify-expression")
 async def verify_expression_endpoint(req: VerifyExprRequest) -> dict[str, Any]:
-    return {"ok": True, "verification": verify_freeform_expression(req.expression)}
+    return {"ok": True, "verification": await asyncio.to_thread(verify_freeform_expression,req.expression)}
 
 
 @router.post("/plot-function")
 async def plot_function_endpoint(req: PlotFunctionRequest) -> dict[str, Any]:
-    return sample_function_plot(req.expression, x_min=req.x_min, x_max=req.x_max)
+    return await asyncio.to_thread(sample_function_plot,req.expression, x_min=req.x_min, x_max=req.x_max)
 
 
 @router.post("/plot-surface-3d")
 async def plot_surface_3d_endpoint(req: PlotSurface3DRequest) -> dict[str, Any]:
-    return sample_surface_3d(
+    return await asyncio.to_thread(sample_surface_3d,
         req.expression,
         x_min=req.x_min,
         x_max=req.x_max,
@@ -348,7 +353,7 @@ async def plot_surface_3d_endpoint(req: PlotSurface3DRequest) -> dict[str, Any]:
 
 
 @router.patch("/error-book/{item_id}")
-async def update_error_book_mastery(item_id: str, body: ErrorBookMasteryUpdate) -> dict[str, Any]:
+def update_error_book_mastery(item_id: str, body: ErrorBookMasteryUpdate) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM error_book WHERE id = ?", (item_id,)).fetchone()
         if not row:
@@ -382,7 +387,7 @@ async def update_error_book_mastery(item_id: str, body: ErrorBookMasteryUpdate) 
 
 
 @router.get("/error-book")
-async def list_error_book() -> dict[str, Any]:
+def list_error_book() -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM error_book ORDER BY created_at DESC").fetchall()
     items = []
@@ -397,7 +402,7 @@ async def list_error_book() -> dict[str, Any]:
 
 
 @router.post("/error-book")
-async def save_error_book_entry(item: ErrorBookCreate) -> dict[str, Any]:
+def save_error_book_entry(item: ErrorBookCreate) -> dict[str, Any]:
     q_text = (item.question_text or "").strip()
     if not q_text:
         raise HTTPException(status_code=400, detail="错题题干不能为空")
@@ -473,7 +478,7 @@ async def save_error_book_entry(item: ErrorBookCreate) -> dict[str, Any]:
 
 
 @router.get("/sessions/{session_id}/followups")
-async def list_tutor_followups(session_id: str) -> dict[str, Any]:
+def list_tutor_followups(session_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM tutor_followups WHERE session_id = ? ORDER BY created_at ASC",
@@ -513,13 +518,13 @@ async def tutor_followup_turn(req: TutorFollowupRequest) -> dict[str, Any]:
     expr_note = ""
     expr_match = extract_plottable_expression(req.followup_question)
     if not expr_match and ("=" in req.followup_question or "^" in req.followup_question):
-        v = verify_freeform_expression(req.followup_question)
+        v = await asyncio.to_thread(verify_freeform_expression,req.followup_question)
         if v.get("status") == "verified":
             expr_note = f"\n后台核算参考：{v.get('detail', '')}"
 
     task_spec = get_omniedu_task_spec(req.pedagogical_task)
     valid_imgs = [img for img in (req.images or []) if isinstance(img, str) and img.strip()][:4]
-    mem_ctx = build_memory_context_text("learner")
+    mem_ctx = await asyncio.to_thread(build_memory_context_text,"learner")
     prompt = (
         f"学科：{req.subject}\n"
         f"原问题：{q_ctx}\n"
@@ -546,16 +551,19 @@ async def tutor_followup_turn(req: TutorFollowupRequest) -> dict[str, Any]:
     now = time.time()
     u_id = new_id("tfu")
     a_id = new_id("tfu")
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO tutor_followups (id, session_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
-            (u_id, sid, req.followup_question.strip(), now),
-        )
-        conn.execute(
-            "INSERT INTO tutor_followups (id, session_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
-            (a_id, sid, answer_clean, now + 0.001),
-        )
-    log_telemetry("tutor", "followup", verified_ok=False)
+    @db_write_retry
+    def _db_task_550():
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO tutor_followups (id, session_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
+                (u_id, sid, req.followup_question.strip(), now),
+            )
+            conn.execute(
+                "INSERT INTO tutor_followups (id, session_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
+                (a_id, sid, answer_clean, now + 0.001),
+            )
+    await asyncio.to_thread(_db_task_550)
+    await asyncio.to_thread(log_telemetry,"tutor", "followup", verified_ok=False)
     return {
         "ok": True,
         "session_id": sid,
@@ -564,7 +572,7 @@ async def tutor_followup_turn(req: TutorFollowupRequest) -> dict[str, Any]:
 
 
 @router.delete("/error-book/{item_id}")
-async def delete_error_book_item(item_id: str) -> dict[str, Any]:
+def delete_error_book_item(item_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM error_book WHERE id = ?", (item_id,))
     if cur.rowcount == 0:
@@ -573,7 +581,7 @@ async def delete_error_book_item(item_id: str) -> dict[str, Any]:
 
 
 @router.get("/study-plans")
-async def list_study_plans() -> dict[str, Any]:
+def list_study_plans() -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM study_plans ORDER BY created_at DESC").fetchall()
     tutor_arts = list_artifacts("tutor")
@@ -632,8 +640,8 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
             }
         )
 
-    ics_path, docx_path = compile_study_plan_ics_and_docx(plan_id, req.title, req.goal, days)
-    ics_art = upsert_artifact(
+    ics_path, docx_path = await asyncio.to_thread(compile_study_plan_ics_and_docx,plan_id, req.title, req.goal, days)
+    ics_art = await asyncio.to_thread(upsert_artifact,
         None,
         title=f"{req.title} · 7日复习日历",
         category="ics",
@@ -644,7 +652,7 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
         size_bytes=ics_path.stat().st_size,
         meta={"plan_id": plan_id},
     )
-    docx_art = upsert_artifact(
+    docx_art = await asyncio.to_thread(upsert_artifact,
         None,
         title=f"{req.title} · 7日复习打卡表",
         category="docx_lesson",
@@ -684,7 +692,7 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
                     now + idx * 0.001,
                 ),
             )
-    log_telemetry("tutor", "create_study_plan", verified_ok=False)
+    await asyncio.to_thread(log_telemetry,"tutor", "create_study_plan", verified_ok=False)
     return {
         "ok": True,
         "plan": {
@@ -699,7 +707,7 @@ async def create_study_plan(req: StudyPlanRequest) -> dict[str, Any]:
 
 
 @router.delete("/study-plans/{plan_id}")
-async def delete_study_plan_endpoint(plan_id: str) -> dict[str, Any]:
+def delete_study_plan_endpoint(plan_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT ics_artifact_id FROM study_plans WHERE id = ?", (plan_id,)).fetchone()
         if not row:
@@ -720,7 +728,7 @@ def _row_to_calendar_task(row: Any) -> dict[str, Any]:
 
 
 @router.get("/calendar-tasks")
-async def list_calendar_tasks(start_date: str = "", end_date: str = "") -> dict[str, Any]:
+def list_calendar_tasks(start_date: str = "", end_date: str = "") -> dict[str, Any]:
     s_dt = (start_date or "").strip()
     e_dt = (end_date or "").strip()
     clauses: list[str] = []
@@ -741,7 +749,7 @@ async def list_calendar_tasks(start_date: str = "", end_date: str = "") -> dict[
 
 
 @router.post("/calendar-tasks")
-async def create_calendar_task(req: CalendarTaskCreate) -> dict[str, Any]:
+def create_calendar_task(req: CalendarTaskCreate) -> dict[str, Any]:
     title = (req.title or "").strip()
     date_str = (req.date_str or "").strip() or datetime.date.today().isoformat()
     if not title:
@@ -762,7 +770,7 @@ async def create_calendar_task(req: CalendarTaskCreate) -> dict[str, Any]:
 
 
 @router.patch("/calendar-tasks/{task_id}")
-async def update_calendar_task(task_id: str, req: CalendarTaskPatch) -> dict[str, Any]:
+def update_calendar_task(task_id: str, req: CalendarTaskPatch) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM calendar_tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
@@ -780,7 +788,7 @@ async def update_calendar_task(task_id: str, req: CalendarTaskPatch) -> dict[str
 
 
 @router.delete("/calendar-tasks/{task_id}")
-async def delete_calendar_task(task_id: str) -> dict[str, Any]:
+def delete_calendar_task(task_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM calendar_tasks WHERE id = ?", (task_id,))
     if cur.rowcount == 0:

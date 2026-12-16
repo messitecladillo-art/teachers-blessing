@@ -1,0 +1,113 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /private/tmp/zxphase1/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/furdiesie/Documents/ChatGPT/知学工作台
+plugins: anyio-4.16.0
+collecting ... collected 85 items / 4 deselected / 81 selected
+
+backend/tests/test_phase1_trust.py::test_no_assertion[derivative] PASSED
+backend/tests/test_phase1_trust.py::test_no_assertion[integral] PASSED
+backend/tests/test_phase1_trust.py::test_no_assertion[evaluate] PASSED
+backend/tests/test_phase1_trust.py::test_no_assertion[extrema] PASSED
+backend/tests/test_phase1_trust.py::test_no_assertion[solve] PASSED
+backend/tests/test_phase1_trust.py::test_complete_real_roots PASSED
+backend/tests/test_phase1_trust.py::test_extrema_and_identity PASSED
+backend/tests/test_phase1_trust.py::test_evidence PASSED
+backend/tests/test_phase1_trust.py::test_repair_history_and_guard[True] PASSED
+backend/tests/test_phase1_trust.py::test_repair_history_and_guard[False] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[\u7565] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[\u4e0d\u77e5\u9053] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[\u6211\u5b8c\u5168\u4e0d\u77e5\u9053\u600e\u4e48\u505a] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[11111111] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[\u54c8\u54c8\u54c8\u54c8\u54c8\u54c8] PASSED
+backend/tests/test_phase1_trust.py::test_no_credit_for_length[\u8fd9\u662f\u4e00\u6bb5\u5b8c\u5168\u65e0\u5173\u7684\u51d1\u5b57\u6570\u56de\u7b54\u54c8\u54c8\u54c8] PASSED
+backend/tests/test_phase1_trust.py::test_equivalence_and_timeout PASSED
+backend/tests/test_phase1_trust.py::test_step_conservation PASSED
+backend/tests/test_phase1_trust.py::test_statistics PASSED
+backend/tests/test_phase1_trust.py::test_default_status PASSED
+backend/tests/test_phase1_trust.py::test_parallel_submission PASSED
+backend/tests/test_phase1_trust.py::test_no_stale_exam_verification PASSED
+backend/tests/test_phase1_trust.py::test_failed_repair_keeps_mismatch PASSED
+backend/tests/test_phase1_trust.py::test_old_paper_steps_and_rounding PASSED
+backend/tests/test_phase1_trust.py::test_multipart_zero_and_no_partial_credit_by_length PASSED
+backend/tests/test_phase1_trust.py::test_undefined_alpha_and_skew PASSED
+backend/tests/test_phase1_trust.py::test_keyboard_equivalence_without_llm[\\frac{1-ax}{x}-1/x - a] PASSED
+backend/tests/test_phase1_trust.py::test_keyboard_equivalence_without_llm[\\sqrt{x+1}-(x+1)**(1/2)] PASSED
+backend/tests/test_phase1_trust.py::test_freeform_equation_truth[1=2-mismatch] PASSED
+backend/tests/test_phase1_trust.py::test_freeform_equation_truth[x+1=x+2-mismatch] PASSED
+backend/tests/test_phase1_trust.py::test_freeform_equation_truth[x^2-1=0-verified] PASSED
+backend/tests/test_phase1_trust.py::test_fill_modes_without_llm PASSED
+backend/tests/test_e2e_backend.py::test_sympy_symbolic_verifier PASSED
+backend/tests/test_e2e_backend.py::test_analytics_desensitization_and_stats PASSED
+backend/tests/test_e2e_backend.py::test_ppt_inline_canvas_edit_and_theme_switch PASSED
+backend/tests/test_e2e_backend.py::test_tts_narration_and_study_plan_ics PASSED
+backend/tests/test_e2e_backend.py::test_zhihu_pedagogy_kb_endpoints PASSED
+backend/tests/test_e2e_backend.py::test_function_plot_and_visual_ppt_and_clean_docx PASSED
+backend/tests/test_e2e_backend.py::test_v3_taxonomy_3d_surface_and_drawio_mindmap PASSED
+backend/tests/test_e2e_backend.py::test_v35_question_bank_and_multiformat_sources PASSED
+backend/tests/test_e2e_backend.py::test_courses_space_whiteboard_and_cheatsheet PASSED
+backend/tests/test_e2e_backend.py::test_latex_to_spoken_zh PASSED
+backend/tests/test_e2e_backend.py::test_whiteboard_teach_step_board_crud_and_quiz PASSED
+backend/tests/test_e2e_backend.py::test_v50_tts_left_right_and_math_verifier_edges PASSED
+backend/tests/test_e2e_backend.py::test_v50_exam_grading_accuracy_and_errorbook_dedup PASSED
+backend/tests/test_e2e_backend.py::test_v50_round2_verifier_grading_and_tts_edges PASSED
+backend/tests/test_e2e_backend.py::test_v60_react_parallel_batches_and_whiteboard_diagnostic_endpoints PASSED
+backend/tests/test_e2e_backend.py::test_v65_omniedu_dual_core_billing_and_multimodal_tasks PASSED
+backend/tests/test_e2e_backend.py::test_v70_universal_pedagogy_zero_jargon_and_exam_coach PASSED
+backend/tests/test_e2e_backend.py::test_v85_thread_rename_and_weak_topic_dismiss PASSED
+backend/tests/test_e2e_backend.py::test_v87_marketplace_syllabus_and_studio_record_deletes PASSED
+backend/tests/test_e2e_backend.py::test_v88_ppt_slide_structure_and_mindmap_delete PASSED
+backend/tests/test_e2e_backend.py::test_v89_xlsx_sheet_parser PASSED
+backend/tests/test_e2e_backend.py::test_v90_companion_mindmap_cheatsheet_and_source_rename PASSED
+backend/tests/test_e2e_backend.py::test_v91_version_and_offline_mindmap_resilience PASSED
+backend/tests/test_e2e_backend.py::test_v92_neural_tts_streaming_caching_and_voices PASSED
+backend/tests/test_e2e_backend.py::test_v94_ai_illustrated_ppt_gaokao_exam_and_math_ai_corpus PASSED
+backend/tests/test_e2e_backend.py::test_v94_pdf_export_endpoints_and_zero_md_tex PASSED
+backend/tests/test_phase13_resilience.py::test_sqlite_30_mixed_writers 30 mixed writers seconds 0.054
+PASSED
+backend/tests/test_phase13_resilience.py::test_retry_rolls_back_whole_transaction PASSED
+backend/tests/test_phase13_resilience.py::test_16_parallel_pngs 16 PNG jobs seconds 1.52
+PASSED
+backend/tests/test_phase13_resilience.py::test_pathological_inputs_fast[9**9**9] PASSED
+backend/tests/test_phase13_resilience.py::test_pathological_inputs_fast[2**9999999] PASSED
+backend/tests/test_phase13_resilience.py::test_pathological_inputs_fast[text2] PASSED
+backend/tests/test_phase13_resilience.py::test_pathological_inputs_fast[9**(9**9)] PASSED
+backend/tests/test_phase13_resilience.py::test_pathological_inputs_fast[2**(-9999999)] PASSED
+backend/tests/test_phase13_resilience.py::test_pathological_inputs_fast[Pow(9,Pow(9,9))] PASSED
+backend/tests/test_phase13_resilience.py::test_worker_timeout_kills_process PASSED
+backend/tests/test_phase13_resilience.py::test_batch_timeout_never_verified PASSED
+backend/tests/test_phase13_resilience.py::test_30_concurrent_api_requests verification statuses ['verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified']
+30 API requests seconds 0.273
+PASSED
+backend/tests/test_phase13_resilience.py::test_gateway_cap_timeout_and_release PASSED
+backend/tests/test_phase13_resilience.py::test_stream_close_releases_gateway_slot PASSED
+backend/tests/test_phase13_resilience.py::test_docx_and_analytics_share_render_lock PASSED
+backend/tests/test_phase13_resilience.py::test_symbolic_label_metadata_is_not_expression PASSED
+backend/tests/test_phase13_resilience.py::test_nested_formulas_guarded_metadata_allowed PASSED
+backend/tests/test_phase13_resilience.py::test_50_valid_equations_reuse_warm_workers 50 hot valid equations seconds 0.038
+PASSED
+backend/tests/test_phase13_resilience.py::test_expansion_timeout_and_worker_replacement PASSED
+backend/tests/test_phase13_resilience.py::test_pool_shutdown_reaps_all_workers PASSED
+backend/tests/test_phase13_resilience.py::test_worker_crash_reaped_and_replaced PASSED
+backend/tests/test_phase13_resilience.py::test_pool_size_environment_and_cleanup PASSED
+
+=============================== warnings summary ===============================
+../../../../../private/tmp/zxphase1/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /private/tmp/zxphase1/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 81 passed, 4 deselected, 6 warnings in 35.82s =================
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute

@@ -1,6 +1,7 @@
 """Exam & Question Paper Builder API: SymPy-verified question bank + dual DOCX export (Student & Teacher)."""
 
 from __future__ import annotations
+from core.database import db_write_retry
 
 import asyncio
 import json
@@ -16,7 +17,7 @@ import sympy as sp
 from core.database import get_conn, log_telemetry, new_id, unlink_course_companion, upsert_artifact
 from core.llm_gateway import call_llm_json, extract_json_payload, sanitize_user_error, stream_llm
 from core.sse import sse_event
-from engines.analytics_engine import compute_deterministic_analytics, desensitize_csv_text
+from engines.analytics_engine import compute_deterministic_analytics, compute_analytics_async, desensitize_csv_text
 from engines.docx_compiler import compile_analytics_docx, compile_exam_docx
 from engines.math_verifier import run_symbolic_checks, safe_parse
 from engines.memory_engine import build_memory_context_text, record_learning_outcome, update_teacher_preferences
@@ -183,7 +184,7 @@ def _save_compiled_exam_record(
 
 
 @router.get("/bank/catalog")
-async def exam_bank_catalog() -> dict[str, Any]:
+def exam_bank_catalog() -> dict[str, Any]:
     return {"ok": True, **get_bank_catalog()}
 
 
@@ -205,7 +206,7 @@ async def assemble_exam_from_bank(req: BankAssembleReq) -> dict[str, Any]:
 
     records: list[dict[str, Any]] = []
     for paper in res["papers"]:
-        _verify_exam_questions(paper)
+        await asyncio.to_thread(_verify_exam_questions,paper)
         rec, _, _ = _save_compiled_exam_record(
             paper,
             subject=paper["subject"],
@@ -214,7 +215,7 @@ async def assemble_exam_from_bank(req: BankAssembleReq) -> dict[str, Any]:
         records.append(rec)
 
     duration_ms = int((time.time() - t0) * 1000)
-    log_telemetry("exam", "bank_assemble", duration_ms=duration_ms, verified_ok=bool(records) and all(map(_exam_verified, res["papers"])))
+    await asyncio.to_thread(log_telemetry,"exam", "bank_assemble", duration_ms=duration_ms, verified_ok=bool(records) and all(map(_exam_verified, res["papers"])))
     return {
         "ok": True,
         "records": records,
@@ -225,7 +226,7 @@ async def assemble_exam_from_bank(req: BankAssembleReq) -> dict[str, Any]:
 
 
 @router.get("/list")
-async def list_exams() -> dict[str, Any]:
+def list_exams() -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM exams ORDER BY updated_at DESC").fetchall()
     out = []
@@ -243,7 +244,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
         yield sse_event("stage", {"stage": "composing", "message": "正在生成试题与解析…"})
 
         domain_line = f"分支：{req.domain} · {req.branch}\n" if (req.domain or req.branch) else ""
-        mem_ctx = build_memory_context_text("teacher")
+        mem_ctx = await asyncio.to_thread(build_memory_context_text,"teacher")
         prompt = (
             f"学科：{req.subject}\n"
             f"{domain_line}"
@@ -257,7 +258,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
         if req.source_context.strip():
             prompt += f"\n参考材料：\n{req.source_context[:4000]}\n"
 
-        update_teacher_preferences(
+        await asyncio.to_thread(update_teacher_preferences,
             {
                 "preferred_subject": req.subject,
                 "preferred_grade": req.grade_level,
@@ -285,7 +286,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
             )
 
             duration_ms = int((time.time() - t0) * 1000)
-            log_telemetry("exam", "generate", duration_ms=duration_ms, verified_ok=_exam_verified(exam_obj))
+            await asyncio.to_thread(log_telemetry,"exam", "generate", duration_ms=duration_ms, verified_ok=_exam_verified(exam_obj))
             yield sse_event(
                 "result",
                 {
@@ -296,7 +297,7 @@ async def generate_exam_stream(req: ExamGenerateReq) -> StreamingResponse:
                 },
             )
         except Exception as exc:
-            log_telemetry("exam", "generate_error", verified_ok=False, meta={"error": str(exc)})
+            await asyncio.to_thread(log_telemetry,"exam", "generate_error", verified_ok=False, meta={"error": str(exc)})
             yield sse_event("error", {"message": f"组卷遇到异常：{sanitize_user_error(exc)}"})
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
@@ -309,13 +310,13 @@ async def update_exam_and_recompile(exam_id: str, req: ExamUpdateReq) -> dict[st
         if not row:
             raise HTTPException(status_code=404, detail="试卷不存在")
 
-        exam_obj = _verify_exam_questions(req.exam)
+        exam_obj = await asyncio.to_thread(_verify_exam_questions,req.exam)
         edit_count = int(row["edit_count"]) + 1
         title = str(exam_obj.get("title") or row["title"])
 
-        stu_path = compile_exam_docx(exam_obj, exam_id, edition="student")
-        tea_path = compile_exam_docx(exam_obj, exam_id, edition="teacher")
-        stu_art = upsert_artifact(
+        stu_path = await asyncio.to_thread(compile_exam_docx,exam_obj, exam_id, edition="student")
+        tea_path = await asyncio.to_thread(compile_exam_docx,exam_obj, exam_id, edition="teacher")
+        stu_art = await asyncio.to_thread(upsert_artifact,
             row["student_artifact_id"] or None,
             title=f"{title}（学生卷）",
             category="docx_exam_student",
@@ -328,7 +329,7 @@ async def update_exam_and_recompile(exam_id: str, req: ExamUpdateReq) -> dict[st
             verified_status="verified" if _exam_verified(exam_obj) else "needs_review",
             meta={"exam_id": exam_id},
         )
-        tea_art = upsert_artifact(
+        tea_art = await asyncio.to_thread(upsert_artifact,
             row["teacher_artifact_id"] or None,
             title=f"{title}（教师解析卷）",
             category="docx_exam_teacher",
@@ -348,17 +349,21 @@ async def update_exam_and_recompile(exam_id: str, req: ExamUpdateReq) -> dict[st
             """,
             (title, json.dumps(exam_obj, ensure_ascii=False), stu_art["id"], tea_art["id"], edit_count, time.time(), exam_id),
         )
-    log_telemetry("exam", "manual_edit", verified_ok=_exam_verified(exam_obj), human_edited=True)
+    await asyncio.to_thread(log_telemetry,"exam", "manual_edit", verified_ok=_exam_verified(exam_obj), human_edited=True)
     return {"ok": True, "exam": exam_obj, "student_artifact": stu_art, "teacher_artifact": tea_art, "edit_count": edit_count}
 
 
 @router.post("/{exam_id}/replace-question")
 async def replace_single_question(exam_id: str, req: ReplaceQuestionReq) -> dict[str, Any]:
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM exams WHERE id = ?", (exam_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="试卷不存在")
-        exam_obj = json.loads(row["exam_json"] or "{}")
+    @db_write_retry
+    def _db_task_357():
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM exams WHERE id = ?", (exam_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="试卷不存在")
+            exam_obj = json.loads(row["exam_json"] or "{}")
+        return row, exam_obj
+    (row, exam_obj,) = await asyncio.to_thread(_db_task_357)
 
     questions = exam_obj.get("questions") or []
     idx = req.question_index
@@ -774,7 +779,7 @@ def _clip_preserving_math(raw_text: str, max_len: int = 76) -> str:
 
 
 @router.get("/{exam_id}/submissions")
-async def list_exam_submissions(exam_id: str) -> dict[str, Any]:
+def list_exam_submissions(exam_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM exam_submissions WHERE exam_id = ? ORDER BY created_at DESC",
@@ -793,14 +798,18 @@ async def list_exam_submissions(exam_id: str) -> dict[str, Any]:
 @router.post("/{exam_id}/submit")
 async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]:
     """Grade student's online answers, automatically log wrong items into error_book & learner_memory, and record analytics."""
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM exams WHERE id = ?", (exam_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="试卷不存在")
-        exam_obj = json.loads(row["exam_json"] or "{}")
+    @db_write_retry
+    def _db_task_796():
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM exams WHERE id = ?", (exam_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="试卷不存在")
+            exam_obj = json.loads(row["exam_json"] or "{}")
+        return row, exam_obj
+    (row, exam_obj,) = await asyncio.to_thread(_db_task_796)
 
     questions = exam_obj.get("questions") or []
-    _verify_exam_questions(exam_obj)
+    await asyncio.to_thread(_verify_exam_questions,exam_obj)
     subject = str(exam_obj.get("subject") or row["subject"] or "高中数学")
     grade = str(exam_obj.get("grade_level") or row["grade_level"] or "高二年级")
     exam_title = str(exam_obj.get("title") or row["title"] or "在线测验")
@@ -819,7 +828,7 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
     async def grade_item(idx, q):
         qid = str(q.get("id") or f"q{idx + 1}")
         value = req.answers.get(qid, req.answers.get(str(idx), ""))
-        earned, maximum, correct, feedback = _grade_single_question(q, value)
+        earned, maximum, correct, feedback = await asyncio.to_thread(_grade_single_question, q, value)
         kind = str(q.get("type") or "").lower()
         choice = bool(q.get("options")) or "choice" in kind or "选" in kind
         subjective = q.get("parts") or q.get("rubric_steps") or any(
@@ -828,7 +837,7 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
         if not choice and any(t in kind for t in ("填空", "fill")) and not (correct and earned == maximum):
             text = _clean(value)
             empty = _empty(text)
-            equivalent = not empty and _equivalent(text, _clean(q.get("answer")))
+            equivalent = not empty and await asyncio.to_thread(_equivalent, text, _clean(q.get("answer")))
             result = DetailedGradeResult(maximum if equivalent else 0, maximum, equivalent,
                 "代数等价" if equivalent else "未提供有效作答" if empty else "答案不匹配",
                 "symbolic_exact" if equivalent else "empty_zero" if empty else "local_mismatch")
@@ -895,7 +904,7 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
 
         if result.needs_teacher_review:
             continue
-        record_learning_outcome(
+        await asyncio.to_thread(record_learning_outcome,
             topic_tag=kp,
             subject=subject,
             grade_level=grade,
@@ -907,35 +916,39 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             if kp not in weak_topics:
                 weak_topics.append(kp)
             stem = str(q.get("stem") or "")
-            with get_conn() as conn:
-                dup = conn.execute("SELECT id FROM error_book WHERE question_text = ?", (stem,)).fetchone()
-                if not dup and stem:
-                    conn.execute(
-                        """
-                        INSERT INTO error_book (id, subject, grade_level, topic_tag, question_text, my_mistake, key_takeaway, solution_json, mastery_level, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-                        """,
-                        (
-                            new_id("err"),
-                            subject,
-                            grade,
-                            kp,
-                            stem,
-                            feedback,
-                            str(q.get("analysis") or q.get("answer") or "")[:360],
-                            json.dumps({"steps": [], "final_answer": q.get("answer", "")}, ensure_ascii=False),
-                            now,
-                        ),
-                    )
-                    logged_error_count += 1
+            @db_write_retry
+            def _persist_exam_error():
+                with get_conn() as conn:
+                    dup = conn.execute("SELECT id FROM error_book WHERE question_text = ?", (stem,)).fetchone()
+                    if not dup and stem:
+                        conn.execute(
+                            """
+                            INSERT INTO error_book (id, subject, grade_level, topic_tag, question_text, my_mistake, key_takeaway, solution_json, mastery_level, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                            """,
+                            (
+                                new_id("err"),
+                                subject,
+                                grade,
+                                kp,
+                                stem,
+                                feedback,
+                                str(q.get("analysis") or q.get("answer") or "")[:360],
+                                json.dumps({"steps": [], "final_answer": q.get("answer", "")}, ensure_ascii=False),
+                                now,
+                            ),
+                        )
+                        return 1
+                return 0
+            logged_error_count += await asyncio.to_thread(_persist_exam_error)
 
     # Also auto-record an analytics summary entry from online test results
     report_id = new_id("ana")
     try:
         row_line = ",".join(["20260001", "当前练习者", str(round(total_earned, 1)), *csv_vals])
         csv_text = ",".join(csv_headers) + "\n" + row_line
-        desens = desensitize_csv_text(csv_text)
-        stats = compute_deterministic_analytics(desens, report_id)
+        desens = await asyncio.to_thread(desensitize_csv_text,csv_text)
+        stats = await compute_analytics_async(desens, report_id)
         narrative = {
             "overall_diagnosis": f"本次《{exam_title}》在线作答得分 {round(total_earned, 1)} / {round(total_possible, 1)} 分，答对 {sum(1 for it in item_results if it['correct'])}/{len(item_results)} 题。",
             "weakness_attribution": f"薄弱知识点集中在：{'、'.join(weak_topics) if weak_topics else '全部题目表现稳定'}。",
@@ -957,8 +970,8 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             "teacher_reviewed": False,
             "teacher_note": "系统根据在线作答结果自动汇总",
         }
-        ana_docx = compile_analytics_docx(ana_obj, report_id)
-        ana_art = upsert_artifact(
+        ana_docx = await asyncio.to_thread(compile_analytics_docx,ana_obj, report_id)
+        ana_art = await asyncio.to_thread(upsert_artifact,
             None,
             title=f"在线测验报告：{exam_title}",
             category="docx_analytics",
@@ -970,50 +983,56 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
             verified_status="needs_review" if pending else "verified",
             meta={"report_id": report_id, "exam_id": exam_id, "deterministic": True},
         )
-        with get_conn() as conn:
-            conn.execute(
-                """
-                INSERT INTO analytics_reports (id, title, dataset_name, stats_json, ai_narrative_json, desensitize_summary_json, teacher_reviewed, teacher_note, artifact_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-                """,
-                (
-                    report_id,
-                    ana_obj["title"],
-                    f"在线交卷_{exam_id}",
-                    json.dumps(stats, ensure_ascii=False),
-                    json.dumps(narrative, ensure_ascii=False),
-                    json.dumps(desens_meta, ensure_ascii=False),
-                    ana_obj["teacher_note"],
-                    ana_art["id"],
-                    now,
-                    now,
-                ),
-            )
+        @db_write_retry
+        def _db_task_973():
+            with get_conn() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO analytics_reports (id, title, dataset_name, stats_json, ai_narrative_json, desensitize_summary_json, teacher_reviewed, teacher_note, artifact_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                    """,
+                    (
+                        report_id,
+                        ana_obj["title"],
+                        f"在线交卷_{exam_id}",
+                        json.dumps(stats, ensure_ascii=False),
+                        json.dumps(narrative, ensure_ascii=False),
+                        json.dumps(desens_meta, ensure_ascii=False),
+                        ana_obj["teacher_note"],
+                        ana_art["id"],
+                        now,
+                        now,
+                    ),
+                )
+        await asyncio.to_thread(_db_task_973)
     except Exception:
         report_id = ""
 
     sub_id = new_id("sub")
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO exam_submissions (id, exam_id, exam_title, score, total_score, duration_sec, answers_json, item_results_json, weak_topics_json, analytics_report_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                sub_id,
-                exam_id,
-                exam_title,
-                round(total_earned, 1),
-                round(total_possible, 1),
-                int(req.duration_sec),
-                json.dumps(req.answers, ensure_ascii=False),
-                json.dumps(item_results, ensure_ascii=False),
-                json.dumps(weak_topics, ensure_ascii=False),
-                report_id,
-                now,
-            ),
-        )
-    log_telemetry("exam", "submit_online", verified_ok=not pending and _exam_verified(exam_obj), meta={"score": total_earned, "total": total_possible})
+    @db_write_retry
+    def _db_task_996():
+        with get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO exam_submissions (id, exam_id, exam_title, score, total_score, duration_sec, answers_json, item_results_json, weak_topics_json, analytics_report_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sub_id,
+                    exam_id,
+                    exam_title,
+                    round(total_earned, 1),
+                    round(total_possible, 1),
+                    int(req.duration_sec),
+                    json.dumps(req.answers, ensure_ascii=False),
+                    json.dumps(item_results, ensure_ascii=False),
+                    json.dumps(weak_topics, ensure_ascii=False),
+                    report_id,
+                    now,
+                ),
+            )
+    await asyncio.to_thread(_db_task_996)
+    await asyncio.to_thread(log_telemetry,"exam", "submit_online", verified_ok=not pending and _exam_verified(exam_obj), meta={"score": total_earned, "total": total_possible})
     mastered_kps = list(dict.fromkeys(it["knowledge_point"] for it in item_results if it["correct"]))
     if pending:
         coach_summary = f"有 {pending} 题待教师复核，当前成绩为暂计分。"
@@ -1044,7 +1063,7 @@ async def submit_online_exam(exam_id: str, req: ExamSubmitReq) -> dict[str, Any]
 
 
 @router.delete("/{exam_id}")
-async def delete_exam_record(exam_id: str) -> dict[str, Any]:
+def delete_exam_record(exam_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT id, student_artifact_id, teacher_artifact_id FROM exams WHERE id = ?",
