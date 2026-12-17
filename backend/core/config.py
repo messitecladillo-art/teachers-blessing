@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -10,6 +11,34 @@ from urllib.parse import urlparse
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BACKEND_DIR.parent
+
+
+def _load_dotenv_if_runtime() -> None:
+    """Load optional .env files for local/prod runs without polluting pytest defaults."""
+    if "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("EDUFORGE_SKIP_DOTENV") == "1":
+        return
+    for env_path in (PROJECT_ROOT / ".env", BACKEND_DIR / ".env"):
+        if not env_path.is_file():
+            continue
+        try:
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                if key:
+                    os.environ.setdefault(key, val)
+        except OSError:
+            pass
+
+
+_load_dotenv_if_runtime()
 VENDOR_DIR = PROJECT_ROOT / "vendor"
 PPT_MASTER_DIR = VENDOR_DIR / "ppt-master"
 PPT_MASTER_SCRIPTS_DIR = PPT_MASTER_DIR / "skills" / "ppt-master" / "scripts"

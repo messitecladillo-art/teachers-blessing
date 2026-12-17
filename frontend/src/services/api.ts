@@ -1,3 +1,5 @@
+import { assetUrl } from '../utils/assets';
+
 let demoRuntimePromise: Promise<typeof import('./demoRuntime')> | null = null;
 
 function loadDemoRuntime(): Promise<typeof import('./demoRuntime')> {
@@ -8,6 +10,118 @@ function loadDemoRuntime(): Promise<typeof import('./demoRuntime')> {
 }
 
 export const API_BASE_STORAGE_KEY = 'eduforge_api_base';
+let runtimeDiscoveredApiBase = '';
+
+function normalizeApiBase(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\/+$/, '');
+}
+
+async function probeApiHealth(base: string, timeoutMs = 3500): Promise<boolean> {
+  const clean = normalizeApiBase(base);
+  if (!/^https?:\/\//i.test(clean)) return false;
+  const ctrl = new AbortController();
+  const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`${clean}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: ctrl.signal,
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+function readQueryApiParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const searchParam = new URLSearchParams(window.location.search).get('api');
+    if (searchParam !== null) return searchParam.trim();
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    if (qIdx >= 0) {
+      const hashParam = new URLSearchParams(hash.slice(qIdx + 1)).get('api');
+      if (hashParam !== null) return hashParam.trim();
+    }
+  } catch {
+    /* ignore malformed URL params */
+  }
+  return null;
+}
+
+export async function initRuntimeApiBase(): Promise<string> {
+  if (typeof window === 'undefined') return '';
+  const env = (import.meta as { env?: Record<string, unknown> }).env || {};
+
+  // 1. Explicit URL parameter override (?api=https://... or ?api=demo)
+  const queryApi = readQueryApiParam();
+  if (queryApi !== null) {
+    if (!queryApi || queryApi === 'demo' || queryApi === 'off' || queryApi === 'static') {
+      setApiBase('');
+      runtimeDiscoveredApiBase = '';
+      return '';
+    }
+    const clean = normalizeApiBase(queryApi);
+    if (await probeApiHealth(clean, 4500)) {
+      setApiBase(clean);
+      runtimeDiscoveredApiBase = clean;
+      return clean;
+    }
+  }
+
+  // 2. Local dev server or same-origin backend ports use built-in proxy directly
+  if (env.DEV || ['8008', '8000'].includes(window.location.port)) {
+    return '';
+  }
+
+  // 3. Validate any saved localStorage endpoint (auto-clear if stale)
+  const saved = normalizeApiBase(
+    window.localStorage ? window.localStorage.getItem(API_BASE_STORAGE_KEY) || '' : ''
+  );
+  if (saved) {
+    if (await probeApiHealth(saved, 3500)) {
+      runtimeDiscoveredApiBase = saved;
+      return saved;
+    }
+    setApiBase('');
+  }
+
+  // 4. Static GitHub Pages runtime discovery via ./runtime-config.json with automatic demo fallback
+  const envBase = normalizeApiBase(String(env.VITE_API_BASE || ''));
+  if (envBase) {
+    if (await probeApiHealth(envBase, 3500)) {
+      runtimeDiscoveredApiBase = envBase;
+      return envBase;
+    }
+    return '';
+  }
+
+  try {
+    const cfgUrl = `${assetUrl('/runtime-config.json')}?t=${Date.now()}`;
+    const ctrl = new AbortController();
+    const timer = globalThis.setTimeout(() => ctrl.abort(), 3000);
+    try {
+      const resp = await fetch(cfgUrl, { cache: 'no-store', signal: ctrl.signal });
+      if (!resp.ok) return '';
+      const data = (await resp.json()) as { apiBase?: string };
+      const candidate = normalizeApiBase(data?.apiBase || '');
+      if (candidate && (await probeApiHealth(candidate, 3500))) {
+        runtimeDiscoveredApiBase = candidate;
+        return candidate;
+      }
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  } catch {
+    /* unreachable or absent runtime-config.json -> seamlessly remain in static demo mode */
+  }
+  return '';
+}
 
 export function getApiBase(): string {
   try {
@@ -16,11 +130,9 @@ export function getApiBase(): string {
         ? window.localStorage.getItem(API_BASE_STORAGE_KEY)
         : '';
     const envBase = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE || '';
-    return String(saved || envBase || '')
-      .trim()
-      .replace(/\/+$/, '');
+    return normalizeApiBase(saved || envBase || runtimeDiscoveredApiBase || '');
   } catch {
-    return '';
+    return runtimeDiscoveredApiBase;
   }
 }
 

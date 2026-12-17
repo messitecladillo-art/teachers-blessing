@@ -23,7 +23,12 @@ def _make_http_client(base_url: str, timeout_sec: float, *, fast_connect: bool =
         or host.startswith("192.168.")
         or host.startswith("10.")
     )
-    timeout = httpx.Timeout(timeout_sec, connect=1.0) if (is_local or fast_connect) else httpx.Timeout(timeout_sec)
+    if is_local:
+        timeout = httpx.Timeout(timeout_sec, connect=1.0)
+    elif fast_connect:
+        timeout = httpx.Timeout(timeout_sec, connect=12.0)
+    else:
+        timeout = httpx.Timeout(timeout_sec)
     # Bypass system HTTP proxies (e.g. Clash 127.0.0.1:7897) for localhost/LAN model servers
     return httpx.AsyncClient(timeout=timeout, trust_env=not is_local)
 
